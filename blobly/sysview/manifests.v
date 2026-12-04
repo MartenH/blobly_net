@@ -22,10 +22,13 @@ pub:
 	// endpoints bound to a DBC message name: their id is in the manifest only
 	named  []string
 	method u32 // [shell] method: a shell over SOME/IP
+	// ids loom2v refuses, each said once: an endpoint bound to one reaches nothing
+	errs []string
 }
 
-// module_decl reads table `blk` of an ecu.toml (blobly_emb ecumodel's `module_bus` for its bus).
-fn module_decl(doc toml.Doc, blk string, endpoints []string) ModuleDecl {
+// module_decl reads table `blk` of an ecu.toml (blobly_emb ecumodel's `module_bus` for its bus);
+// a literal id past `max` (loom2v's bound for the table) is refused.
+fn module_decl(doc toml.Doc, blk string, endpoints []string, max u32) ModuleDecl {
 	v := doc.value_opt(blk) or { return ModuleDecl{} }
 	m := v.as_map()
 	mut bus := tstr(m, 'bus')
@@ -36,10 +39,15 @@ fn module_decl(doc toml.Doc, blk string, endpoints []string) ModuleDecl {
 	}
 	mut ids := map[string]u32{}
 	mut named := []string{}
+	mut errs := []string{}
 	for e in endpoints {
 		if b := m[e] {
 			if b is i64 {
-				ids[e] = u32(b)
+				if b < 0 || b > i64(max) {
+					errs << '[${blk}] ${e} = ${b}: not an id loom2v takes (0..0x${max:X}); not read'
+				} else {
+					ids[e] = u32(b)
+				}
 			} else if b is string {
 				named << e
 			}
@@ -52,8 +60,14 @@ fn module_decl(doc toml.Doc, blk string, endpoints []string) ModuleDecl {
 		ids:    ids
 		named:  named
 		method: u32(tint(m, 'method'))
+		errs:   errs
 	}
 }
+
+// trace_id_max is the largest id a `[trace]` endpoint takes: loom2v refuses an extended one, the
+// trace runners speaking standard frames. shell_id_max a `[shell]` one's: any CAN id.
+pub const trace_id_max = u32(0x7FF)
+pub const shell_id_max = u32(0x1FFFFFFF)
 
 // trace_frames: the ids a `[trace]` binds, loom2v's defaults for the rest.
 pub fn (d ModuleDecl) trace_frames() telem.TraceFrames {
@@ -154,6 +168,35 @@ pub fn (sys &System) bus_of_local(n &SysNode, local string) ?string {
 	return none
 }
 
+// RowManifest is a project channel's own `manifest:`, as the front end read it.
+pub struct RowManifest {
+pub:
+	chan  string
+	iface string
+	ref   string         // as the project spells it
+	node  string         // who it describes: its node, else the folder it was generated into
+	m     telem.Manifest // what it says (no `err`)
+	err   string         // it could not be read: `<ref>: <why>`
+}
+
+// row_manifest is the channel's own manifest of `node`, read or not; an empty one (no `ref`) where
+// the channel has none of it.
+fn row_manifest(rows []RowManifest, node string, ch ChanRef) RowManifest {
+	for rm in rows {
+		if rm.node == node && rm.chan == ch.name && rm.iface == ch.iface {
+			return rm
+		}
+	}
+	return RowManifest{}
+}
+
+// IdSource is where a target's ids are from.
+pub enum IdSource {
+	own // the manifest beside its ecu.toml
+	row // the channel's own `manifest:` of the node, its own manifest stating none
+	ecu // its ecu.toml, loom2v's defaults for the rest
+}
+
 // FrameTarget is a node's trace recorder or CAN shell on one project channel.
 pub struct FrameTarget {
 pub:
@@ -162,19 +205,26 @@ pub:
 	iface string // the channel's interface
 	// another channel bears the same name: the label must say which this is
 	shared_name bool
-	// the ids: its manifest's where that is the node's and states them, else its ecu.toml's
+	// the ids, from `source`
 	frames telem.TraceFrames // a recorder
 	shell  telem.ShellFrames // a shell
-	// the ids are its manifest's (else the ecu.toml's)
-	confirmed bool
+	source IdSource
 	// endpoints the ecu.toml binds by DBC message name, with no manifest to say their id: the
 	// default stands in for it
 	guessed []string
+	// the manifest a recorder's lanes are named from (`named`): its own, else the channel's
+	m     telem.Manifest
+	named bool
+	// the channel's own manifest of the node: the one whose ids or names are used (`ref`), or one
+	// that could not be read (`err`), which a front end says
+	row RowManifest
 }
 
 // trace_targets: every node with a flight recorder — `[trace]` in its ecu.toml, or trace frames in
-// its manifest — on each channel named after the bus its frames are on.
-pub fn (sys &System) trace_targets(chans []ChanRef) []FrameTarget {
+// its manifest — on each channel named after the bus its frames are on. Its ids are its manifest's,
+// else those of the channel's own manifest of it (`rows`), else its ecu.toml's; its lanes are named
+// by its manifest, else by the channel's.
+pub fn (sys &System) trace_targets(chans []ChanRef, rows []RowManifest) []FrameTarget {
 	mut out := []FrameTarget{}
 	for i, n in sys.nodes {
 		man := n.manifest.found && n.manifest.m.frames.cmd != 0
@@ -184,11 +234,29 @@ pub fn (sys &System) trace_targets(chans []ChanRef) []FrameTarget {
 		f := if man { n.manifest.m.frames.or_defaults() } else { n.desc.trace.trace_frames() }
 		local := if f.bus != '' { f.bus } else { n.desc.trace.bus }
 		for t in sys.frames_on(i, local, chans) {
-			out << FrameTarget{
-				...t
-				frames:    f
-				confirmed: man
-				guessed:   if man { []string{} } else { n.desc.trace.named }
+			rm := row_manifest(rows, n.name, ChanRef{t.bus, t.iface})
+			read := rm.ref != '' && rm.err == ''
+			if !man && read && rm.m.frames.cmd != 0 {
+				out << FrameTarget{
+					...t
+					frames: rm.m.frames.or_defaults()
+					source: .row
+					m:      rm.m
+					named:  true
+					row:    rm
+				}
+			} else {
+				// a legacy manifest of handlers alone names the lanes, its ids none
+				by_row := !n.manifest.found && read
+				out << FrameTarget{
+					...t
+					frames:  f
+					source:  if man { IdSource.own } else { IdSource.ecu }
+					guessed: if man { []string{} } else { n.desc.trace.named }
+					m:       if by_row { rm.m } else { n.manifest.m }
+					named:   n.manifest.found || by_row
+					row:     rm
+				}
 			}
 		}
 	}
@@ -196,8 +264,9 @@ pub fn (sys &System) trace_targets(chans []ChanRef) []FrameTarget {
 }
 
 // shell_targets: every node with a CAN shell — `[shell]` in its ecu.toml with no SOME/IP method,
-// or shell frames in its manifest — on each channel named after the bus its frames are on.
-pub fn (sys &System) shell_targets(chans []ChanRef) []FrameTarget {
+// or shell frames in its manifest — on each channel named after the bus its frames are on, its ids
+// found as a recorder's are.
+pub fn (sys &System) shell_targets(chans []ChanRef, rows []RowManifest) []FrameTarget {
 	mut out := []FrameTarget{}
 	for i, n in sys.nodes {
 		man := n.manifest.found && n.manifest.m.shell.input != 0
@@ -207,11 +276,22 @@ pub fn (sys &System) shell_targets(chans []ChanRef) []FrameTarget {
 		f := if man { n.manifest.m.shell.or_defaults() } else { n.desc.shell.shell_frames() }
 		local := if f.bus != '' { f.bus } else { n.desc.shell.bus }
 		for t in sys.frames_on(i, local, chans) {
-			out << FrameTarget{
-				...t
-				shell:     f
-				confirmed: man
-				guessed:   if man { []string{} } else { n.desc.shell.named }
+			rm := row_manifest(rows, n.name, ChanRef{t.bus, t.iface})
+			if !man && rm.ref != '' && rm.err == '' && rm.m.shell.input != 0 {
+				out << FrameTarget{
+					...t
+					shell:  rm.m.shell.or_defaults()
+					source: .row
+					row:    rm
+				}
+			} else {
+				out << FrameTarget{
+					...t
+					shell:   f
+					source:  if man { IdSource.own } else { IdSource.ecu }
+					guessed: if man { []string{} } else { n.desc.shell.named }
+					row:     rm
+				}
 			}
 		}
 	}

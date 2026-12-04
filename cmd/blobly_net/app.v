@@ -216,7 +216,7 @@ mut:
 	dbs_by_row [][]candb.Database
 	// every row's own `manifest:`, as read (tool_target.v): a node a row describes is a target of the
 	// Trace Chart and the Shell on that row, beside the nodes the system model describes
-	row_mans []RowManifest
+	row_mans []sysview.RowManifest
 	// Monotonic ns anchor for every row/record timestamp. Was `t0 i64` in ms via time.ticks(),
 	// which quantised t_ms to whole milliseconds — a 1 kHz bus showed every frame at the same
 	// stamp as its neighbour, and an FPS column computed from those stamps divides by zero.
@@ -691,6 +691,10 @@ mut:
 	trace_sel_key string
 	trace_core    int = -1
 	trace_tgt     ToolTarget
+	// what was known of each other target's recorder while this one is shown — the core(s) it
+	// addresses, whether they were armed, what was said of it — so returning to it offers Stop and
+	// dumps what was armed; under mu, with the fields it keeps
+	trace_kept map[string]TraceKept
 	// the target the dump on screen was read from, written with app.trecs by the dump worker, so a
 	// selection changed afterwards does not rename its lanes; `trace_man` is its manifest as the frame
 	// snapshotted it with the records (snap_dumped), which the lane labels read on the GUI thread
@@ -1251,6 +1255,13 @@ fn (mut app App) set_project(proj project.Project, path string) {
 	app.j1939_override = .follow
 	app.trecs = []
 	app.trace_dumped = ToolTarget{}
+	app.trace_kept = map[string]TraceKept{} // another project's targets
+	// and the one shown: the new project's are drawn afresh, nothing of the old one's recorder kept
+	app.trace_tgt = ToolTarget{}
+	app.trace_core = -1
+	app.trace_recording = false
+	app.trace_status = ''
+	app.trace_freeze = ''
 	app.trace_check = telem.DumpCheck{} // the cleared dump's
 	app.trace_ident_have = false // another project's target said it
 	app.trace_ident_asked = false
@@ -1506,21 +1517,21 @@ fn (mut app App) rebuild_from_proj() {
 			// a load failure must be SEEN: in the Log here, and by the Trace Chart and the Shell
 			// under the target it would have described
 			path := app.resolve_asset(ch.manifest)
-			mut rm := RowManifest{
+			mut rm := sysview.RowManifest{
 				chan:  ch.name
 				iface: ch.iface
 				ref:   ch.manifest
 				node:  manifest_owner(path)
 			}
 			if m := telem.load_manifest(path) {
-				rm = RowManifest{
+				rm = sysview.RowManifest{
 					...rm
 					node: if m.node != '' { m.node } else { rm.node }
 					m:    m
 				}
 			} else {
 				app.elog('manifest ${ch.manifest}: ${err}')
-				rm = RowManifest{
+				rm = sysview.RowManifest{
 					...rm
 					err: '${ch.manifest}: ${err}'
 				}

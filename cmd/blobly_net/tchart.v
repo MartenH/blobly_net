@@ -28,23 +28,31 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	dumping := app.trace_busy
 	app.mu.unlock()
 	targets := app.trace_targets()
-	// held while a dump is in flight: its replies are routed by the target it addresses
+	// held while a dump is in flight: its replies are routed by the target it addresses, which is
+	// kept even should it leave the list (its row retired mid-dump)
 	tgt, key := draw_tool_target('##trace_target', targets, app.trace_sel_key, none_described('a trace recorder'),
-		dumping)
+		if dumping { app.trace_tgt } else { ToolTarget{} })
 	app.trace_sel_key = key
-	// trace_tgt is written only here, on this thread: read without the lock
+	// trace_tgt is written only on this thread: read without the lock
 	moved := tgt.key != app.trace_tgt.key
-	if moved {
-		app.trace_core = -1
-	}
 	// Snapshot the worker-shared state under the mutex (trace_dump_worker and rx_loop write it),
 	// and publish the target rx_loop routes replies by.
 	app.mu.lock()
 	if moved {
-		// another node: what the last one said about its recorder is not this one's
-		app.trace_recording = false
-		app.trace_freeze = ''
-		app.trace_status = ''
+		// another node: its recorder's state is its own; the last one's is kept for its return
+		if app.trace_tgt.key != '' {
+			app.trace_kept[app.trace_tgt.key] = TraceKept{
+				core:      app.trace_core
+				recording: app.trace_recording
+				status:    app.trace_status
+				freeze:    app.trace_freeze
+			}
+		}
+		k := app.trace_kept[tgt.key] or { TraceKept{} }
+		app.trace_core = k.core
+		app.trace_recording = k.recording
+		app.trace_status = k.status
+		app.trace_freeze = k.freeze
 	}
 	app.trace_tgt = tgt
 	if app.trace_check_due {
@@ -110,13 +118,15 @@ fn draw_tchart(mut app App, trecs []TRec) {
 			vgui.text_dim(line)
 		}
 		vgui.same_line()
-		vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. The target is one such node: every node of the system model (system.toml beside the project) whose ecu.toml declares [trace], on the channel named after the bus its frames are on, at the ids its generated manifest (gen/trace-manifest.csv beside the ecu.toml) states, else the ecu.toml\'s; a channel\'s own `manifest:` for a node the model does not describe; and on a channel the model does not describe, whichever node answers the default ids. The manifest also names the lanes; without one they are numbered. On a node with several cores the commands go to every core, or the one chosen. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread; the idle lane is derived, the gaps between thread runs. Dump first asks the image which manifest it was generated with and says so when the manifest is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out. In the chart: drag pans, scroll zooms, a double click fits; A/B keys or dragging place the markers (they snap to edges; Alt places freely); M over a bar measures it.')
+		vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. The target is one such node: every node of the system model (system.toml beside the project) whose ecu.toml declares [trace], on the channel named after the bus its frames are on, at the ids its generated manifest (gen/trace-manifest.csv beside the ecu.toml) states, else the channel\'s own `manifest:` of it, else the ecu.toml\'s; a channel\'s own `manifest:` for a node the model does not describe; and on a channel the model does not describe, whichever node answers the default ids. The manifest also names the lanes; without one they are numbered. On a node with several cores the commands go to every core, or the one chosen; a target keeps its core and whether it was armed while another is shown. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread; the idle lane is derived, the gaps between thread runs. Dump first asks the image which manifest it was generated with and says so when the manifest is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out. In the chart: drag pans, scroll zooms, a double click fits; A/B keys or dragging place the markers (they snap to edges; Alt places freely); M over a bar measures it.')
 	}
 	// Whether the lanes below are named from THIS image's manifest: the image's own answer to
 	// op_ident, then what the dump's records contradict. A stale manifest fails nowhere else —
 	// it names the ids it knows (some wrongly, where ids were reassigned) and numbers the rest.
 	// Said only when it is news: a manifest the image confirms goes without a line.
-	if ident_have {
+	// said under the target it was asked of only
+	asked_here := ident_of.key == tgt.key
+	if ident_have && asked_here {
 		if !ident_of.named {
 			vgui.text_dim_wrapped(telem.image_ident_text(ident))
 		} else {
@@ -130,7 +140,7 @@ fn draw_tchart(mut app App, trecs []TRec) {
 				}
 			}
 		}
-	} else if ident_asked && !busy {
+	} else if ident_asked && !busy && asked_here {
 		vgui.text_dim(telem.ident_unanswered)
 	}
 	for n in check.notes(&app.trace_man) {

@@ -593,8 +593,10 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 		}
 		d.isotp_bus = tstr(im, 'bus')
 	}
-	d.trace = module_decl(doc, 'trace', ['cmd', 'rsp', 'record', 'dump_fc'])
-	d.shell = module_decl(doc, 'shell', ['in', 'fc', 'out'])
+	d.trace = module_decl(doc, 'trace', ['cmd', 'rsp', 'record', 'dump_fc'], trace_id_max)
+	d.shell = module_decl(doc, 'shell', ['in', 'fc', 'out'], shell_id_max)
+	d.errs << d.trace.errs
+	d.errs << d.shell.errs
 	// the parameters refused for a label no binding carries, so a DID naming one says so
 	mut nul_params := []string{}
 	for p in tarr(doc, 'param') {

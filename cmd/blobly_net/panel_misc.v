@@ -1060,7 +1060,7 @@ fn draw_shell(mut app App) {
 	// and is reached Start or not; one on CAN is reached on a channel of the run.
 	targets := app.shell_targets()
 	tgt, key := draw_tool_target('##shell_target', targets, app.shell_sel_key, none_described('a shell'),
-	false)
+	ToolTarget{})
 	app.shell_sel_key = key
 	if tgt.iface != '' && !app.running {
 		vgui.text_dim('stopped: Start the project to reach it on its channel')
@@ -1180,7 +1180,7 @@ fn draw_flash(mut app App) {
 	// a bootloader answers on; the bootloader is reached on that channel, at the ids below
 	targets := app.flash_targets()
 	tgt, key := draw_tool_target('##flash_target', targets, app.flash_sel_key, 'none: no CAN channel is enabled',
-	false)
+	ToolTarget{})
 	app.flash_sel_key = key
 	if !app.running {
 		vgui.text_dim('press Start (needs the blobly bootloader on the bus)')

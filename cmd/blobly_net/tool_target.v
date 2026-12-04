@@ -34,15 +34,12 @@ struct ToolTarget {
 	method u16
 }
 
-// RowManifest is a project row's own `manifest:` as the rebuild read it: the node it describes is
-// reached on that row, for a project the system model does not describe it in.
-struct RowManifest {
-	chan  string
-	iface string
-	ref   string
-	node  string // who it describes: its node, else the folder it was generated into
-	m     telem.Manifest
-	err   string // it could not be read: `<ref>: <why>`
+// TraceKept is the Trace Chart's state of a target's recorder while another is shown.
+struct TraceKept {
+	core      int = -1
+	recording bool
+	status    string
+	freeze    string
 }
 
 // cores_of is the cores a manifest's handlers run on, in order: those a trace command's core mask
@@ -148,26 +145,44 @@ fn same_eth_shell(t ToolTarget, ident telem.SomeipIdent, method u16) bool {
 		&& t.method == method
 }
 
-// model_note is what is said of a node the system model gives as a target whose ids its manifest
-// does not confirm (`t.confirmed`): where they come from instead, and — for a recorder (`lanes`) —
-// that its lanes are numbered where no manifest of its own was read. A manifest there that could not
-// be read is a warning.
+// model_note is what is said of a node the system model gives as a target: where its ids come from
+// where its own manifest does not state them (`t.source`), that a recorder's lanes (`lanes`) are
+// numbered where no manifest names them, and a manifest beside its ecu.toml, or the channel's own
+// of it, that could not be read — a warning.
 fn model_note(n sysview.SysNode, t sysview.FrameTarget, lanes bool) (string, bool) {
-	if t.confirmed {
-		return '', false
+	mut bad := []string{}
+	own_err := n.manifest.err != '' && !n.manifest.foreign
+	if own_err {
+		bad << '${n.manifest.err} — not read'
 	}
-	mut ids := 'the ids its ecu.toml gives'
-	if t.guessed.len > 0 {
-		ids += ", and loom2v's default for ${t.guessed.join(', ')}, which it binds by DBC name"
+	if t.row.err != '' {
+		bad << 'manifest ${t.row.err} — not read'
 	}
-	if n.manifest.found {
-		return 'its manifest states none (an older build): ${ids}', false
+	// where the ids are from: nothing to say where a manifest states them, unless a manifest
+	// could not be read, when the channel's is what stands in
+	src := match t.source {
+		.own {
+			''
+		}
+		.row {
+			if bad.len > 0 { 'the ids of ${t.row.ref}' } else { '' }
+		}
+		.ecu {
+			mut ids := 'the ids its ecu.toml gives'
+			if t.guessed.len > 0 {
+				ids += ", and loom2v's default for ${t.guessed.join(', ')}, which it binds by DBC name"
+			}
+			ids += if lanes && !t.named { '; lanes are numbered, not named' } else { '' }
+			if n.manifest.found {
+				'its manifest states none (an older build): ${ids}'
+			} else if own_err {
+				ids
+			} else {
+				'no manifest generated beside its ecu.toml (gen/trace-manifest.csv): ${ids}'
+			}
+		}
 	}
-	tail := if lanes { '; lanes are numbered, not named' } else { '' }
-	if n.manifest.err != '' && !n.manifest.foreign {
-		return '${n.manifest.err} — not read: ${ids}${tail}', true
-	}
-	return 'no manifest generated beside its ecu.toml (gen/trace-manifest.csv): ${ids}${tail}', false
+	return [bad.join('; '), src].filter(it != '').join(': '), bad.len > 0
 }
 
 // tool_rows is the CAN channels a tool may reach a node on: the enabled monitored rows, as the
@@ -185,25 +200,26 @@ fn (app &App) tool_rows() []sysview.ChanRef {
 	return rows
 }
 
-// on_rows is the row manifests of channels in `rows`: a manifest on a row that is not one is no
+// row_manifests_on is the row manifests of channels in `rows`: a manifest on a row that is not one is no
 // way to reach its node.
-fn (app &App) row_manifests_on(rows []sysview.ChanRef) []RowManifest {
-	return app.row_mans.filter(fn [rows] (rm RowManifest) bool {
+fn (app &App) row_manifests_on(rows []sysview.ChanRef) []sysview.RowManifest {
+	return app.row_mans.filter(fn [rows] (rm sysview.RowManifest) bool {
 		return rows.any(it.name == rm.chan && it.iface == rm.iface)
 	})
 }
 
 // trace_targets lists the flight recorders the Trace Chart can talk to: every node the system
 // model gives one (`[trace]` in its ecu.toml, or trace frames in its manifest), on the channel
-// named after the bus its frames are on; a row's own `manifest:` for a node the model does not
-// give there; and, on a channel neither reaches anybody on and the model does not describe,
-// whichever node answers the default ids.
+// named after the bus its frames are on, at the ids its manifest states, else the channel's own
+// `manifest:` of it, else its ecu.toml; a row's own `manifest:` for a node the model does not give
+// there; and, on a channel neither reaches anybody on and the model does not describe, whichever
+// node answers the default ids.
 fn (mut app App) trace_targets() []ToolTarget {
 	app.sys_model_refresh()
 	rows := app.tool_rows()
 	mut out := []ToolTarget{}
 	if app.diag_sys_ok {
-		for t in app.diag_sys.trace_targets(rows) {
+		for t in app.diag_sys.trace_targets(rows, app.row_mans) {
 			n := app.diag_sys.nodes[t.node]
 			note, warn := model_note(n, t, true)
 			out << can_trace_target(TargetOf{
@@ -211,8 +227,8 @@ fn (mut app App) trace_targets() []ToolTarget {
 				chan:   t.bus
 				iface:  t.iface
 				shared: t.shared_name
-				m:      n.manifest.m
-				named:  n.manifest.found
+				m:      t.m
+				named:  t.named
 				note:   note
 				warn:   warn
 			}, t.frames)
@@ -254,7 +270,8 @@ fn (mut app App) trace_targets() []ToolTarget {
 
 // shell_targets lists the shells the Shell panel can talk to: every node the system model gives a
 // CAN shell (`[shell]` in its ecu.toml, or shell frames in its manifest), on the channel named after
-// the bus its frames are on, and every node with a SOME/IP shell at its address; a row's own
+// the bus its frames are on (its ids as a recorder's are found), and every node with a SOME/IP
+// shell at its address; a row's own
 // `manifest:` for a node the model does not give there; and, on a channel neither reaches anybody
 // on and the model does not describe, whichever node answers the default ids.
 fn (mut app App) shell_targets() []ToolTarget {
@@ -262,7 +279,7 @@ fn (mut app App) shell_targets() []ToolTarget {
 	rows := app.tool_rows()
 	mut out := []ToolTarget{}
 	if app.diag_sys_ok {
-		for t in app.diag_sys.shell_targets(rows) {
+		for t in app.diag_sys.shell_targets(rows, app.row_mans) {
 			n := app.diag_sys.nodes[t.node]
 			note, warn := model_note(n, t, false)
 			out << can_shell_target(TargetOf{
@@ -384,8 +401,9 @@ fn none_described(what string) string {
 // target (ToolTarget{} when there is nothing to address) and the key to keep: the operator's pick,
 // else `sel_key` unchanged — the target keyed so, followed by its key when the list changes, else
 // the first while it is not listed, so a channel retired for a moment does not lose the choice.
-// `held`: shown, not changeable (a dump in flight addresses it).
-fn draw_tool_target(id string, targets []ToolTarget, sel_key string, none_text string, held bool) (ToolTarget, string) {
+// `hold`: the target an operation in flight addresses (a dump's replies are routed by it), shown
+// and returned whatever the list holds now; ToolTarget{} while none is.
+fn draw_tool_target(id string, targets []ToolTarget, sel_key string, none_text string, hold ToolTarget) (ToolTarget, string) {
 	mut sel := 0
 	for i, t in targets {
 		if t.key == sel_key {
@@ -397,22 +415,26 @@ fn draw_tool_target(id string, targets []ToolTarget, sel_key string, none_text s
 	vgui.align_text_to_frame_padding()
 	vgui.text('target')
 	vgui.same_line()
-	if targets.len == 0 {
+	mut t := hold
+	if hold.key != '' {
+		vgui.text_dim(hold.label)
+	} else if targets.len == 0 {
 		vgui.text_dim_wrapped(none_text)
 		return ToolTarget{}, key
-	}
-	if targets.len > 1 && !held {
-		vgui.set_next_item_width(-1)
-		picked := vgui.combo_grouped(id, targets[sel].label, targets.map(it.item), targets.map(it.group),
-			sel)
-		if picked != sel {
-			sel = picked
-			key = targets[sel].key
-		}
 	} else {
-		vgui.text_dim(targets[sel].label)
+		if targets.len > 1 {
+			vgui.set_next_item_width(-1)
+			picked := vgui.combo_grouped(id, targets[sel].label, targets.map(it.item),
+				targets.map(it.group), sel)
+			if picked != sel {
+				sel = picked
+				key = targets[sel].key
+			}
+		} else {
+			vgui.text_dim(targets[sel].label)
+		}
+		t = targets[sel]
 	}
-	t := targets[sel]
 	if t.warn {
 		vgui.text_colored_wrapped(230, 170, 70, t.note)
 	} else if t.note != '' {

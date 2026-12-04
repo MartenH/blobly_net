@@ -334,7 +334,7 @@ fn (mut app App) send_trace_cmd(opcode u8) bool {
 	core := app.trace_core
 	app.mu.unlock()
 	if t.iface == '' {
-		app.trace_status = 'no target to send to'
+		app.set_trace_status('no target to send to')
 		return false
 	}
 	return app.tx_on(t.iface, transport.CanFrame{

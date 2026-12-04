@@ -250,10 +250,13 @@ pub fn load(path string) !System {
 		// unwrapped once, before the chain: V3 narrows `etext` after the none check and refuses
 		// an or-block on it, while the older compiler does not narrow — this reads the same on both
 		ecu_text := etext or { '' }
-		mpath := manifest_path(epath)
-		msrc, mtext := read_source(mpath)
-		sys.sources << msrc // a missing one too: a build writing it is a change
-		n.manifest = read_manifest(mpath, mtext, n.name)
+		// beside its ecu.toml; a node with none (one the system names but does not build) has none
+		if n.ecu != '' {
+			mpath := manifest_path(epath)
+			msrc, mtext := read_source(mpath)
+			sys.sources << msrc // a missing one too: a build writing it is a change
+			n.manifest = read_manifest(mpath, mtext, n.name)
+		}
 		if etext == none {
 			n.ecu_err = 'cannot read ${epath}'
 		} else if ndoc := toml.parse_text(ecu_text) {
