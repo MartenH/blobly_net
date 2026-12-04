@@ -398,19 +398,23 @@ fn (app &App) on_trace_wire_locked(dest string) bool {
 }
 
 // trace_target_text names what Record / Stop / Dump address: the node and cores the manifest
-// describes, then the channel the commands go out on and the command id.
-fn (app &App) trace_target_text() (string, string) {
+// describes, then the channel the commands go out on and the command id — and, when that
+// channel's own manifest could not be read, which one and why.
+fn (app &App) trace_target_text() (string, string, string) {
 	mut a := unsafe { app }
 	a.mu.lock()
 	i := a.trace_chan_locked(a.running)
 	chan := if i >= 0 { '${a.chans[i].name} (${a.chans[i].iface})' } else { '' }
-	carries := i >= 0 && a.chans[i].manifest == a.manifest_ref
+	ref := if i >= 0 { a.chans[i].manifest } else { '' }
+	carries := i >= 0 && ref == a.manifest_ref
 	a.mu.unlock()
 	if chan == '' {
-		return 'target: none', 'no channel to send the trace commands on'
+		return 'target: none', 'no channel to send the trace commands on', ''
 	}
-	node := if !app.has_manifest && app.manifest_err != '' {
-		'unknown — the attached manifest could not be read'
+	why := if ref != '' { app.manifest_errs[ref] or { '' } } else { '' }
+	failed := if why != '' { 'manifest ${ref}: ${why}' } else { '' }
+	node := if failed != '' {
+		'unknown — its manifest could not be read'
 	} else if !app.has_manifest {
 		'whichever node answers the default ids'
 	} else if !carries {
@@ -431,7 +435,7 @@ fn (app &App) trace_target_text() (string, string) {
 	}
 	core_txt := if cores.len > 0 { ', cores ${cores.join(' + ')}' } else { '' }
 	cmd := app.manifest.frames.or_defaults().cmd
-	return 'target: ${node}${core_txt}', 'on ${chan} · cmd 0x${cmd:03X}'
+	return 'target: ${node}${core_txt}', 'on ${chan} · cmd 0x${cmd:03X}', failed
 }
 
 // manifest_owner names a manifest by the folder it was generated for: `<node>/gen/x.csv` ->

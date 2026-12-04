@@ -62,7 +62,7 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	} else {
 		vgui.text_dim('Start a channel, then Record / Dump')
 	}
-	target, route := app.trace_target_text()
+	target, route, failed := app.trace_target_text()
 	vgui.text(target)
 	vgui.same_line()
 	vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. This panel talks to ONE such node. The target is the node whose trace manifest (`manifest:` on a channel in the project) is loaded; the commands go out on that channel, on the ids the manifest gives, to every core it lists. Without a manifest the default ids are used and lanes carry numbers instead of names. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread. Dump first asks the image which manifest it was generated with and says so when the attached one is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out.')
@@ -71,8 +71,9 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	// use TraceFrames.or_defaults(), so a default-configured target answers without one. Keep
 	// the controls live and say what the manifest WOULD add (names) — a hint, not a gate
 	// (codex #65).
-	if !app.has_manifest && app.manifest_err != '' {
-		vgui.text_colored_wrapped(230, 170, 70, 'manifest ${app.manifest_err} — not read, so the default ids are used and records decode without handler/thread names')
+	if failed != '' {
+		ids := if app.has_manifest { "the loaded manifest's" } else { 'the default' }
+		vgui.text_colored_wrapped(230, 170, 70, '${failed} — not read, so the commands use ${ids} ids and records decode without this node\'s handler/thread names')
 	} else if !app.has_manifest {
 		vgui.text_dim('no trace manifest attached — using the default ids; records decode without handler/thread names')
 	}
