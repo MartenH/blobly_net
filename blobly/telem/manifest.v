@@ -119,6 +119,41 @@ pub mut:
 	// two cores legitimately both have a t1)
 }
 
+// section_of reads a `#` line as the section it starts, or none for a comment. loom2v writes a
+// header as `# <name>: <columns>`; a name this reader reads (or that name alone, `# fb.handlers`)
+// is its section, and any other name carrying a column list is 'other', whose rows are skipped —
+// loom2v adds sections as blobly_emb grows (`# nm frames:`, `# duo signals:`, `# params:` …), and
+// their rows are not this reader's to judge.
+fn section_of(line string) ?string {
+	text := line.trim_left('#').trim_space()
+	colon := text.index(':') or { -1 }
+	head := if colon >= 0 { text[..colon] } else { text }
+	name := head.all_before('(').trim_space().to_lower()
+	known := match name {
+		'trace frames' { 'frames' }
+		'shell frames' { 'shell' }
+		'someip' { 'someip' }
+		'eth modules' { 'ethmod' }
+		'fb.handlers', 'handlers' { 'handlers' }
+		'threads' { 'threads' }
+		else { '' }
+	}
+	if known != '' {
+		return known
+	}
+	if colon >= 0 && is_column_list(text[colon + 1..].all_before('(')) {
+		return 'other'
+	}
+	return none
+}
+
+// is_column_list says whether a header's text after its colon is `a,b,c` (or `a`): column names of
+// letters, digits and `_`, as loom2v writes them — never a path or a URL in a comment.
+fn is_column_list(s string) bool {
+	cols := s.trim_space().split(',').map(it.trim_space())
+	return cols.all(it != '' && it.bytes().all(it.is_letter() || it.is_digit() || it == `_`))
+}
+
 // load_manifest reads + parses a manifest .csv file.
 pub fn load_manifest(path string) !Manifest {
 	return parse_manifest(os.read_file(path)!)
@@ -153,20 +188,12 @@ pub fn parse_manifest(text string) !Manifest {
 			if at_first {
 				node = generated_for(line)
 			}
-			low := line.to_lower()
-			if low.contains('trace frames') {
-				section = 'frames'
-			} else if low.contains('shell frames') {
-				section = 'shell'
-			} else if low.contains('someip') {
-				section = 'someip'
-			} else if low.contains('eth modules') {
-				section = 'ethmod'
-			} else if low.contains('handlers') {
-				section = 'handlers'
-			} else if low.contains('threads') {
-				section = 'threads'
+			if s := section_of(line) {
+				section = s
 			}
+			continue
+		}
+		if section == 'other' {
 			continue
 		}
 		cols := line.split(',').map(it.trim_space())
