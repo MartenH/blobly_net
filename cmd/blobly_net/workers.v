@@ -1081,7 +1081,7 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// Only from the wire trace commands go out on (trace_chan_locked(true), what the Dump worker
 		// sends on): another node on another bus may answer on the same default ids. Asked only
 		// for a frame on the rsp id, so the hot path pays one compare.
-		if f.id == rsp_id && f.extended == trace_ext(rsp_id) && f.data.len >= 8
+		if !ours && f.id == rsp_id && f.extended == trace_ext(rsp_id) && f.data.len >= 8
 			&& a.on_trace_wire_locked(want_dest) {
 			if telem.is_ident_rsp(f.data) {
 				// the op_ident answer (asked by trace_dump_worker) says which manifest the image

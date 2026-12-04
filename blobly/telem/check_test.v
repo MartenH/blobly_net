@@ -129,6 +129,8 @@ fn test_judge_ident() {
 		handlers: 3
 	}
 	assert m.judge_ident(ok) == .same
+	// the identity alone is not enough: rows edited under the identity row cannot be the image's
+	assert m.judge_ident(IdentRsp{ ...ok, handlers: 4 }) == .different
 	assert m.ident_text(ok) == 'manifest matches the image (0x1a2b3c4d, 3 handlers)'
 	newer := IdentRsp{
 		result:   result_ok

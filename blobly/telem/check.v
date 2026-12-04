@@ -124,7 +124,8 @@ pub fn (m &Manifest) judge_ident(r IdentRsp) IdentVerdict {
 	if !m.has_ident {
 		return if int(r.handlers) != m.handlers.len { .different } else { .unstamped }
 	}
-	return if r.ident == m.ident { .same } else { .different }
+	// the count too: a manifest whose rows were edited under its identity row cannot be the image's
+	return if r.ident == m.ident && int(r.handlers) == m.handlers.len { .same } else { .different }
 }
 
 // ident_text says the verdict in one line.

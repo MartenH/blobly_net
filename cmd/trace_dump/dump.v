@@ -58,14 +58,14 @@ fn main() {
 		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, mask)
 	}) or {}
 	mut ident_said := false
-	t0 := time.ticks()
+	ident_by := time.sys_mono_now() + 300 * u64(time.millisecond)
 	for {
-		left := 300 - int(time.ticks() - t0)
-		if left <= 0 {
+		now := time.sys_mono_now()
+		if now >= ident_by {
 			break
 		}
-		r := bus.recv(left) or { break }
-		if r.id == f.rsp && telem.is_ident_rsp(r.data) {
+		r := bus.recv(int((ident_by - now) / u64(time.millisecond)) + 1) or { break }
+		if r.id == f.rsp && r.extended == (f.rsp > 0x7ff) && telem.is_ident_rsp(r.data) {
 			ans := telem.decode_ident_rsp(r.data)
 			println(if has_man { man.ident_text(ans) } else { telem.image_ident_text(ans) })
 			ident_said = true

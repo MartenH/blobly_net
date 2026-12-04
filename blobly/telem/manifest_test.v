@@ -115,4 +115,11 @@ rsp,0x7e3,can0
 	assert m.frames.cmd == 0x7e2 && m.frames.rsp == 0x7e3
 	plain := parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\ncmd,0x7e2,can0\n')!
 	assert !plain.has_ident
+	// a value past 32 bits is refused, never wrapped onto another identity
+	assert parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\nident,0xffffffff,-\n')!.ident == 0xffffffff
+	for bad in ['0x100000001', '4294967297', '99999999999999999999999'] {
+		if _ := parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\nident,${bad},-\n') {
+			assert false, '${bad} was read'
+		}
+	}
 }

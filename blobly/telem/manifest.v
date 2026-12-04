@@ -357,21 +357,28 @@ fn parse_can_id(s string) !u32 {
 		if hex == '' {
 			return error('empty hex id "${s}"')
 		}
-		mut v := u32(0)
+		mut v := u64(0)
 		for c in hex {
 			d := if c >= `0` && c <= `9` {
-				u32(c - `0`)
+				u64(c - `0`)
 			} else if c >= `a` && c <= `f` {
-				u32(c - `a` + 10)
+				u64(c - `a` + 10)
 			} else {
 				return error('bad hex digit in id "${s}"')
 			}
 			v = v * 16 + d
+			if v > 0xffff_ffff {
+				return error('id "${s}" does not fit 32 bits')
+			}
 		}
-		return v
+		return u32(v)
 	}
+	// ten digits at most, so the u64 parse cannot wrap before the range check
 	if !is_digits(t) {
 		return error('id is not a number: "${s}"')
+	}
+	if t.len > 10 || t.u64() > 0xffff_ffff {
+		return error('id "${s}" does not fit 32 bits')
 	}
 	return u32(t.u64())
 }
