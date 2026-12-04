@@ -213,10 +213,9 @@ mut:
 	// each row's databases by row index, carrying the row's `fill:` (project.Channel.row_db):
 	// what a generator's frame is built from, over its target rows (SenderRT.rows)
 	dbs_by_row [][]candb.Database
-	manifest     telem.Manifest
-	has_manifest bool
-	manifest_ref string // the `manifest:` value `manifest` was loaded from — names the trace target's channel
-	manifest_errs map[string]string // why each `manifest:` that could not be read was not — the Trace Chart says its target's
+	// every row's own `manifest:`, as read (tool_target.v): a node a row describes is a target of the
+	// Trace Chart and the Shell on that row, beside the nodes the system model describes
+	row_mans []RowManifest
 	// Monotonic ns anchor for every row/record timestamp. Was `t0 i64` in ms via time.ticks(),
 	// which quantised t_ms to whole milliseconds — a 1 kHz bus showed every frame at the same
 	// stamp as its neighbour, and an FPS column computed from those stamps divides by zero.
@@ -685,6 +684,17 @@ mut:
 	trace_ident_asked bool
 	trace_check       telem.DumpCheck // app.trecs against the manifest (recheck_trace_locked)
 	trace_check_due   bool            // a dump landed: recheck on the GUI thread, never the worker's
+	// The Trace Chart's target (tool_target.v): its selection, the core(s) it addresses (-1 = every
+	// core its manifest lists), and the target as last drawn — published under mu for rx_loop,
+	// which routes the target's replies, and the panel's commands
+	trace_sel_key string
+	trace_core    int = -1
+	trace_tgt     ToolTarget
+	// the target the dump on screen was read from, written with app.trecs by the dump worker, so a
+	// selection changed afterwards does not rename its lanes; `trace_man` is its manifest as the GUI
+	// thread last copied it (draw_tchart, under mu), which the lane labels read unlocked
+	trace_dumped ToolTarget
+	trace_man    telem.Manifest
 	cursor_a        f64      // Trace Chart measurement markers A/B (µs); the swimlane drags them
 	cursor_b        f64
 	cursor_span     f64 // the span the cursors were placed for — re-seat A/B when a new dump loads
@@ -702,8 +712,10 @@ mut:
 	eth_target_buf    []u8   // the eth shell's board ip (session-only; manifest carries the port)
 	eth_shell_session u16    // persists across commands: a fresh client restarting at session 1
 	// would let a late reply to a timed-out command complete the NEXT one
-	eth_someip   telem.SomeipIdent // the eth shell's identity (its OWN slot — see rebuild)
-	eth_method   u16               // the eth shell's method id (0 = no eth shell)
+	// the Shell's target (tool_target.v), by its key; the Flash panel's, a node whose CAN shell
+	// takes `boot`, is its own
+	shell_sel_key string
+	flash_sel_key string
 	shell_lines  []string          // scrollback (guarded by mu; the worker appends)
 	shell_busy   bool              // single-flight: one command in flight at a time
 	shell_follow bool              // new output arrived — pin the scrollback to the bottom next frame
@@ -1234,6 +1246,7 @@ fn (mut app App) set_project(proj project.Project, path string) {
 	// A different project: what the operator said about the old one's buses does not carry.
 	app.j1939_override = .follow
 	app.trecs = []
+	app.trace_dumped = ToolTarget{}
 	app.trace_ident_have = false // another project's target said it
 	app.trace_ident_asked = false
 	app.diag_log.clear()
@@ -1411,12 +1424,7 @@ fn (mut app App) rebuild_from_proj() {
 	app.sims = []
 	app.senders = []
 	app.gen_bufs = []
-	app.has_manifest = false
-	app.manifest_ref = ''
-	app.manifest_errs = map[string]string{}
-	app.eth_someip = telem.SomeipIdent{}
-	app.eth_method = 0
-	app.manifest = telem.Manifest{}
+	app.row_mans = []
 	app.sel_id = -1
 	app.sel_db = -1
 	// the Simulation ticks are keyed by row index: each follows its row into the new set where
@@ -1490,32 +1498,26 @@ fn (mut app App) rebuild_from_proj() {
 			}
 		}
 		if ch.manifest != '' {
-			// the FIRST manifest stays the global telemetry/trace one (its
-			// consumers are CAN-channel-scoped); the eth RPC shell gets its
-			// OWN slot from whichever channel manifest declares it — the two
-			// roles must never displace each other in a mixed project
+			// a load failure must be SEEN: in the Log here, and by the Trace Chart and the Shell
+			// under the target it would have described
+			mut rm := RowManifest{
+				chan:  ch.name
+				iface: ch.iface
+				ref:   ch.manifest
+			}
 			if m := telem.load_manifest(app.resolve_asset(ch.manifest)) {
-				app.manifest_errs.delete(ch.manifest) // read now, whatever an alias row's read said
-				// the global slot serves the CAN consumers (trace/shell-frame/
-				// handler labels): the first NON-eth manifest owns it, and an
-				// eth manifest (classified by its SOME/IP identity — an eth
-				// image without a shell endpoint is still an eth image) holds
-				// it only until a CAN one shows up
-				if !app.has_manifest || (app.manifest.someip.service != 0 && m.someip.service == 0) {
-					app.manifest = m
-					app.has_manifest = true
-					app.manifest_ref = ch.manifest
-				}
-				if m.shell_method != 0 && app.eth_method == 0 {
-					app.eth_someip = m.someip
-					app.eth_method = m.shell_method
+				rm = RowManifest{
+					...rm
+					m: m
 				}
 			} else {
-				// a load/validation failure must be SEEN — silently keeping an
-				// earlier manifest reads as "no eth shell" with no reason
 				app.elog('manifest ${ch.manifest}: ${err}')
-				app.manifest_errs[ch.manifest] = err.msg()
+				rm = RowManifest{
+					...rm
+					err: '${ch.manifest}: ${err}'
+				}
 			}
+			app.row_mans << rm
 		}
 		// NOT ON A PASSIVE ROW, for the reason its simulation nodes are skipped below: a generator
 		// here would appear in the Generators panel with its controls armed and could never fire —
@@ -1616,7 +1618,6 @@ fn (mut app App) rebuild_from_proj() {
 	app.mu.lock()
 	app.resolve_sender_targets_locked()
 	app.push_listen_only_locked()
-	app.recheck_trace_locked() // the manifest may be another now, and the dump's lanes with it
 	// What the databases say about J1939, PER WIRE: a truck bus and a 29-bit diagnostic bus in
 	// one project get their own answers. The operator's override (j1939_override) is NOT
 	// touched here — this runs on every Save and Configuration edit, and a tick that a Save

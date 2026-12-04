@@ -94,19 +94,11 @@ fn (u &DtcUi) mask() u8 {
 
 // ---- the description: which system, which node ----
 
-// diag_sys_refresh keeps the DTC tab's system model current and publishes its nodes as targets on
-// the channels named after their buses. GUI thread.
-//
-// ONE identity decides both (`diag_sys_key`): the model's sysview.System.identity — every file it
-// was read from, system.toml and each ecu.toml, as it was read. The model is reloaded when the
-// path to use changes (the System panel's system.toml when one is loaded there, else the one
-// sysview.find_system finds). It is read when the key is cleared — a project load, the System
-// panel loading a file — and at Start (described_system), never polled: re-reading and hashing
-// every source every few seconds on this thread was a visible hitch, for an edit that matters
-// only to the next run. The targets are rebuilt from the model every frame and republished when anything a target shows
-// differs, the identity included — never by key alone, which survives a node renamed behind
-// unchanged ids.
-fn (mut app App) diag_sys_refresh() {
+// sys_model_refresh loads the system model the project's tools describe ECUs by — the system.toml
+// the System panel shows, else the one beside the project (`sysview.find_system`) — once per
+// clear of `diag_sys_key`: the Diagnostics panel's targets and DTC names, the Trace Chart's and the
+// Shell's targets all read it.
+fn (mut app App) sys_model_refresh() {
 	if app.diag_sys_key == '' {
 		path := if app.sys_loaded {
 			app.sys.path
@@ -129,11 +121,27 @@ fn (mut app App) diag_sys_refresh() {
 					app.diag_sys_ok = true
 					app.diag_sys_key = sy.identity()
 				} else {
-					app.elog('Diagnostics: ${path} could not be read (${err}); DTCs are shown by code')
+					app.elog('system model ${path} could not be read (${err}): no ECU is described from it — DTCs are shown by code, and the Trace Chart and Shell reach only what a channel\'s manifest names')
 				}
 			}
 		}
 	}
+}
+
+// diag_sys_refresh keeps the DTC tab's system model current and publishes its nodes as targets on
+// the channels named after their buses. GUI thread.
+//
+// ONE identity decides both (`diag_sys_key`): the model's sysview.System.identity — every file it
+// was read from, system.toml and each ecu.toml, as it was read. The model is reloaded when the
+// path to use changes (the System panel's system.toml when one is loaded there, else the one
+// sysview.find_system finds). It is read when the key is cleared — a project load, the System
+// panel loading a file — and at Start (described_system), never polled: re-reading and hashing
+// every source every few seconds on this thread was a visible hitch, for an edit that matters
+// only to the next run. The targets are rebuilt from the model every frame and republished when anything a target shows
+// differs, the identity included — never by key alone, which survives a node renamed behind
+// unchanged ids.
+fn (mut app App) diag_sys_refresh() {
+	app.sys_model_refresh()
 	// the CAN channels a target may be on, under the lock their flags are written under: an
 	// enabled monitored row, whichever row of its wire holds the reader
 	mut rows := []sysview.ChanRef{}

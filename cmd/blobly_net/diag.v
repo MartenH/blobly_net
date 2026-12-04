@@ -325,19 +325,22 @@ fn mask_popcount(mask u16) int {
 	return n
 }
 
-// send_trace_cmd fires one TraceCmd (arm/stop/reset) on the traced channel with the manifest
-// core mask — a fire-and-forget control frame (no ISO-TP), used by the Record/Stop buttons.
+// send_trace_cmd fires one TraceCmd (arm/stop) at the Trace Chart's target — on its channel, at
+// its command id, to the core(s) chosen — a fire-and-forget control frame (no ISO-TP), used by the
+// Record/Stop buttons.
 fn (mut app App) send_trace_cmd(opcode u8) bool {
-	iface := app.trace_iface()
-	if iface == '' {
-		app.trace_status = 'no running channel'
+	app.mu.lock()
+	t := app.trace_tgt
+	core := app.trace_core
+	app.mu.unlock()
+	if t.iface == '' {
+		app.trace_status = 'no target to send to'
 		return false
 	}
-	f := app.manifest.frames.or_defaults() // config-driven cmd id (falls back to the default)
-	return app.tx_on(iface, transport.CanFrame{
-		id:       f.cmd
-		extended: trace_ext(f.cmd) // 29-bit ids must go out extended, else SocketCAN masks them
-		data:     telem.encode_trace_cmd(opcode, telem.filter_all, app.trace_core_mask())
+	return app.tx_on(t.iface, transport.CanFrame{
+		id:       t.frames.cmd
+		extended: trace_ext(t.frames.cmd) // 29-bit ids must go out extended, else SocketCAN masks them
+		data:     telem.encode_trace_cmd(opcode, telem.filter_all, t.core_mask(core))
 	})
 }
 
@@ -348,94 +351,12 @@ fn trace_ext(id u32) bool {
 	return id > 0x7ff
 }
 
-// trace_iface picks the channel to command the dump on: the running monitor channel that
-// carries the telemetry manifest (the target being traced), so a multi-channel project sends
-// to the right bus. Falls back to the first running channel when no channel has a manifest.
-fn (app &App) trace_iface() string {
-	// IS THIS WIRE BEING READ, not "does this row hold the reader". Under one reader per wire a
-	// manifest attached to a non-owner alias left that row with running == false, so its
-	// manifest was ignored and another destination's channel answered for it — trace commands
-	// going to the wrong bus in a multi-bus project.
-	//
-	// UNDER THE LOCK, taken here. None of the callers (trace_dump_worker, the shell, the flash
-	// worker, the panel) hold app.mu, so the scan must take it itself.
-	mut a := unsafe { app }
-	a.mu.lock()
-	i := a.trace_chan_locked(true)
-	found := if i >= 0 { a.chans[i].iface } else { '' }
-	a.mu.unlock()
-	return found
-}
-
-// trace_chan_locked picks the row trace commands go out on: the one carrying the manifest the
-// trace ids came from, else any row with a manifest, else the first running row. `read` asks
-// that the wire be read now (a run); false answers the same question for a stopped project.
-// -1 = none. Caller holds app.mu.
-fn (app &App) trace_chan_locked(read bool) int {
-	for want_ref in [true, false] {
-		for i, c in app.chans {
-			if !c.monitorable() || c.manifest == '' || (want_ref && c.manifest != app.manifest_ref) {
-				continue
-			}
-			if !read || app.dest_is_read_locked(c.iface) {
-				return i
-			}
-		}
-	}
-	for i, c in app.chans {
-		if c.monitorable() && (c.running || !read) {
-			return i
-		}
-	}
-	return -1
-}
-
-// on_trace_wire_locked reports whether `dest` (a destination_key) is the wire trace commands go out
-// on now. Caller holds app.mu.
-fn (app &App) on_trace_wire_locked(dest string) bool {
-	i := app.trace_chan_locked(true)
-	return i >= 0 && transport.destination_key(app.chans[i].iface) == dest
-}
-
-// trace_target_text names what Record / Stop / Dump address: the node and cores the manifest
-// describes, then the channel the commands go out on and the command id — and, when that
-// channel's own manifest could not be read, which one and why.
-fn (app &App) trace_target_text() (string, string, string) {
-	mut a := unsafe { app }
-	a.mu.lock()
-	i := a.trace_chan_locked(a.running)
-	chan := if i >= 0 { '${a.chans[i].name} (${a.chans[i].iface})' } else { '' }
-	ref := if i >= 0 { a.chans[i].manifest } else { '' }
-	carries := i >= 0 && ref == a.manifest_ref
-	a.mu.unlock()
-	if chan == '' {
-		return 'target: none', 'no channel to send the trace commands on', ''
-	}
-	why := if ref != '' { app.manifest_errs[ref] or { '' } } else { '' }
-	failed := if why != '' { 'manifest ${ref}: ${why}' } else { '' }
-	node := if failed != '' {
-		'unknown — its manifest could not be read'
-	} else if !app.has_manifest {
-		'whichever node answers the default ids'
-	} else if !carries {
-		// a fallback route: the loaded manifest describes a node on another channel
-		'unknown — this channel does not carry the loaded manifest'
-	} else if app.manifest.node != '' {
-		app.manifest.node
-	} else {
-		manifest_owner(app.resolve_asset(app.manifest_ref))
-	}
-	// the cores Dump addresses: the bits of the mask it sends (0 = the one default core)
-	mask := app.trace_core_mask()
-	mut cores := []string{}
-	for b in 0 .. 16 {
-		if mask & (u16(1) << u16(b)) != 0 {
-			cores << b.str()
-		}
-	}
-	core_txt := if cores.len > 0 { ', cores ${cores.join(' + ')}' } else { '' }
-	cmd := app.manifest.frames.or_defaults().cmd
-	return 'target: ${node}${core_txt}', 'on ${chan} · cmd 0x${cmd:03X}', failed
+// is_trace_reply_locked: `f`, read on wire `dest`, is the Trace Chart's target answering — its
+// response id, on its wire (another node on another bus may answer on the same default ids).
+// Caller holds app.mu.
+fn (app &App) is_trace_reply_locked(id u32, ext bool, dest string) bool {
+	return id == app.trace_tgt.frames.rsp && app.trace_tgt.iface != ''
+		&& ext == trace_ext(app.trace_tgt.frames.rsp) && app.trace_tgt.wire == dest
 }
 
 // manifest_owner names a manifest by the folder it was generated for: `<node>/gen/x.csv` ->
@@ -446,24 +367,22 @@ fn manifest_owner(ref string) string {
 	return if owner in ['', '.'] { os.file_name(ref) } else { owner }
 }
 
-// trace_core_mask builds a dump mask from the manifest's distinct cores, so "Dump" reads out
-// every core the target declares. A single-core target uses mask 0 (the receiving/default
-// core in the core_mask contract) regardless of the core *label* the manifest gives it — a
-// single-core manifest that names its core "1" must still dump, not send 0x0002 to a core-0
-// target. Only a genuinely multi-core manifest sets per-core bits (bit i = core i).
-fn (app &App) trace_core_mask() u16 {
-	mut seen := map[int]bool{}
-	for h in app.manifest.handlers {
-		if h.core >= 0 && h.core < 16 {
-			seen[h.core] = true
-		}
+// core_mask is the trace command's core mask for `core` (-1 = every core the target's manifest
+// lists). A single-core target uses mask 0 (the receiving/default core in the core_mask contract)
+// whatever core *label* its manifest gives it — a single-core manifest that names its core "1" must
+// still dump, not send 0x0002 to a core-0 target. Only a multi-core manifest sets per-core bits
+// (bit i = core i).
+fn (t ToolTarget) core_mask(core int) u16 {
+	cores := t.cores.filter(it >= 0 && it < 16)
+	if cores.len <= 1 {
+		return 0
 	}
-	if seen.len <= 1 {
-		return 0 // no manifest, or a single core: the default receiving core
+	if core >= 0 && core in cores {
+		return u16(1) << u16(core)
 	}
 	mut mask := u16(0)
-	for core, _ in seen {
-		mask |= u16(1) << u16(core)
+	for c in cores {
+		mask |= u16(1) << u16(c)
 	}
 	return mask
 }

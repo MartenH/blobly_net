@@ -1056,21 +1056,13 @@ fn draw_shell(mut app App) {
 		vgui.end()
 		return
 	}
-	// the eth RPC shell (manifest `ethmod,shell,method`) needs NO CAN channel:
-	// it dials the board's UDP endpoint directly, Start or not
-	eth := app.eth_method != 0 && app.eth_someip.service != 0
-	// NOTE (codex #65): absence of manifest metadata does NOT mean "no shell endpoint".
-	// ShellFrames.or_defaults() — which the worker itself calls — supplies 0x7F0/0x7F2/0x7F1,
-	// so a legacy manifest (no `# shell frames` section) and a manifest-less project both
-	// reach a default-configured target. The GUI must follow the module's interpretation
-	// instead of redefining zero-valued ids as unavailable, so this is a HINT, not a gate.
-	if !eth && app.manifest.shell.input == 0 {
-		vgui.text_dim('no shell frames declared — using the defaults (0x7F0/0x7F2/0x7F1)')
-	}
-	if !app.running && !eth {
-		vgui.text_dim('press Start (the shell needs the channel open to reach the target)')
-		vgui.end()
-		return
+	// which node's shell: the selector every tool panel has. One over SOME/IP needs no channel,
+	// and is reached Start or not; one on CAN is reached on a channel of the run.
+	targets := app.shell_targets()
+	tgt := draw_tool_target('##shell_target', targets, app.shell_sel_key, 'a shell') or { ToolTarget{} }
+	app.shell_sel_key = tgt.key
+	if tgt.iface != '' && !app.running {
+		vgui.text_dim('stopped: Start the project to reach it on its channel')
 	}
 	app.mu.lock()
 	lines := app.shell_lines.clone()
@@ -1087,11 +1079,12 @@ fn draw_shell(mut app App) {
 		vgui.scroll_bottom()
 	}
 	vgui.child_end()
-	if eth {
+	if tgt.eth && tgt.host == '' {
+		// a manifest on a row says the method and port; the address is the board's, typed here
 		vgui.set_next_item_width(130 * app.prefs.ui_scale)
 		vgui.input_text('##ethtarget', mut app.eth_target_buf)
 		vgui.same_line()
-		vgui.text_dim('board ip — SOME/IP method 0x${app.eth_method.hex()} :${app.eth_someip.port}')
+		vgui.text_dim('board ip — SOME/IP method 0x${tgt.method.hex()} :${tgt.ident.port}')
 	}
 	vgui.set_next_item_width(-40 * app.prefs.ui_scale)
 	if vgui.console_input('##shellin', mut app.shell_buf) {
@@ -1105,15 +1098,22 @@ fn draw_shell(mut app App) {
 		} else if line != '' {
 			if busy {
 				app.shell_append('(busy — previous command still running)')
-			} else if eth {
-				// snapshot target AND identity HERE: the worker must not read
-				// the UI's mutable buffer, and rebuild_from_proj (a project
-				// switch mid-command) clears eth_someip/eth_method under it
-				spawn shell_worker_eth(app, line, vgui.buf_str(app.eth_target_buf).trim_space(),
-					app.eth_someip, app.eth_method)
+			} else if tgt.eth {
+				// the address resolved HERE: the worker must not read the UI's mutable buffer
+				host := if tgt.host != '' {
+					tgt.host
+				} else {
+					vgui.buf_str(app.eth_target_buf).trim_space()
+				}
+				spawn shell_worker_eth(app, line, host, tgt.ident, tgt.method)
+			} else if tgt.iface == '' {
+				app.shell_append('(no target)')
+			} else if !app.running {
+				app.shell_append('> ${line}')
+				app.shell_append('(Start the project first: the shell is reached on its channel)')
 			} else {
 				app.reserve_tool_reader()
-				spawn shell_worker(app, line)
+				spawn shell_worker(app, line, tgt)
 			}
 		}
 	}
@@ -1175,6 +1175,11 @@ fn draw_flash(mut app App) {
 		vgui.end()
 		return
 	}
+	// which node: one whose CAN shell takes `boot` (the selector every tool panel has); the
+	// bootloader it resets into is reached on the same channel, at the ids below
+	targets := app.shell_targets().filter(!it.eth)
+	tgt := draw_tool_target('##flash_target', targets, app.flash_sel_key, 'a CAN shell to send `boot` to') or { ToolTarget{} }
+	app.flash_sel_key = tgt.key
 	if !app.running {
 		vgui.text_dim('press Start (needs the blobly bootloader on the bus)')
 		vgui.end()
@@ -1210,10 +1215,10 @@ fn draw_flash(mut app App) {
 	// enter boot: the running APP's shell `boot` command (bootcell + reset).
 	// Silence is the ack — the boot manager answers the UDS ids afterwards.
 	if vgui.button('Enter boot mode') && !busy {
-		sh := app.manifest.shell.or_defaults()
-		iface := app.trace_iface()
+		sh := tgt.shell
+		iface := tgt.iface
 		if iface == '' {
-			app.flash_append('(no running channel)')
+			app.flash_append('(no target)')
 		} else if app.tx_on(iface, transport.CanFrame{
 			id:       sh.input
 			extended: trace_ext(sh.input)
@@ -1234,9 +1239,11 @@ fn draw_flash(mut app App) {
 		ver := u32(vgui.buf_str(app.flash_ver_buf).u64())
 		if path == '' {
 			app.flash_append('(pick an image first)')
+		} else if tgt.iface == '' {
+			app.flash_append('(no target)')
 		} else {
 			app.reserve_tool_reader()
-			spawn flash_worker(app, path, base, req, rsp, ver)
+			spawn flash_worker(app, tgt.iface, path, base, req, rsp, ver)
 		}
 	}
 	if busy {

@@ -48,11 +48,12 @@ pub:
 // manifest"; or_defaults() fills those from the built-in id_* constants.
 pub struct TraceFrames {
 pub mut:
-	cmd     u32 // host -> target capture control (id_trace_cmd)
-	rsp     u32 // target -> host ack/status (id_trace_rsp)
-	stat    u32 // unsolicited per-handler stats (id_handlerstat)
-	record  u32 // ISO-TP dump payload (id_record)
-	dump_fc u32 // ISO-TP flow control for the dump (id_dump_fc)
+	cmd     u32    // host -> target capture control (id_trace_cmd)
+	rsp     u32    // target -> host ack/status (id_trace_rsp)
+	stat    u32    // unsolicited per-handler stats (id_handlerstat)
+	record  u32    // ISO-TP dump payload (id_record)
+	dump_fc u32    // ISO-TP flow control for the dump (id_dump_fc)
+	bus     string // the node's own controller the frames are on (`can0`), as its manifest says; '' = not said
 }
 
 // ShellFrames are the CAN shell's three ids from the manifest's `# shell frames` section:
@@ -60,9 +61,10 @@ pub mut:
 // on `out`, and paces it with flow control on `fc`. (`input` because `in` is a keyword.)
 pub struct ShellFrames {
 pub mut:
-	input u32 // host -> target: one raw frame = one command line
-	fc    u32 // host -> target: ISO-TP flow control for the response
-	out   u32 // target -> host: the response text (one ISO-TP block)
+	input u32    // host -> target: one raw frame = one command line
+	fc    u32    // host -> target: ISO-TP flow control for the response
+	out   u32    // target -> host: the response text (one ISO-TP block)
+	bus   string // the node's own controller the frames are on (`can0`); '' = not said
 }
 
 // or_defaults fills unset (0) ids with loom2v's [shell] defaults, so a manifest predating the
@@ -72,6 +74,7 @@ pub fn (f ShellFrames) or_defaults() ShellFrames {
 		input: if f.input != 0 { f.input } else { 0x7f0 }
 		fc:    if f.fc != 0 { f.fc } else { 0x7f2 }
 		out:   if f.out != 0 { f.out } else { 0x7f1 }
+		bus:   f.bus
 	}
 }
 
@@ -84,6 +87,7 @@ pub fn (f TraceFrames) or_defaults() TraceFrames {
 		stat:    if f.stat != 0 { f.stat } else { id_handlerstat }
 		record:  if f.record != 0 { f.record } else { id_record }
 		dump_fc: if f.dump_fc != 0 { f.dump_fc } else { id_dump_fc }
+		bus:     f.bus
 	}
 }
 
@@ -217,6 +221,9 @@ pub fn parse_manifest(text string) !Manifest {
 				}
 				else {} // unknown frame name — ignore (forward-compatible with new frames)
 			}
+			if cols[0] != 'ident' && frames.bus == '' && cols.len > 2 && cols[2] != '-' {
+				frames.bus = cols[2]
+			}
 
 			continue
 		}
@@ -233,6 +240,9 @@ pub fn parse_manifest(text string) !Manifest {
 				'fc' { shellf.fc = id }
 				'out' { shellf.out = id }
 				else {} // unknown frame name — ignore (forward-compatible)
+			}
+			if shellf.bus == '' && cols.len > 2 && cols[2] != '-' {
+				shellf.bus = cols[2]
 			}
 
 			continue

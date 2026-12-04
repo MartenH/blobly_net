@@ -754,9 +754,6 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 			a.notify('${iface}: ${w}')
 		}
 	}
-	// the TraceRsp id is config-static (the manifest is only mutated while stopped, so it can't
-	// change under a running RX loop) — resolve it once, not per frame in the hot path.
-	rsp_id := a.manifest.frames.or_defaults().rsp
 	// the controller's fault ladder, polled ~1/s and reported on TRANSITIONS only — the
 	// local last-state means no unlocked read of shared state, and the write is generation
 	// -guarded like every other flag this loop owns
@@ -1078,11 +1075,10 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// A TraceRsp (per core) reports the capture state + freeze CAUSE — the only way to tell a
 		// trigger-frozen dump from a manual stop. Update it even while the table is paused: the
 		// freeze status is independent of the row capture, and it's what you watch during a pause.
-		// Only from the wire trace commands go out on (trace_chan_locked(true), what the Dump worker
-		// sends on): another node on another bus may answer on the same default ids. Asked only
-		// for a frame on the rsp id, so the hot path pays one compare.
-		if !ours && f.id == rsp_id && f.extended == trace_ext(rsp_id) && f.data.len >= 8
-			&& a.on_trace_wire_locked(want_dest) {
+		// Only the Trace Chart's target, on the wire its commands go out on: another node on another
+		// bus may answer on the same default ids. The id is compared first, so the hot path pays
+		// one compare.
+		if !ours && f.data.len >= 8 && a.is_trace_reply_locked(f.id, f.extended, want_dest) {
 			if telem.is_ident_rsp(f.data) {
 				// the op_ident answer (asked by trace_dump_worker) says which manifest the image
 				// was generated with — node-wide, not a ring's state
@@ -1243,8 +1239,8 @@ const trace_ident_wait_ms = 300
 // the selected cores, reassembling each per-core ISO-TP block on 0x7E5 (sending flow control
 // on 0x7E6) and decoding the records into app.trecs for the swimlane: a
 // single-flight busy flag, a short-lived spawn, a blocking transfer, results under mu + wake.
-fn trace_dump_worker(app &App, core_mask u16) {
-	// A TOOL READER: reads app.chans and app.manifest to find the trace endpoint, unlocked. Not ended by Stop, so the
+fn trace_dump_worker(app &App, t ToolTarget, core_mask u16) {
+	// A TOOL READER: reads app.chans for the channel's rate, unlocked. Not ended by Stop, so the
 	// wait must not include it — see App.tool_readers.
 	defer {
 		release_tool_reader(app)
@@ -1257,15 +1253,9 @@ fn trace_dump_worker(app &App, core_mask u16) {
 	}
 	a.trace_busy = true
 	a.mu.unlock()
-	iface := a.trace_iface()
-	if iface == '' {
-		a.set_trace_status('dump: no running channel')
-		a.trace_done()
-		return
-	}
-	// the trace frame ids are config-driven on the target — read them from the loaded manifest
-	// (or_defaults fills the trace_demo wire when the manifest omits the `# trace frames` block).
-	f := a.manifest.frames.or_defaults()
+	iface := t.iface
+	// the trace frame ids are config-driven on the target — its manifest's, or the defaults
+	f := t.frames
 	// the host is the ISO-TP receiver: it sends flow control on dump_fc and receives the dump
 	// data on record (open before commanding, so the socket buffers the target's first frame).
 	// ISO-TP addressing must match the frame width — a 29-bit trace id would otherwise be masked
@@ -1387,7 +1377,8 @@ fn trace_dump_worker(app &App, core_mask u16) {
 	}
 	a.mu.lock()
 	a.trecs = synthesize_idle(recs)
-	a.trace_check_due = true // checked on the GUI thread, which alone writes app.manifest
+	a.trace_dumped = t // the lanes are named from the manifest of the node they were read from
+	a.trace_check_due = true
 	a.rev++
 	a.trace_recording = false // the dump froze the buffer; Record re-arms for a new window
 	// Say plainly whether the cores share a timeline. With >1 core and no measured offset the
@@ -1418,7 +1409,7 @@ fn trace_dump_worker(app &App, core_mask u16) {
 // shell_worker sends one command line and collects the response. Mirrors the trace worker:
 // a single-flight busy flag, a short-lived spawn, a blocking ISO-TP recv, results under mu +
 // wake. The shell ids come from the manifest's `# shell frames` section (or loom2v defaults).
-fn shell_worker(app &App, line string) {
+fn shell_worker(app &App, line string, t ToolTarget) {
 	// A TOOL READER: reads app.chans through bitrate_iface for the target bus, unlocked. Not ended by Stop, so the
 	// wait must not include it — see App.tool_readers.
 	defer {
@@ -1439,16 +1430,12 @@ fn shell_worker(app &App, line string) {
 		vgui.wake()
 	}
 	a.shell_append('> ' + line)
-	iface := a.trace_iface()
-	if iface == '' {
-		a.shell_append('(no running channel)')
-		return
-	}
+	iface := t.iface
 	if line.len > 8 {
 		a.shell_append('(line too long — the target takes one 8-byte frame per command)')
 		return
 	}
-	sh := a.manifest.shell.or_defaults()
+	sh := t.shell
 	// the host is the ISO-TP receiver: flow control out on `fc`, the response in on `out`
 	// (opened before the command is sent, so the socket buffers the target's first frame).
 	tapped := a.open_tap(iface, org_tx) or {
@@ -1482,7 +1469,7 @@ fn shell_worker(app &App, line string) {
 // flash.program. The target must already be in its boot manager — the
 // panel's "enter boot" button gets it there (the app's shell `boot` command;
 // no reply, the reset is the ack).
-fn flash_worker(app &App, path string, base u32, req_id u32, rsp_id u32, ver u32) {
+fn flash_worker(app &App, iface string, path string, base u32, req_id u32, rsp_id u32, ver u32) {
 	// A TOOL READER: reads app.chans through bitrate_iface for the bus it flashes over, unlocked. Not ended by Stop, so the
 	// wait must not include it — see App.tool_readers.
 	defer {
@@ -1512,11 +1499,6 @@ fn flash_worker(app &App, path string, base u32, req_id u32, rsp_id u32, ver u32
 	}
 	defer {
 		a.diag_tool_end()
-	}
-	iface := a.trace_iface()
-	if iface == '' {
-		a.flash_append('(no running channel)')
-		return
 	}
 	image := os.read_bytes(path) or {
 		a.flash_append('(read ${path}: ${err})')

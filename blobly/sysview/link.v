@@ -225,17 +225,7 @@ pub fn (sys &System) diag_bus(n &SysNode) ?string {
 	if n.desc.isotp_bus == '' {
 		return if cans.len == 1 { cans[0] } else { none }
 	}
-	for b in cans {
-		for sb in sys.buses {
-			if sb.name == b {
-				local := if n.buses.len == 1 { 'can0' } else { sb.iface }
-				if local == n.desc.isotp_bus {
-					return b
-				}
-			}
-		}
-	}
-	return none
+	return sys.bus_of_local(n, n.desc.isotp_bus)
 }
 
 // NodeDoip is one node's diagnostic server over DoIP, as the system describes it.

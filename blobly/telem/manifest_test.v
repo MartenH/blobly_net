@@ -165,6 +165,9 @@ VehSpeed,VehicleSpeed,speed,0,16,u16
 	assert m.has_ident && m.ident == 0x879ae5e3
 	assert m.frames.cmd == 0x7e8 && m.frames.rsp == 0x7e9
 	assert m.shell.input == 0x7f0 && m.shell.fc == 0x7f2 && m.shell.out == 0x7f1
+	// the node's own controller the frames are on, which the system model maps to a bus
+	assert m.frames.bus == 'can0' && m.shell.bus == 'can0'
+	assert m.frames.or_defaults().bus == 'can0'
 	assert m.someip.service == 0 // `[someip]` in a peers header's note names no section
 	// a section this reader does not read ends the one before it, whatever comes after
 	t := parse_manifest('# fb.handlers: id,partition,core,fb,handler,period_us,thread
