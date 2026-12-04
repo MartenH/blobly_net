@@ -113,6 +113,13 @@ pub fn (sys &System) shell_targets(chans []ChanRef) []FrameTarget {
 	return out
 }
 
+// manifests_built: whether any node on system bus `bus` has its manifest here. Where none has, the
+// nodes' builds have not run in this checkout (flashed from elsewhere), and the model says nothing
+// of what is on the bus; where one has, a node that declares no recorder or shell has none.
+pub fn (sys &System) manifests_built(bus string) bool {
+	return sys.nodes.any(bus in it.buses && it.manifest.found)
+}
+
 // unread_manifests: every node whose own manifest is there and could not be read, on each channel
 // named after a CAN bus it is on — where its frames would be, had it been read.
 pub fn (sys &System) unread_manifests(chans []ChanRef) []FrameTarget {

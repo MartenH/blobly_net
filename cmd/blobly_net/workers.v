@@ -1282,6 +1282,7 @@ fn trace_dump_worker(app &App, t ToolTarget, core_mask u16) {
 	a.mu.lock()
 	a.trace_ident_have = false
 	a.trace_ident_asked = true
+	a.trace_ident_of = t
 	a.mu.unlock()
 	a.tx_on(iface, transport.CanFrame{
 		id:       f.cmd

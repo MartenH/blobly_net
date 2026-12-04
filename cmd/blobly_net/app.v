@@ -695,6 +695,9 @@ mut:
 	// thread last copied it (draw_tchart, under mu), which the lane labels read unlocked
 	trace_dumped ToolTarget
 	trace_man    telem.Manifest
+	// the target the last op_ident was asked of (trace_ident is its answer), set by the dump worker:
+	// its manifest is what the answer is judged against, whether or not that dump then succeeded
+	trace_ident_of ToolTarget
 	cursor_a        f64      // Trace Chart measurement markers A/B (µs); the swimlane drags them
 	cursor_b        f64
 	cursor_span     f64 // the span the cursors were placed for — re-seat A/B when a new dump loads
@@ -1500,15 +1503,18 @@ fn (mut app App) rebuild_from_proj() {
 		if ch.manifest != '' {
 			// a load failure must be SEEN: in the Log here, and by the Trace Chart and the Shell
 			// under the target it would have described
+			path := app.resolve_asset(ch.manifest)
 			mut rm := RowManifest{
 				chan:  ch.name
 				iface: ch.iface
 				ref:   ch.manifest
+				node:  manifest_owner(path)
 			}
-			if m := telem.load_manifest(app.resolve_asset(ch.manifest)) {
+			if m := telem.load_manifest(path) {
 				rm = RowManifest{
 					...rm
-					m: m
+					node: if m.node != '' { m.node } else { rm.node }
+					m:    m
 				}
 			} else {
 				app.elog('manifest ${ch.manifest}: ${err}')

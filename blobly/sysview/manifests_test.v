@@ -14,6 +14,8 @@ fn man_fixture() string {
 interface = "can0"
 [bus.edge]
 interface = "can1"
+[bus.body]
+interface = "can2"
 [bus.tel]
 kind    = "someip"
 service = 0x0100
@@ -94,6 +96,8 @@ fn test_a_node_is_traced_on_the_row_named_after_its_frames_bus() {
 	assert sys.shell_targets(chans).map(sys.nodes[it.node].name) == ['domain']
 	// a row of no node's bus reaches nobody
 	assert sys.trace_targets([ChanRef{'CAN1', 'vcan0'}]) == []
+	// a bus no node has a generated manifest on says nothing of what is there
+	assert sys.manifests_built('compute') && !sys.manifests_built('body')
 	// two rows of one name: two targets, each said to share it
 	twins := sys.trace_targets([ChanRef{'compute', 'vcan0'}, ChanRef{'compute', 'vcan2'}])
 	assert twins.len == 2 && twins.all(it.shared_name)

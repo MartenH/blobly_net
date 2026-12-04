@@ -40,16 +40,9 @@ struct RowManifest {
 	chan  string
 	iface string
 	ref   string
+	node  string // who it describes: its node, else the folder it was generated into
 	m     telem.Manifest
 	err   string // it could not be read: `<ref>: <why>`
-}
-
-// node_name is who a row's manifest describes: its node, else the folder it was generated into.
-fn (rm RowManifest) node_name(app &App) string {
-	if rm.err == '' && rm.m.node != '' {
-		return rm.m.node
-	}
-	return manifest_owner(app.resolve_asset(rm.ref))
 }
 
 // cores_of is the cores a manifest's handlers run on, in order.
@@ -179,7 +172,7 @@ fn (mut app App) trace_targets() []ToolTarget {
 		if rm.err == '' && rm.m.someip.service != 0 && rm.m.frames.cmd == 0 {
 			continue
 		}
-		name := rm.node_name(app)
+		name := rm.node
 		if out.any(it.node == name && it.chan == rm.chan && it.iface == rm.iface) {
 			continue
 		}
@@ -223,10 +216,11 @@ fn (mut app App) shell_targets() []ToolTarget {
 		}
 	}
 	for rm in app.row_mans {
-		name := rm.node_name(app)
-		if rm.err == '' && rm.m.shell_method != 0 && rm.m.someip.service != 0 {
-			// an eth image: its shell needs no CAN row, at an address the operator types
-			if !out.any(it.eth && it.node == name) {
+		name := rm.node
+		if rm.err == '' && rm.m.someip.service != 0 && rm.m.shell.input == 0 {
+			// an eth image: its shell, if it has one, needs no CAN row, at an address the
+			// operator types; it says nothing of a shell on this row
+			if rm.m.shell_method != 0 && !out.any(it.eth && it.node == name) {
 				out << eth_shell_target(name, '', rm.m.someip, rm.m.shell_method)
 			}
 			continue
@@ -251,15 +245,30 @@ fn (mut app App) shell_targets() []ToolTarget {
 	return grouped_tools(out)
 }
 
-// undescribed is the channels in `rows` the system model says nothing about — not named after one
-// of its buses. On one it does describe, the model's nodes are who is there, and a node it gives
-// no recorder or shell has none: guessing the default ids there would offer what times out.
+// undescribed is the channels in `rows` the system model says nothing about: not named after one
+// of its buses, or after one no node has its manifest generated for here (`manifests_built`). On
+// one it does describe, the model's nodes are who is there, and a node it gives no recorder or
+// shell has none: guessing the default ids there would offer what times out.
 fn (app &App) undescribed(rows []sysview.ChanRef) []sysview.ChanRef {
 	if !app.diag_sys_ok {
 		return rows
 	}
 	buses := app.diag_sys.buses.map(it.name)
-	return rows.filter(it.name !in buses)
+	return rows.filter(it.name !in buses || !app.diag_sys.manifests_built(it.name))
+}
+
+// flash_targets lists where the Flash panel can program a node: every CAN shell `boot` can be sent
+// to, and every other CAN channel, where the bootloader answering the ids the panel gives is
+// flashed (a board already in its bootloader needs no shell).
+fn (mut app App) flash_targets() []ToolTarget {
+	mut out := app.shell_targets().filter(!it.eth)
+	for r in app.tool_rows() {
+		if !out.any(it.chan == r.name && it.iface == r.iface) {
+			out << can_shell_target('', r.name, r.iface, false, telem.Manifest{}, false,
+				'no node on ${r.name} is described with a shell: Enter boot mode sends `boot` to the default ids; Flash talks to whichever bootloader answers the ids below')
+		}
+	}
+	return grouped_tools(out)
 }
 
 // trace_target_chosen is the Trace Chart's target as its selector would pick it, for a dump started
@@ -290,11 +299,18 @@ fn grouped_tools(ts []ToolTarget) []ToolTarget {
 	return out
 }
 
+// none_described is what a panel says with nothing to address: no node on its channels has `what`.
+fn none_described(what string) string {
+	return "none: no node on an enabled CAN channel is described with ${what} — a blobly_emb node's build declares it in the gen/trace-manifest.csv beside its ecu.toml, which the system model (system.toml beside the project) or a channel's `manifest:` points at"
+}
+
 // draw_tool_target is a panel's `target` selector — the Diagnostics panel's: the targets grouped
-// under their channel, the one chosen (the one keyed `sel_key`, followed by its key when the list
-// changes, else the first) returned, and what there is to say about it below. none when there is
-// nothing to address.
-fn draw_tool_target(id string, targets []ToolTarget, sel_key string, what string) ?ToolTarget {
+// under their channel, and what there is to say about the one chosen below it. It returns that
+// target (ToolTarget{} when there is nothing to address) and the key to keep: the operator's pick,
+// else `sel_key` unchanged — the target keyed so, followed by its key when the list changes, else
+// the first while it is not listed, so a channel retired for a moment does not lose the choice.
+// `held`: shown, not changeable (a dump in flight addresses it).
+fn draw_tool_target(id string, targets []ToolTarget, sel_key string, none_text string, held bool) (ToolTarget, string) {
 	mut sel := 0
 	for i, t in targets {
 		if t.key == sel_key {
@@ -302,19 +318,24 @@ fn draw_tool_target(id string, targets []ToolTarget, sel_key string, what string
 			break
 		}
 	}
+	mut key := sel_key
 	vgui.align_text_to_frame_padding()
 	vgui.text('target')
 	vgui.same_line()
 	if targets.len == 0 {
-		vgui.text_dim_wrapped("none: no node on an enabled CAN channel is described with ${what} — a blobly_emb node's build declares it in the gen/trace-manifest.csv beside its ecu.toml, which the system model (system.toml beside the project) or a channel's `manifest:` points at")
-		return none
+		vgui.text_dim_wrapped(none_text)
+		return ToolTarget{}, key
 	}
-	if targets.len > 1 {
+	if targets.len > 1 && !held {
 		vgui.set_next_item_width(-1)
-		sel = vgui.combo_grouped(id, targets[sel].label, targets.map(it.item), targets.map(it.group),
+		picked := vgui.combo_grouped(id, targets[sel].label, targets.map(it.item), targets.map(it.group),
 			sel)
+		if picked != sel {
+			sel = picked
+			key = targets[sel].key
+		}
 	} else {
-		vgui.text_dim(targets[0].label)
+		vgui.text_dim(targets[sel].label)
 	}
 	t := targets[sel]
 	if t.warn {
@@ -322,5 +343,5 @@ fn draw_tool_target(id string, targets []ToolTarget, sel_key string, what string
 	} else if t.note != '' {
 		vgui.text_dim_wrapped(t.note)
 	}
-	return t
+	return t, key
 }

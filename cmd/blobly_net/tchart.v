@@ -24,17 +24,23 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	// One ECU's flight recorder: which (the selector every tool panel has), which cores, and the
 	// controls on one line. Record arms the target's ring (op_arm), Stop freezes it (op_stop), Dump
 	// reads the frozen buffer out over ISO-TP into the swimlane.
+	app.mu.lock()
+	dumping := app.trace_busy
+	app.mu.unlock()
 	targets := app.trace_targets()
-	prev := app.trace_sel_key
-	tgt := draw_tool_target('##trace_target', targets, prev, 'a trace recorder') or { ToolTarget{} }
-	app.trace_sel_key = tgt.key
-	if app.trace_sel_key != prev {
+	// held while a dump is in flight: its replies are routed by the target it addresses
+	tgt, key := draw_tool_target('##trace_target', targets, app.trace_sel_key, none_described('a trace recorder'),
+		dumping)
+	app.trace_sel_key = key
+	// trace_tgt is written only here, on this thread: read without the lock
+	moved := tgt.key != app.trace_tgt.key
+	if moved {
 		app.trace_core = -1
 	}
 	// Snapshot the worker-shared state under the mutex (trace_dump_worker and rx_loop write it),
 	// and publish the target rx_loop routes replies by.
 	app.mu.lock()
-	if app.trace_sel_key != prev {
+	if moved {
 		// another node: what the last one said about its recorder is not this one's
 		app.trace_recording = false
 		app.trace_freeze = ''
@@ -53,6 +59,7 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	ident := app.trace_ident
 	ident_have := app.trace_ident_have
 	ident_asked := app.trace_ident_asked
+	ident_of := app.trace_ident_of
 	check := app.trace_check
 	app.mu.unlock()
 	if tgt.iface != '' {
@@ -103,10 +110,10 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	// it names the ids it knows (some wrongly, where ids were reassigned) and numbers the rest.
 	// Said only when it is news: a manifest that matches the image goes without a line.
 	if ident_have {
-		if !dumped.named {
+		if !ident_of.named {
 			vgui.text_dim_wrapped(telem.image_ident_text(ident))
-		} else if app.trace_man.judge_ident(ident) == .different {
-			vgui.text_colored_wrapped(230, 120, 120, app.trace_man.ident_text(ident))
+		} else if ident_of.man.judge_ident(ident) == .different {
+			vgui.text_colored_wrapped(230, 120, 120, '${ident_of.node}: ${ident_of.man.ident_text(ident)}')
 		}
 	} else if ident_asked && !busy {
 		vgui.text_dim(telem.ident_unanswered)
