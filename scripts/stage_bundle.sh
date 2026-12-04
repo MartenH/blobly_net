@@ -15,7 +15,7 @@ ver="$2"
 [ -n "$dest" ] && [ -n "$ver" ] || { echo "usage: stage_bundle.sh <dest-dir> <version>" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 mkdir -p "$dest/samples"
-cp -r projects dbc tests manifests docs "$dest/"
+cp -r projects dbc tests docs "$dest/"
 cp samples/*.log samples/*.mf4 "$dest/samples/"
 cp LICENSE "$dest/LICENSE.txt"
 # the C ABI's one statement (cmd/libblobly); the library itself is a platform extra beside the exe

@@ -108,6 +108,10 @@ pub:
 	someip       SomeipIdent // the `# someip:` identity (eth images; service 0 = none)
 	shell_method u16         // `ethmod,shell,method,<id>` — the eth RPC shell (0 = none)
 	node         string      // the node loom2v generated it for (`from gen-<node>.toml`; '' = not said)
+	// the `ident,0x<hex>,-` row leading `# trace frames`: loom2v's hash of this manifest, which the
+	// image it was generated with reports for op_ident (has_ident false = a manifest from before it)
+	ident     u32
+	has_ident bool
 pub mut:
 	by_id  map[u16]Handler // built by index()
 	by_tid map[u32]Thread  // built by index(); key = tkey(core, id) — THREAD IDS ARE PER-CORE
@@ -129,6 +133,8 @@ pub fn parse_manifest(text string) !Manifest {
 	mut sip := SomeipIdent{}
 	mut shell_method := u16(0)
 	mut node := ''
+	mut ident := u32(0)
+	mut has_ident := false
 	mut first := true // loom2v names the node on the file's first line only
 	mut seen := map[u16]bool{}
 	mut seen_tid := map[u32]bool{}
@@ -178,6 +184,10 @@ pub fn parse_manifest(text string) !Manifest {
 				'stat' { frames.stat = id }
 				'record' { frames.record = id }
 				'dump_fc' { frames.dump_fc = id }
+				'ident' { // not a frame: the manifest's identity, which the image reports (op_ident)
+					ident = id
+					has_ident = true
+				}
 				else {} // unknown frame name — ignore (forward-compatible with new frames)
 			}
 
@@ -320,6 +330,8 @@ pub fn parse_manifest(text string) !Manifest {
 		someip:       sip
 		shell_method: shell_method
 		node:         node
+		ident:        ident
+		has_ident:    has_ident
 	}
 	m.index()
 	return m

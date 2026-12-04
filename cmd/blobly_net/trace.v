@@ -803,6 +803,7 @@ fn (mut app App) clear_trace() {
 	app.mu.lock()
 	app.reset_trace_locked()
 	app.trecs = []
+	app.recheck_trace_locked()
 	app.rx = 0
 	app.tx_count = 0
 	app.tx_sim_count = 0

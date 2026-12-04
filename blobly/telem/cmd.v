@@ -13,6 +13,12 @@ pub const op_reset = u8(4) // clear + re-arm
 pub const op_set_push = u8(5) // configure the unsolicited push
 pub const op_dump = u8(6) // stream the buffer out (as Record frames)
 pub const op_status = u8(7) // just report state
+pub const op_ident = u8(8) // report the manifest the image was generated with (node-wide)
+
+// TraceRsp result codes (b1). Match blobly_emb/comm/trace/control.v.
+pub const result_ok = u8(0)
+pub const result_bad_opcode = u8(1) // an opcode the image does not know (op_ident: built before it)
+pub const result_unsupported = u8(2) // known, not served (op_ident: the module was given no identity)
 
 pub const filter_all = u16(0xFFFF) // handler_filter sentinel: all handlers
 
@@ -72,5 +78,30 @@ pub fn decode_trace_rsp(p []u8) TraceRsp {
 		records_used: u16le(p, 3)
 		capacity:     u16le(p, 5)
 		core:         u8_at(p, 7)
+	}
+}
+
+// IdentRsp is the target's answer to op_ident, on the rsp id like a TraceRsp but laid out for the
+// node rather than a ring: b0 opcode_echo (8) | b1 result | b2-5 identity (u32 LE) | b6-7 handler
+// rows (u16 LE). The identity is the image's manifest's `ident` row; the count is how many handler
+// ids that manifest names. An image from before op_ident answers it result_bad_opcode with a
+// TraceRsp's bytes, so nothing past b1 means anything unless result is result_ok.
+pub struct IdentRsp {
+pub:
+	result   u8
+	ident    u32
+	handlers u16
+}
+
+// is_ident_rsp reports whether a frame on the rsp id answers op_ident (and so is not a TraceRsp).
+pub fn is_ident_rsp(p []u8) bool {
+	return p.len >= 8 && p[0] == op_ident
+}
+
+pub fn decode_ident_rsp(p []u8) IdentRsp {
+	return IdentRsp{
+		result:   u8_at(p, 1)
+		ident:    u32(u8_at(p, 2)) | (u32(u8_at(p, 3)) << 8) | (u32(u8_at(p, 4)) << 16) | (u32(u8_at(p, 5)) << 24)
+		handlers: u16le(p, 6)
 	}
 }

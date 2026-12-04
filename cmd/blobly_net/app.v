@@ -676,6 +676,13 @@ mut:
 	trace_recording bool     // Record toggle: the target's capture is armed (optimistic)
 	trace_status    string   // last dump status line, shown by the Trace Chart
 	trace_freeze    string   // last TraceRsp state/cause (why it froze: trigger vs stop), from rx_loop
+	// Which manifest the image says it was generated with (op_ident, asked by every Dump): the raw
+	// answer, judged against whichever manifest is loaded when drawn, since that may change
+	// after the dump. rx_loop writes it; trace_dump_worker clears it and marks it asked.
+	trace_ident       telem.IdentRsp
+	trace_ident_have  bool
+	trace_ident_asked bool
+	trace_check       telem.DumpCheck // app.trecs against the manifest (recheck_trace_locked)
 	cursor_a        f64      // Trace Chart measurement markers A/B (µs); the swimlane drags them
 	cursor_b        f64
 	cursor_span     f64 // the span the cursors were placed for — re-seat A/B when a new dump loads
@@ -1225,6 +1232,8 @@ fn (mut app App) set_project(proj project.Project, path string) {
 	// A different project: what the operator said about the old one's buses does not carry.
 	app.j1939_override = .follow
 	app.trecs = []
+	app.trace_ident_have = false // another project's target said it
+	app.trace_ident_asked = false
 	app.diag_log.clear()
 	app.diag_gen++ // a clear moves the buffer as surely as an append -- invalidate with it
 	app.diag_timing = map[string]int{} // another project's ECUs said nothing to this one
@@ -1602,6 +1611,7 @@ fn (mut app App) rebuild_from_proj() {
 	app.mu.lock()
 	app.resolve_sender_targets_locked()
 	app.push_listen_only_locked()
+	app.recheck_trace_locked() // the manifest may be another now, and the dump's lanes with it
 	// What the databases say about J1939, PER WIRE: a truck bus and a 29-bit diagnostic bus in
 	// one project get their own answers. The operator's override (j1939_override) is NOT
 	// touched here — this runs on every Save and Configuration edit, and a tick that a Save

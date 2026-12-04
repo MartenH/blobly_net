@@ -29,6 +29,10 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	recording := app.trace_recording
 	status := app.trace_status
 	freeze := app.trace_freeze
+	ident := app.trace_ident
+	ident_have := app.trace_ident_have
+	ident_asked := app.trace_ident_asked
+	check := app.trace_check
 	app.mu.unlock()
 	if busy {
 		vgui.text_dim('dumping…')
@@ -58,7 +62,7 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	target, route := app.trace_target_text()
 	vgui.text(target)
 	vgui.same_line()
-	vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. This panel talks to ONE such node. The target is the node whose trace manifest (`manifest:` on a channel in the project) is loaded; the commands go out on that channel, on the ids the manifest gives, to every core it lists. Without a manifest the default ids are used and lanes carry numbers instead of names. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread. A node without [trace] does not answer, and Dump times out.')
+	vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. This panel talks to ONE such node. The target is the node whose trace manifest (`manifest:` on a channel in the project) is loaded; the commands go out on that channel, on the ids the manifest gives, to every core it lists. Without a manifest the default ids are used and lanes carry numbers instead of names. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread. Dump first asks the image which manifest it was generated with and says so when the attached one is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out.')
 	vgui.text_dim(route)
 	// A missing manifest does NOT mean a missing endpoint: send_trace_cmd/trace_dump_worker
 	// use TraceFrames.or_defaults(), so a default-configured target answers without one. Keep
@@ -72,6 +76,23 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	}
 	if freeze != '' { // the target's own report: capturing / frozen-by-trigger / frozen-by-stop
 		vgui.text_dim('target reports: ${freeze}')
+	}
+	// Whether the lanes below are named from THIS image's manifest: the image's own answer to
+	// op_ident, then what the dump's records contradict. A stale manifest fails nowhere else —
+	// it names the ids it knows (some wrongly, where ids were reassigned) and numbers the rest.
+	if ident_have {
+		if !app.has_manifest {
+			vgui.text_dim_wrapped(telem.image_ident_text(ident))
+		} else if app.manifest.judge_ident(ident) == .different {
+			vgui.text_colored_wrapped(230, 120, 120, app.manifest.ident_text(ident))
+		} else {
+			vgui.text_dim_wrapped(app.manifest.ident_text(ident))
+		}
+	} else if ident_asked && !busy {
+		vgui.text_dim(telem.ident_unanswered)
+	}
+	for n in check.notes(&app.manifest) {
+		vgui.text_colored_wrapped(230, 170, 70, n)
 	}
 	labels, bars, links, span := build_swimlane(app, trecs)
 	vgui.text('${trecs.len} records · ${labels.len} lanes · idle lane = derived (gap between thread runs)')
@@ -99,6 +120,30 @@ fn draw_tchart(mut app App, trecs []TRec) {
 		vgui.text_dim('press Dump to capture (handler bars + thread/idle lanes appear here)')
 	}
 	vgui.end()
+}
+
+// recheck_trace_locked reads the dump on screen against the loaded manifest (telem.check_dump),
+// after a dump and whenever the manifest may have changed. Caller holds app.mu.
+fn (mut app App) recheck_trace_locked() {
+	if !app.has_manifest || app.trecs.len == 0 {
+		app.trace_check = telem.DumpCheck{}
+		return
+	}
+	mut by_core := map[int][]telem.BlockRecord{}
+	for tr in app.trecs {
+		by_core[tr.core] << telem.BlockRecord{
+			abs_us: tr.abs_us
+			rec:    tr.rec
+		}
+	}
+	mut blocks := []telem.Block{}
+	for core, recs in by_core {
+		blocks << telem.Block{
+			core:    core
+			records: recs
+		}
+	}
+	app.trace_check = app.manifest.check_dump(blocks)
 }
 
 // A real thread interval, for the idle complement below.

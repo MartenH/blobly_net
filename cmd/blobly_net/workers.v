@@ -1079,7 +1079,14 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// trigger-frozen dump from a manual stop. Update it even while the table is paused: the
 		// freeze status is independent of the row capture, and it's what you watch during a pause.
 		if f.id == rsp_id && f.data.len >= 8 {
-			a.trace_freeze = trace_rsp_status(telem.decode_trace_rsp(f.data))
+			if telem.is_ident_rsp(f.data) {
+				// the op_ident answer (asked by trace_dump_worker) says which manifest the image
+				// was generated with — node-wide, not a ring's state
+				a.trace_ident = telem.decode_ident_rsp(f.data)
+				a.trace_ident_have = true
+			} else {
+				a.trace_freeze = trace_rsp_status(telem.decode_trace_rsp(f.data))
+			}
 		}
 		if a.recording && !ours {
 			a.rec_append_locked(canlog.LogEntry{
@@ -1224,6 +1231,10 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 	a.mu.unlock()
 }
 
+// trace_ident_wait_ms bounds the wait for the op_ident answer before a dump goes on without it:
+// the module answers on its next pass, well inside this on every traced target.
+const trace_ident_wait_ms = 300
+
 // trace_dump_worker performs one capture read-out: it freezes the target's ring(s) and dumps
 // the selected cores, reassembling each per-core ISO-TP block on 0x7E5 (sending flow control
 // on 0x7E6) and decoding the records into app.trecs for the swimlane: a
@@ -1269,6 +1280,29 @@ fn trace_dump_worker(app &App, core_mask u16) {
 		ch.close()
 	}
 	cmd_ext := trace_ext(f.cmd)
+	// Ask which manifest the image was generated with (op_ident) and wait for the answer BEFORE
+	// freezing: the target's module holds one response, and a ThreadX comm thread drains its
+	// whole Rx FIFO before it produces, so a stop sent right behind would replace the answer.
+	// rx_loop stores it (it reads the rsp id). An image without op_ident answers bad_opcode; a
+	// node without trace not at all, and the dump below then times out as it always did.
+	a.mu.lock()
+	a.trace_ident_have = false
+	a.trace_ident_asked = true
+	a.mu.unlock()
+	a.tx_on(iface, transport.CanFrame{
+		id:       f.cmd
+		extended: cmd_ext
+		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, core_mask)
+	})
+	for _ in 0 .. trace_ident_wait_ms / 5 {
+		a.mu.lock()
+		have := a.trace_ident_have
+		a.mu.unlock()
+		if have {
+			break
+		}
+		time.sleep(5 * time.millisecond)
+	}
 	// Freeze each selected core's capture RING (op_stop) so it can be read out — the target
 	// refuses to dump a buffer that's still being written. This stops recording, NOT the
 	// core: handlers keep running. Then dump (op_dump).
@@ -1348,6 +1382,7 @@ fn trace_dump_worker(app &App, core_mask u16) {
 	}
 	a.mu.lock()
 	a.trecs = synthesize_idle(recs)
+	a.recheck_trace_locked()
 	a.rev++
 	a.trace_recording = false // the dump froze the buffer; Record re-arms for a new window
 	// Say plainly whether the cores share a timeline. With >1 core and no measured offset the

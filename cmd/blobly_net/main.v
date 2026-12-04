@@ -295,6 +295,9 @@ fn main() {
 	if os.getenv('BLOBLY_SHOW_TCHART') != '' {
 		app.show_tchart = true
 	}
+	// BLOBLY_TRACE_DUMP_FRAME=<n> presses its Dump at frame n of a run (after an autostart), so
+	// the chart is screenshot-verified with a real dump and what the target said about it.
+	trace_dump_frame := os.getenv('BLOBLY_TRACE_DUMP_FRAME').int()
 	// The blobly_emb panels offered, for a headless render, which reads no profile — so the
 	// preference is not written back from here.
 	if headless && os.getenv('BLOBLY_EMB_PANELS') != '' {
@@ -392,6 +395,10 @@ fn main() {
 			for h in doip_find_hosts {
 				app.start_doip_find(h, false)
 			}
+		}
+		if trace_dump_frame > 0 && frame == trace_dump_frame && app.running {
+			app.reserve_tool_reader()
+			spawn trace_dump_worker(app, app.trace_core_mask())
 		}
 		// During the autostart settle window, wake the loop so those frames render back-to-back
 		// (the event-driven wait would otherwise pace them ~0.5s apart before any RX thread exists).
