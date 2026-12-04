@@ -42,3 +42,22 @@ fn test_decode_trace_rsp() {
 	assert f.cause == freeze_full
 	assert f.cause == 3
 }
+
+// The answer to op_ident — the cross-repository golden vector, the same bytes blobly_emb's
+// comm/trace/ident_test.v pins: identity 0x1a2b3c4d, 33 handlers, ok.
+fn test_decode_ident_rsp() {
+	p := [u8(0x08), 0x00, 0x4d, 0x3c, 0x2b, 0x1a, 0x21, 0x00]
+	assert is_ident_rsp(p)
+	r := decode_ident_rsp(p)
+	assert r.result == result_ok
+	assert r.ident == 0x1a2b3c4d
+	assert r.handlers == 33
+	// a module given no identity: unsupported, the rest zero
+	u := decode_ident_rsp([u8(0x08), 0x02, 0, 0, 0, 0, 0, 0])
+	assert u.result == result_unsupported
+	// an image from before op_ident answers bad_opcode in a TraceRsp's layout
+	assert decode_ident_rsp([u8(0x08), 0x01, 0x03, 64, 0, 64, 0, 0]).result == result_bad_opcode
+	// a TraceRsp is not an ident answer
+	assert !is_ident_rsp([op_status, 0, state_full, 64, 0, 64, 0, 0])
+	assert !is_ident_rsp([u8(0x08), 0x00])
+}

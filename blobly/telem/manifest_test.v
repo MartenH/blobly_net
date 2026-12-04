@@ -99,3 +99,27 @@ fn test_node_from_loom2v_header() {
 ')!
 	assert m3.node == ''
 }
+
+// The `ident` row leads `# trace frames` (blobly_emb's loom2v writes it): read as the manifest's
+// identity, never as a frame id, and absent from a manifest generated before it.
+fn test_manifest_ident_row() {
+	m := parse_manifest('# fb.handlers: id,partition,core,fb,handler,period_us,thread
+0,app,0,F,on_10ms,10000,app_main
+# trace frames: frame,id,bus  (ident,<identity>,- = what the image answers op_ident with)
+ident,0x2a5aae87,-
+cmd,0x7e2,can0
+rsp,0x7e3,can0
+')!
+	assert m.has_ident
+	assert m.ident == 0x2a5aae87
+	assert m.frames.cmd == 0x7e2 && m.frames.rsp == 0x7e3
+	plain := parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\ncmd,0x7e2,can0\n')!
+	assert !plain.has_ident
+	// a value past 32 bits is refused, never wrapped onto another identity
+	assert parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\nident,0xffffffff,-\n')!.ident == 0xffffffff
+	for bad in ['0x100000001', '4294967297', '99999999999999999999999'] {
+		if _ := parse_manifest('0,app,0,F,on_10ms,10000,app_main\n# trace frames: frame,id,bus\nident,${bad},-\n') {
+			assert false, '${bad} was read'
+		}
+	}
+}

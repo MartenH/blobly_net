@@ -10,10 +10,13 @@
 //
 // args: [iface=vcan0] [core_mask=0] [manifest.csv]  (mask 0 = the single receiving core;
 // 0x0003 = cores 0+1). The manifest supplies the config-driven trace frame ids; without it the
-// trace_demo defaults (0x7E2..0x7E6) are used.
+// trace_demo defaults (0x7E2..0x7E6) are used. Before the dump it asks the image which manifest it
+// was generated with (op_ident), and after it says where the records contradict the manifest
+// given — the same two checks the Trace Chart makes (telem/check.v).
 module main
 
 import os
+import time
 import blobly.transport
 import blobly.isotp
 import blobly.telem
@@ -25,12 +28,14 @@ fn main() {
 	// the trace frame ids are config-driven on the target; read them from the manifest if one was
 	// passed, else fall back to the built-in trace_demo wire.
 	mut f := telem.TraceFrames{}.or_defaults()
-	if os.args.len > 3 {
-		m := telem.load_manifest(os.args[3]) or {
+	mut man := telem.Manifest{}
+	has_man := os.args.len > 3
+	if has_man {
+		man = telem.load_manifest(os.args[3]) or {
 			eprintln('load manifest ${os.args[3]}: ${err}')
 			return
 		}
-		f = m.frames.or_defaults()
+		f = man.frames.or_defaults()
 	}
 
 	// host = ISO-TP receiver: send flow control on dump_fc, receive dump data on record. Open
@@ -44,6 +49,31 @@ fn main() {
 	mut bus := transport.open(iface) or {
 		eprintln('open bus on ${iface}: ${err}')
 		return
+	}
+	// which manifest the image was generated with, asked and answered BEFORE the freeze: the
+	// target's module holds one response, so a stop right behind would replace this one
+	bus.send(transport.CanFrame{
+		id:       f.cmd
+		extended: cmd_ext
+		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, mask)
+	}) or {}
+	mut ident_said := false
+	ident_by := time.sys_mono_now() + 300 * u64(time.millisecond)
+	for {
+		now := time.sys_mono_now()
+		if now >= ident_by {
+			break
+		}
+		r := bus.recv(int((ident_by - now) / u64(time.millisecond)) + 1) or { break }
+		if r.id == f.rsp && r.extended == (f.rsp > 0x7ff) && telem.is_ident_rsp(r.data) {
+			ans := telem.decode_ident_rsp(r.data)
+			println(if has_man { man.ident_text(ans) } else { telem.image_ident_text(ans) })
+			ident_said = true
+			break
+		}
+	}
+	if !ident_said {
+		println(telem.ident_unanswered)
 	}
 	// freeze then dump the selected cores (one TraceCmd each on the cmd id).
 	bus.send(transport.CanFrame{
@@ -61,6 +91,7 @@ fn main() {
 	mut total := 0
 	mut last_seen := 0 // cores whose final block (header_more == false) has arrived
 	mut bi := 0
+	mut blocks := []telem.Block{}
 	for last_seen < ncores && bi < 256 {
 		block := ch.recv(600) or {
 			eprintln('block ${bi}: ${err}')
@@ -71,6 +102,7 @@ fn main() {
 		// cross-core offset removed. Printing raw per-core start_us here would show a different
 		// picture from the chart for the same dump.
 		b := telem.decode_block(block)
+		blocks << b
 		if !b.more {
 			last_seen++
 		}
@@ -100,6 +132,11 @@ fn main() {
 		}
 	}
 	println('total timeline records: ${total}')
+	if has_man {
+		for n in man.check_dump(blocks).notes(&man) {
+			println('(!) ${n}')
+		}
+	}
 	ch.close()
 	bus.close()
 }

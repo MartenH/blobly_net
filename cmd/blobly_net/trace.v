@@ -803,6 +803,9 @@ fn (mut app App) clear_trace() {
 	app.mu.lock()
 	app.reset_trace_locked()
 	app.trecs = []
+	app.recheck_trace_locked()
+	app.trace_ident_have = false // the next Dump asks the image again
+	app.trace_ident_asked = false
 	app.rx = 0
 	app.tx_count = 0
 	app.tx_sim_count = 0
