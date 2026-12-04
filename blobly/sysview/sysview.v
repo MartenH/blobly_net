@@ -73,6 +73,7 @@ pub mut:
 	writes   []string // signal names its FB handlers write
 	ecu_err  string   // non-empty: its ecu.toml could not be read/parsed
 	desc     EcuDesc  // its diagnostic description (faults, DIDs, parameters)
+	manifest NodeManifest // its trace manifest, beside its ecu.toml (manifests.v)
 	odx      string   // `<source>#<variant>` for a node a project row describes by ODX (odxnodes.v)
 	// the wires (transport.destination_key) of the rows describing it by ODX: it is reached on a
 	// row of its bus's name on one of them only; empty for a system.toml node
@@ -249,6 +250,13 @@ pub fn load(path string) !System {
 		// unwrapped once, before the chain: V3 narrows `etext` after the none check and refuses
 		// an or-block on it, while the older compiler does not narrow — this reads the same on both
 		ecu_text := etext or { '' }
+		// beside its ecu.toml; a node with none (one the system names but does not build) has none
+		if n.ecu != '' {
+			mpath := manifest_path(epath)
+			msrc, mtext := read_source(mpath)
+			sys.sources << msrc // a missing one too: a build writing it is a change
+			n.manifest = read_manifest(mpath, mtext, n.name)
+		}
 		if etext == none {
 			n.ecu_err = 'cannot read ${epath}'
 		} else if ndoc := toml.parse_text(ecu_text) {

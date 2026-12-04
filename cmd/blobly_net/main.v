@@ -295,6 +295,13 @@ fn main() {
 	if os.getenv('BLOBLY_SHOW_TCHART') != '' {
 		app.show_tchart = true
 	}
+	// And the Shell and Flash panels, whose target selectors say which node they address.
+	if os.getenv('BLOBLY_SHOW_SHELL') != '' {
+		app.show_shell = true
+	}
+	if os.getenv('BLOBLY_SHOW_FLASH') != '' {
+		app.show_flash = true
+	}
 	// BLOBLY_TRACE_DUMP_FRAME=<n> presses its Dump at frame n of a run (after an autostart), so
 	// the chart is screenshot-verified with a real dump and what the target said about it.
 	trace_dump_frame := os.getenv('BLOBLY_TRACE_DUMP_FRAME').int()
@@ -397,8 +404,13 @@ fn main() {
 			}
 		}
 		if trace_dump_frame > 0 && frame == trace_dump_frame && app.running {
-			app.reserve_tool_reader()
-			spawn trace_dump_worker(app, app.trace_core_mask())
+			if t := app.trace_target_chosen() {
+				app.mu.lock()
+				app.trace_tgt = t // what rx_loop routes the answers by
+				app.mu.unlock()
+				app.reserve_tool_reader()
+				spawn trace_dump_worker(app, t, t.core_mask(app.trace_core))
+			}
 		}
 		// During the autostart settle window, wake the loop so those frames render back-to-back
 		// (the event-driven wait would otherwise pace them ~0.5s apart before any RX thread exists).
@@ -453,6 +465,7 @@ fn main() {
 		app.snap_rows << app.trace
 		app.snap_trecs.clear()
 		app.snap_trecs << app.trecs
+		app.snap_dumped = app.trace_dumped // the target the records were read from, with them
 		app.snap_chans.clear()
 		app.snap_chans << app.chans
 		app.snap_model_en.clear()

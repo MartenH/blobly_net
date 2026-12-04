@@ -21,10 +21,40 @@ fn draw_tchart(mut app App, trecs []TRec) {
 		vgui.end()
 		return
 	}
-	// Capture control: Record arms the target's ring (op_arm), Stop freezes it (op_stop),
-	// Dump reads the frozen buffer out over ISO-TP into the swimlane. Snapshot the worker-
-	// shared state under the mutex (trace_dump_worker writes it from its thread).
+	// One ECU's flight recorder: which (the selector every tool panel has), which cores, and the
+	// controls on one line. Record arms the target's ring (op_arm), Stop freezes it (op_stop), Dump
+	// reads the frozen buffer out over ISO-TP into the swimlane.
 	app.mu.lock()
+	dumping := app.trace_busy
+	app.mu.unlock()
+	targets := app.trace_targets()
+	// held while a dump is in flight: its replies are routed by the target it addresses, which is
+	// kept even should it leave the list (its row retired mid-dump)
+	tgt, key := draw_tool_target('##trace_target', targets, app.trace_sel_key, none_described('a trace recorder'),
+		if dumping { app.trace_tgt } else { ToolTarget{} })
+	app.trace_sel_key = key
+	// trace_tgt is written only on this thread: read without the lock
+	moved := tgt.key != app.trace_tgt.key
+	// Snapshot the worker-shared state under the mutex (trace_dump_worker and rx_loop write it),
+	// and publish the target rx_loop routes replies by.
+	app.mu.lock()
+	if moved {
+		// another node: its recorder's state is its own; the last one's is kept for its return
+		if app.trace_tgt.key != '' {
+			app.trace_kept[app.trace_tgt.key] = TraceKept{
+				core:      app.trace_core
+				recording: app.trace_recording
+				status:    app.trace_status
+				freeze:    app.trace_freeze
+			}
+		}
+		k := app.trace_kept[tgt.key] or { TraceKept{} }
+		app.trace_core = k.core
+		app.trace_recording = k.recording
+		app.trace_status = k.status
+		app.trace_freeze = k.freeze
+	}
+	app.trace_tgt = tgt
 	if app.trace_check_due {
 		app.recheck_trace_locked()
 	}
@@ -35,74 +65,88 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	ident := app.trace_ident
 	ident_have := app.trace_ident_have
 	ident_asked := app.trace_ident_asked
+	ident_of := app.trace_ident_of
 	check := app.trace_check
 	app.mu.unlock()
-	if busy {
-		vgui.text_dim('dumping…')
-	} else if app.running {
-		if recording {
-			if vgui.button('Stop##trace') {
-				app.send_trace_cmd(telem.op_stop)
-				app.set_trace_state(false, 'recording stopped (frozen)')
+	// the records drawn below and the target they were read from, snapshotted together this frame
+	dumped := app.snap_dumped
+	app.trace_man = dumped.man
+	if tgt.iface != '' {
+		if tgt.cores.len > 1 {
+			mut names := ['all cores']
+			names << tgt.cores.map('core ${it}')
+			mut ci := tgt.cores.index(app.trace_core) + 1
+			if recording || busy {
+				// held while armed or dumping: Stop and the read-out go to the core(s) armed
+				vgui.align_text_to_frame_padding()
+				vgui.text_dim(names[ci])
+			} else {
+				vgui.set_next_item_width(vgui.text_w('all cores') + 40 * app.prefs.ui_scale)
+				ci = vgui.combo('##trace_core', names, ci)
+				app.trace_core = if ci <= 0 { -1 } else { tgt.cores[ci - 1] }
 			}
+			vgui.same_line()
+		}
+		if busy {
+			vgui.text_dim('dumping…')
 		} else {
-			if vgui.button('Record##trace') {
-				if app.send_trace_cmd(telem.op_arm) {
+			// dimmed while stopped, as the Diagnostics panel's: the commands go out on a channel
+			// of the run, and a press says so rather than doing nothing
+			if app.diag_button(if recording { 'Stop##trace' } else { 'Record##trace' }) {
+				if !app.running {
+					app.set_trace_state(recording, 'Start the project first: the commands go out on its channel')
+				} else if recording {
+					app.send_trace_cmd(telem.op_stop)
+					app.set_trace_state(false, 'recording stopped (frozen)')
+				} else if app.send_trace_cmd(telem.op_arm) {
 					app.set_trace_state(true, 'recording…')
 				}
 			}
+			vgui.same_line()
+			if app.diag_button('Dump##trace') {
+				if !app.running {
+					app.set_trace_status('Start the project first: the dump is read on its channel')
+				} else {
+					app.reserve_tool_reader()
+					spawn trace_dump_worker(app, tgt, tgt.core_mask(app.trace_core))
+				}
+			}
+		}
+		line := [status, if freeze != '' { 'target reports: ${freeze}' } else { '' }].filter(it != '').join(' · ')
+		if line != '' {
+			vgui.same_line()
+			vgui.text_dim(line)
 		}
 		vgui.same_line()
-		if vgui.button('Dump##trace') {
-			app.reserve_tool_reader()
-			spawn trace_dump_worker(app, app.trace_core_mask())
-		}
-		vgui.same_line()
-		vgui.text_dim('Record arms · Stop freezes · Dump reads out (all cores)')
-	} else {
-		vgui.text_dim('Start a channel, then Record / Dump')
-	}
-	target, route, failed := app.trace_target_text()
-	vgui.text(target)
-	vgui.same_line()
-	vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. This panel talks to ONE such node. The target is the node whose trace manifest (`manifest:` on a channel in the project) is loaded; the commands go out on that channel, on the ids the manifest gives, to every core it lists. Without a manifest the default ids are used and lanes carry numbers instead of names. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread. Dump first asks the image which manifest it was generated with and says so when the attached one is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out.')
-	vgui.text_dim(route)
-	// A missing manifest does NOT mean a missing endpoint: send_trace_cmd/trace_dump_worker
-	// use TraceFrames.or_defaults(), so a default-configured target answers without one. Keep
-	// the controls live and say what the manifest WOULD add (names) — a hint, not a gate
-	// (codex #65).
-	if failed != '' {
-		ids := if app.has_manifest { "the loaded manifest's" } else { 'the default' }
-		vgui.text_colored_wrapped(230, 170, 70, '${failed} — not read, so the commands use ${ids} ids and records decode without this node\'s handler/thread names')
-	} else if !app.has_manifest {
-		vgui.text_dim('no trace manifest attached — using the default ids; records decode without handler/thread names')
-	}
-	if status != '' {
-		vgui.text_dim(status)
-	}
-	if freeze != '' { // the target's own report: capturing / frozen-by-trigger / frozen-by-stop
-		vgui.text_dim('target reports: ${freeze}')
+		vgui.help_marker('A blobly_emb node built with [trace] in its ecu.toml keeps a flight recorder per core: thread switches, ISRs and, at level "all", every function-block handler run, stamped in microseconds. The target is one such node: every node of the system model (system.toml beside the project) whose ecu.toml declares [trace], on the channel named after the bus its frames are on, at the ids its generated manifest (gen/trace-manifest.csv beside the ecu.toml) states, else the channel\'s own `manifest:` of it, else the ecu.toml\'s; a channel\'s own `manifest:` for a node the model does not describe; and on a channel the model does not describe, whichever node answers the default ids. The manifest also names the lanes; without one they are numbered. On a node with several cores the commands go to every core, or the one chosen; a target keeps its core and whether it was armed while another is shown. Record clears the ring and lets it run (it runs from boot anyway). Stop freezes it; the board keeps running. Dump reads the frozen window out over ISO-TP and draws it below: one lane per core and thread plus ISRs, handler runs as bars inside their thread; the idle lane is derived, the gaps between thread runs. Dump first asks the image which manifest it was generated with and says so when the manifest is another build\'s, and lists the ids the dump records that the manifest does not name: a manifest is a build artifact, and an older one names lanes by the old numbering. A node without [trace] does not answer, and Dump times out. In the chart: drag pans, scroll zooms, a double click fits; A/B keys or dragging place the markers (they snap to edges; Alt places freely); M over a bar measures it.')
 	}
 	// Whether the lanes below are named from THIS image's manifest: the image's own answer to
 	// op_ident, then what the dump's records contradict. A stale manifest fails nowhere else —
 	// it names the ids it knows (some wrongly, where ids were reassigned) and numbers the rest.
-	if ident_have {
-		if !app.has_manifest {
+	// Said only when it is news: a manifest the image confirms goes without a line.
+	// said under the target it was asked of only
+	asked_here := ident_of.key == tgt.key
+	if ident_have && asked_here {
+		if !ident_of.named {
 			vgui.text_dim_wrapped(telem.image_ident_text(ident))
-		} else if app.manifest.judge_ident(ident) == .different {
-			vgui.text_colored_wrapped(230, 120, 120, app.manifest.ident_text(ident))
 		} else {
-			vgui.text_dim_wrapped(app.manifest.ident_text(ident))
+			match ident_of.man.judge_ident(ident) {
+				.same {}
+				.different {
+					vgui.text_colored_wrapped(230, 120, 120, '${ident_of.node}: ${ident_of.man.ident_text(ident)}')
+				}
+				.unreported, .unstamped {
+					vgui.text_dim_wrapped('${ident_of.node}: ${ident_of.man.ident_text(ident)}')
+				}
+			}
 		}
-	} else if ident_asked && !busy {
+	} else if ident_asked && !busy && asked_here {
 		vgui.text_dim(telem.ident_unanswered)
 	}
-	for n in check.notes(&app.manifest) {
+	for n in check.notes(&app.trace_man) {
 		vgui.text_colored_wrapped(230, 170, 70, n)
 	}
 	labels, bars, links, span := build_swimlane(app, trecs)
-	vgui.text('${trecs.len} records · ${labels.len} lanes · idle lane = derived (gap between thread runs)')
-	vgui.text_dim('drag = pan · scroll = zoom · double-click = fit · A/B keys or drag markers (snap to edges; Alt = free) · hover a bar + M = measure it')
 	if bars.len > 0 {
 		// re-seat the A/B markers into view whenever a new dump (different span) loads.
 		if app.cursor_span != f64(span) {
@@ -110,6 +154,7 @@ fn draw_tchart(mut app App, trecs []TRec) {
 			app.cursor_a = f64(span) * 0.25
 			app.cursor_b = f64(span) * 0.75
 		}
+		vgui.text_dim('${dumped.label} · ${trecs.len} records · ${labels.len} lanes')
 		vgui.swimlane('##swim', labels, bars, links, span, &app.cursor_a, &app.cursor_b)
 		d := if app.cursor_b > app.cursor_a {
 			app.cursor_b - app.cursor_a
@@ -123,17 +168,16 @@ fn draw_tchart(mut app App, trecs []TRec) {
 			app.cursor_b = f64(span) * 0.75
 		}
 	} else {
-		vgui.text_dim('press Dump to capture (handler bars + thread/idle lanes appear here)')
+		vgui.text_dim('no dump yet: Dump reads the recorder out into lanes here')
 	}
 	vgui.end()
 }
 
-// recheck_trace_locked reads the dump on screen against the loaded manifest (telem.check_dump),
-// after a dump and whenever the manifest may have changed. Caller holds app.mu, ON THE GUI THREAD:
-// rebuild_from_proj replaces app.manifest without the lock, and a dump worker outlives Stop.
+// recheck_trace_locked reads the dump on screen against the manifest of the target it was read
+// from (telem.check_dump), once a dump lands. Caller holds app.mu.
 fn (mut app App) recheck_trace_locked() {
 	app.trace_check_due = false
-	if !app.has_manifest || app.trecs.len == 0 {
+	if !app.trace_dumped.named || app.trecs.len == 0 {
 		app.trace_check = telem.DumpCheck{}
 		return
 	}
@@ -151,7 +195,7 @@ fn (mut app App) recheck_trace_locked() {
 			records: recs
 		}
 	}
-	app.trace_check = app.manifest.check_dump(blocks)
+	app.trace_check = app.trace_dumped.man.check_dump(blocks)
 }
 
 // A real thread interval, for the idle complement below.
@@ -253,7 +297,7 @@ fn idle_recs(core int, start u64, dur u64) []TRec {
 // were stripped by the dump worker. Lanes are grouped FB → threads → interrupts, by core.
 // handler_core / thread_core resolve the core of a manifest id (-1 = unknown / no manifest).
 fn handler_core(app &App, id u16) int {
-	if h := app.manifest.lookup(id) {
+	if h := app.trace_man.lookup(id) {
 		return h.core
 	}
 	return -1
@@ -263,7 +307,7 @@ fn handler_core(app &App, id u16) int {
 // core it belongs to.
 fn fb_label(app &App, id u16) string {
 	c := handler_core(app, id)
-	base := app.manifest.label(id)
+	base := app.trace_man.label(id)
 	return if c >= 0 { 'c${c}  ${base}' } else { base }
 }
 
@@ -279,9 +323,9 @@ fn split_lane_key(k string) (int, u16) {
 // thread_core_label labels a THREAD lane, prefixed with its (block) core. id 0 is idle (no
 // manifest row); a real thread resolves its name from the manifest, else "thread N".
 fn thread_core_label(app &App, core int, id u16) string {
-	base := if id == 0 { 'idle' } else { app.manifest.thread_label(core, id) }
+	base := if id == 0 { 'idle' } else { app.trace_man.thread_label(core, id) }
 	if id != 0 {
-		if t := app.manifest.by_tid[telem.tkey(core, id)] {
+		if t := app.trace_man.by_tid[telem.tkey(core, id)] {
 			if t.prio >= 0 {
 				return 'c${core}  ${base} p${t.prio}'
 			}
@@ -331,8 +375,8 @@ fn build_swimlane(app &App, trecs []TRec) ([]string, []vgui.Bar, []vgui.Link, f3
 	tkeys.sort_with_compare(fn [app] (a &string, b &string) int {
 		acore, aid := split_lane_key(a)
 		bcore, bid := split_lane_key(b)
-		ap := if t := app.manifest.by_tid[telem.tkey(acore, aid)] { t.prio } else { -1 }
-		bp := if t := app.manifest.by_tid[telem.tkey(bcore, bid)] { t.prio } else { -1 }
+		ap := if t := app.trace_man.by_tid[telem.tkey(acore, aid)] { t.prio } else { -1 }
+		bp := if t := app.trace_man.by_tid[telem.tkey(bcore, bid)] { t.prio } else { -1 }
 		// known priorities first (ascending: p0 on top), then unknowns by id
 		if ap >= 0 && bp >= 0 {
 			if ap != bp {
@@ -498,7 +542,7 @@ fn build_swimlane(app &App, trecs []TRec) ([]string, []vgui.Bar, []vgui.Link, f3
 		}
 	}
 	mut tid_of := map[string]u16{}
-	for t in app.manifest.threads {
+	for t in app.trace_man.threads {
 		tid_of[t.name] = t.id
 	}
 	if tmin > tmax { // no interval records — nothing to draw
@@ -542,7 +586,7 @@ fn build_swimlane(app &App, trecs []TRec) ([]string, []vgui.Bar, []vgui.Link, f3
 			s0 := tr.abs_us
 			e0 := s0 + u64(r.cpu_us)
 			mut hrow_thread := ''
-			if h := app.manifest.by_id[r.id()] {
+			if h := app.trace_man.by_id[r.id()] {
 				hrow_thread = h.thread
 			}
 			tid := tid_of[hrow_thread] or { u16(0) }
