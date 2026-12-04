@@ -1495,6 +1495,7 @@ fn (mut app App) rebuild_from_proj() {
 			// OWN slot from whichever channel manifest declares it — the two
 			// roles must never displace each other in a mixed project
 			if m := telem.load_manifest(app.resolve_asset(ch.manifest)) {
+				app.manifest_errs.delete(ch.manifest) // read now, whatever an alias row's read said
 				// the global slot serves the CAN consumers (trace/shell-frame/
 				// handler labels): the first NON-eth manifest owns it, and an
 				// eth manifest (classified by its SOME/IP identity — an eth

@@ -147,10 +147,11 @@ fn section_of(line string) ?string {
 	return none
 }
 
-// is_column_list says whether a header's text after its colon is `a,b,c` (or `a`): words, no spaces.
+// is_column_list says whether a header's text after its colon is `a,b,c` (or `a`): column names of
+// letters, digits and `_`, as loom2v writes them — never a path or a URL in a comment.
 fn is_column_list(s string) bool {
 	cols := s.trim_space().split(',').map(it.trim_space())
-	return cols.all(it != '' && !it.contains(' '))
+	return cols.all(it != '' && it.bytes().all(it.is_letter() || it.is_digit() || it == `_`))
 }
 
 // load_manifest reads + parses a manifest .csv file.
