@@ -36,6 +36,7 @@ What's in this folder
                     library; a package providing several DLLs has one directory
   projects/         example .blobnet projects (bus setup + simulation)
   dbc/              CAN databases the examples decode against
+  manifests/        telemetry handler manifests (Trace Chart, e.g. trace-demo)
   samples/          demo recordings (.log / .mf4) for File > Open Recording
   tests/            Lua test scripts the Lua panel can run
   docs/             the guides the in-app Help panel renders

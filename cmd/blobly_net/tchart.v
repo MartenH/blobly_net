@@ -25,6 +25,9 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	// Dump reads the frozen buffer out over ISO-TP into the swimlane. Snapshot the worker-
 	// shared state under the mutex (trace_dump_worker writes it from its thread).
 	app.mu.lock()
+	if app.trace_check_due {
+		app.recheck_trace_locked()
+	}
 	busy := app.trace_busy
 	recording := app.trace_recording
 	status := app.trace_status
@@ -123,8 +126,10 @@ fn draw_tchart(mut app App, trecs []TRec) {
 }
 
 // recheck_trace_locked reads the dump on screen against the loaded manifest (telem.check_dump),
-// after a dump and whenever the manifest may have changed. Caller holds app.mu.
+// after a dump and whenever the manifest may have changed. Caller holds app.mu, ON THE GUI THREAD:
+// rebuild_from_proj replaces app.manifest without the lock, and a dump worker outlives Stop.
 fn (mut app App) recheck_trace_locked() {
+	app.trace_check_due = false
 	if !app.has_manifest || app.trecs.len == 0 {
 		app.trace_check = telem.DumpCheck{}
 		return

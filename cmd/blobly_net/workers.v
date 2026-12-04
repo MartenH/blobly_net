@@ -1078,7 +1078,11 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// A TraceRsp (per core) reports the capture state + freeze CAUSE — the only way to tell a
 		// trigger-frozen dump from a manual stop. Update it even while the table is paused: the
 		// freeze status is independent of the row capture, and it's what you watch during a pause.
-		if f.id == rsp_id && f.data.len >= 8 {
+		// Only from the wire trace commands go out on (trace_chan_locked(true), what the Dump worker
+		// sends on): another node on another bus may answer on the same default ids. Asked only
+		// for a frame on the rsp id, so the hot path pays one compare.
+		if f.id == rsp_id && f.extended == trace_ext(rsp_id) && f.data.len >= 8
+			&& a.on_trace_wire_locked(want_dest) {
 			if telem.is_ident_rsp(f.data) {
 				// the op_ident answer (asked by trace_dump_worker) says which manifest the image
 				// was generated with — node-wide, not a ring's state
@@ -1294,7 +1298,8 @@ fn trace_dump_worker(app &App, core_mask u16) {
 		extended: cmd_ext
 		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, core_mask)
 	})
-	for _ in 0 .. trace_ident_wait_ms / 5 {
+	ident_by := time.sys_mono_now() + u64(trace_ident_wait_ms) * u64(time.millisecond)
+	for time.sys_mono_now() < ident_by {
 		a.mu.lock()
 		have := a.trace_ident_have
 		a.mu.unlock()
@@ -1382,7 +1387,7 @@ fn trace_dump_worker(app &App, core_mask u16) {
 	}
 	a.mu.lock()
 	a.trecs = synthesize_idle(recs)
-	a.recheck_trace_locked()
+	a.trace_check_due = true // checked on the GUI thread, which alone writes app.manifest
 	a.rev++
 	a.trace_recording = false // the dump froze the buffer; Record re-arms for a new window
 	// Say plainly whether the cores share a timeline. With >1 core and no measured offset the

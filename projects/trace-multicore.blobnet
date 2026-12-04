@@ -22,6 +22,6 @@ buses:
     bitrate: 500000
     mode: monitor
     enabled: true
-    manifest: ../../blobly_emb/examples/trace_multicore/gen/trace-manifest.csv  # what loom2v generated beside the image: the Trace Chart says when it is not
+    manifest: ../manifests/trace-multicore.csv
     databases:
       - ../dbc/trace.dbc

@@ -390,6 +390,13 @@ fn (app &App) trace_chan_locked(read bool) int {
 	return -1
 }
 
+// on_trace_wire_locked reports whether `dest` (a destination_key) is the wire trace commands go out
+// on now. Caller holds app.mu.
+fn (app &App) on_trace_wire_locked(dest string) bool {
+	i := app.trace_chan_locked(true)
+	return i >= 0 && transport.destination_key(app.chans[i].iface) == dest
+}
+
 // trace_target_text names what Record / Stop / Dump address: the node and cores the manifest
 // describes, then the channel the commands go out on and the command id.
 fn (app &App) trace_target_text() (string, string) {

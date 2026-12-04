@@ -683,6 +683,7 @@ mut:
 	trace_ident_have  bool
 	trace_ident_asked bool
 	trace_check       telem.DumpCheck // app.trecs against the manifest (recheck_trace_locked)
+	trace_check_due   bool            // a dump landed: recheck on the GUI thread, never the worker's
 	cursor_a        f64      // Trace Chart measurement markers A/B (µs); the swimlane drags them
 	cursor_b        f64
 	cursor_span     f64 // the span the cursors were placed for — re-seat A/B when a new dump loads

@@ -129,7 +129,7 @@ pub fn (m &Manifest) judge_ident(r IdentRsp) IdentVerdict {
 
 // ident_text says the verdict in one line.
 pub fn (m &Manifest) ident_text(r IdentRsp) string {
-	mine := if m.has_ident { '0x${m.ident:08x}' } else { 'no identity' }
+	mine := if m.has_ident { 'has 0x${m.ident:08x}' } else { 'has no identity' }
 	return match m.judge_ident(r) {
 		.same {
 			'manifest matches the image (0x${r.ident:08x}, ${r.handlers} handlers)'
@@ -158,6 +158,9 @@ pub fn image_ident_text(r IdentRsp) string {
 		}
 		result_bad_opcode {
 			'the image does not report which manifest it was generated with (built before op_ident)'
+		}
+		result_unsupported {
+			'the image\'s trace module was given no manifest identity (its runner does not call set_ident)'
 		}
 		else {
 			'the image reports no manifest identity (result ${r.result})'

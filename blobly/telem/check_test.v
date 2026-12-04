@@ -136,7 +136,7 @@ fn test_judge_ident() {
 		handlers: 33
 	}
 	assert m.judge_ident(newer) == .different
-	assert m.ident_text(newer).starts_with('manifest is NOT the one this image was generated with: the image has 0x3e1f33d0 and 33 handlers, the manifest 0x1a2b3c4d and 3')
+	assert m.ident_text(newer).starts_with('manifest is NOT the one this image was generated with: the image has 0x3e1f33d0 and 33 handlers, the manifest has 0x1a2b3c4d and 3')
 	// an image from before op_ident, and a module never told its identity
 	assert m.judge_ident(IdentRsp{ result: result_bad_opcode }) == .unreported
 	assert m.ident_text(IdentRsp{ result: result_bad_opcode }).contains('built before op_ident')
@@ -145,9 +145,10 @@ fn test_judge_ident() {
 	old := parse_manifest(old_domain)!
 	assert !old.has_ident
 	assert old.judge_ident(newer) == .different
-	assert old.ident_text(newer).contains('the manifest no identity and 3')
+	assert old.ident_text(newer).contains('the manifest has no identity and 3')
 	assert old.judge_ident(IdentRsp{ result: result_ok, ident: 9, handlers: 3 }) == .unstamped
 	// with no manifest at all, the answer is said as it is
 	assert image_ident_text(newer) == 'the image was generated with manifest 0x3e1f33d0 (33 handlers)'
-	assert image_ident_text(IdentRsp{ result: result_unsupported }) == 'the image reports no manifest identity (result 2)'
+	assert image_ident_text(IdentRsp{ result: result_unsupported }).contains('given no manifest identity')
+	assert image_ident_text(IdentRsp{ result: 9 }) == 'the image reports no manifest identity (result 9)'
 }
