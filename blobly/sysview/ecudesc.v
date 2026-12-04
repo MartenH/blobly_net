@@ -204,6 +204,10 @@ pub mut:
 	// then addresses nothing
 	isotp_err string
 	isotp_bus string // [isotp] bus: the node's own name for the controller its server is on ("can0")
+	// `[trace]` and `[shell]` (blobly_emb comm/trace, comm/shell): whether the node has a flight
+	// recorder or a shell, on which of its controllers, at the ids it binds (manifests.v)
+	trace ModuleDecl
+	shell ModuleDecl
 	// whether the node runs a diagnostic server at all ([uds], [isotp] or [doip] declared)
 	server bool
 	// `[uds] security_key`: "reference" is blobly_net's public bench key (uds.security_key), the
@@ -589,6 +593,8 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 		}
 		d.isotp_bus = tstr(im, 'bus')
 	}
+	d.trace = module_decl(doc, 'trace', ['cmd', 'rsp', 'record', 'dump_fc'])
+	d.shell = module_decl(doc, 'shell', ['in', 'fc', 'out'])
 	// the parameters refused for a label no binding carries, so a DID naming one says so
 	mut nul_params := []string{}
 	for p in tarr(doc, 'param') {

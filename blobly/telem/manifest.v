@@ -202,7 +202,8 @@ pub fn parse_manifest(text string) !Manifest {
 		}
 		cols := line.split(',').map(it.trim_space())
 		if section == 'frames' {
-			// `frame,id,bus` — id is a literal CAN id (0x-hex or decimal); bus is ignored here.
+			// `frame,id,bus` — id is a literal CAN id (0x-hex or decimal); bus is the node's own
+			// controller, taken from a frame this reader knows (an unknown one says nothing of it).
 			if cols.len < 2 {
 				return error('manifest trace-frame row needs at least frame,id: "${line}"')
 			}
@@ -221,7 +222,8 @@ pub fn parse_manifest(text string) !Manifest {
 				}
 				else {} // unknown frame name — ignore (forward-compatible with new frames)
 			}
-			if cols[0] != 'ident' && frames.bus == '' && cols.len > 2 && cols[2] != '-' {
+			if cols[0] in ['cmd', 'rsp', 'stat', 'record', 'dump_fc'] && frames.bus == ''
+				&& cols.len > 2 && cols[2] != '-' {
 				frames.bus = cols[2]
 			}
 
@@ -241,7 +243,7 @@ pub fn parse_manifest(text string) !Manifest {
 				'out' { shellf.out = id }
 				else {} // unknown frame name — ignore (forward-compatible)
 			}
-			if shellf.bus == '' && cols.len > 2 && cols[2] != '-' {
+			if cols[0] in ['in', 'fc', 'out'] && shellf.bus == '' && cols.len > 2 && cols[2] != '-' {
 				shellf.bus = cols[2]
 			}
 
@@ -372,6 +374,19 @@ pub fn parse_manifest(text string) !Manifest {
 	}
 	m.index()
 	return m
+}
+
+// generated_by is the node a manifest's text says it was generated for — its first non-blank line,
+// loom2v's header, as parse_manifest reads it; '' when it names none. Read apart from the rows, so
+// whose a manifest is can be told of one that does not parse.
+pub fn generated_by(text string) string {
+	for raw in text.split_into_lines() {
+		line := raw.trim_space()
+		if line != '' {
+			return if line.starts_with('#') { generated_for(line) } else { '' }
+		}
+	}
+	return ''
 }
 
 // generated_for reads the node name from loom2v's header line

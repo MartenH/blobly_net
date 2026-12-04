@@ -67,6 +67,7 @@ mut:
 	// allocates nothing to draw the trace (main.v).
 	snap_rows  []TraceRow
 	snap_trecs []TRec
+	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_chans []Chan
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
@@ -691,8 +692,8 @@ mut:
 	trace_core    int = -1
 	trace_tgt     ToolTarget
 	// the target the dump on screen was read from, written with app.trecs by the dump worker, so a
-	// selection changed afterwards does not rename its lanes; `trace_man` is its manifest as the GUI
-	// thread last copied it (draw_tchart, under mu), which the lane labels read unlocked
+	// selection changed afterwards does not rename its lanes; `trace_man` is its manifest as the frame
+	// snapshotted it with the records (snap_dumped), which the lane labels read on the GUI thread
 	trace_dumped ToolTarget
 	trace_man    telem.Manifest
 	// the target the last op_ident was asked of (trace_ident is its answer), set by the dump worker:
@@ -1250,6 +1251,7 @@ fn (mut app App) set_project(proj project.Project, path string) {
 	app.j1939_override = .follow
 	app.trecs = []
 	app.trace_dumped = ToolTarget{}
+	app.trace_check = telem.DumpCheck{} // the cleared dump's
 	app.trace_ident_have = false // another project's target said it
 	app.trace_ident_asked = false
 	app.diag_log.clear()

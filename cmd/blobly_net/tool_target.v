@@ -45,11 +45,12 @@ struct RowManifest {
 	err   string // it could not be read: `<ref>: <why>`
 }
 
-// cores_of is the cores a manifest's handlers run on, in order.
+// cores_of is the cores a manifest's handlers run on, in order: those a trace command's core mask
+// (16 bits) can address.
 fn cores_of(m telem.Manifest) []int {
 	mut cs := []int{}
 	for h in m.handlers {
-		if h.core !in cs {
+		if h.core >= 0 && h.core < 16 && h.core !in cs {
 			cs << h.core
 		}
 	}
@@ -57,52 +58,68 @@ fn cores_of(m telem.Manifest) []int {
 	return cs
 }
 
-// can_trace_target is the recorder of `node` on a CAN channel, at the ids `m` gives (the defaults
-// where it gives none, or `named` is false).
-fn can_trace_target(node string, chan string, iface string, shared bool, m telem.Manifest, named bool, note string) ToolTarget {
-	f := if named { m.frames.or_defaults() } else { telem.TraceFrames{}.or_defaults() }
-	cores := if named { cores_of(m) } else { []int{} }
-	where := chan_where(chan, iface) + if shared { ' — one of two channels named so' } else { '' }
+// TargetOf is who a CAN target is and what is said of it, for the constructors below.
+struct TargetOf {
+	node   string // '' = whichever node answers the ids
+	chan   string
+	iface  string
+	shared bool // another channel bears the same name
+	m      telem.Manifest
+	named  bool // `m` is the node's: lanes and cores come from it
+	note   string
+	warn   bool
+}
+
+fn (o TargetOf) where() string {
+	return chan_where(o.chan, o.iface) + if o.shared {
+		' — one of two channels named so'
+	} else {
+		''
+	}
+}
+
+fn (o TargetOf) who() string {
+	return if o.node == '' { 'whichever node answers' } else { o.node }
+}
+
+// can_trace_target is the recorder `o` names on a CAN channel, at ids `f`.
+fn can_trace_target(o TargetOf, f telem.TraceFrames) ToolTarget {
+	cores := if o.named { cores_of(o.m) } else { []int{} }
 	ids := '0x${f.cmd:03X}/0x${f.rsp:03X}'
 	core_txt := if cores.len > 1 { ' · cores ' + cores.map(it.str()).join(' + ') } else { '' }
-	who := if node == '' { 'whichever node answers' } else { node }
 	return ToolTarget{
-		key:    'trace|${node}|${chan}|${iface}'
-		group:  'CAN · ${where}'
-		item:   '${who}  ${ids}${core_txt}'
-		label:  '${who} · CAN ${where}  (${ids})'
-		node:   node
-		chan:   chan
-		iface:  iface
-		wire:   transport.destination_key(iface)
-		man:    if named { m } else { telem.Manifest{} }
-		named:  named
-		note:   note
-		warn:   note != '' && node != ''
+		key:    'trace|${o.node}|${o.chan}|${o.iface}'
+		group:  'CAN · ${o.where()}'
+		item:   '${o.who()}  ${ids}${core_txt}'
+		label:  '${o.who()} · CAN ${o.where()}  (${ids})'
+		node:   o.node
+		chan:   o.chan
+		iface:  o.iface
+		wire:   transport.destination_key(o.iface)
+		man:    if o.named { o.m } else { telem.Manifest{} }
+		named:  o.named
+		note:   o.note
+		warn:   o.warn
 		frames: f
 		cores:  cores
 	}
 }
 
-// can_shell_target is the CAN shell of `node` on a channel, at the ids `m` gives.
-fn can_shell_target(node string, chan string, iface string, shared bool, m telem.Manifest, named bool, note string) ToolTarget {
-	sh := if named { m.shell.or_defaults() } else { telem.ShellFrames{}.or_defaults() }
-	where := chan_where(chan, iface) + if shared { ' — one of two channels named so' } else { '' }
+// can_shell_target is the shell `o` names on a CAN channel, at ids `sh`.
+fn can_shell_target(o TargetOf, sh telem.ShellFrames) ToolTarget {
 	ids := '0x${sh.input:03X}/0x${sh.out:03X}'
-	who := if node == '' { 'whichever node answers' } else { node }
 	return ToolTarget{
-		key:   'shell|${node}|${chan}|${iface}'
-		group: 'CAN · ${where}'
-		item:  '${who}  ${ids}'
-		label: '${who} · CAN ${where}  (${ids})'
-		node:  node
-		chan:  chan
-		iface: iface
-		wire:  transport.destination_key(iface)
-		man:   if named { m } else { telem.Manifest{} }
-		named: named
-		note:  note
-		warn:  note != '' && node != ''
+		key:   'shell|${o.node}|${o.chan}|${o.iface}'
+		group: 'CAN · ${o.where()}'
+		item:  '${o.who()}  ${ids}'
+		label: '${o.who()} · CAN ${o.where()}  (${ids})'
+		node:  o.node
+		chan:  o.chan
+		iface: o.iface
+		wire:  transport.destination_key(o.iface)
+		named: o.named
+		note:  o.note
+		warn:  o.warn
 		shell: sh
 	}
 }
@@ -112,7 +129,7 @@ fn can_shell_target(node string, chan string, iface string, shared bool, m telem
 fn eth_shell_target(node string, host string, ident telem.SomeipIdent, method u16) ToolTarget {
 	at := if host == '' { 'the address below' } else { '${host}:${ident.port}' }
 	return ToolTarget{
-		key:    'eth|${node}|${host}'
+		key:    'eth|${node}|${host}|${ident.service}:${ident.port}/${method}'
 		group:  'SOME/IP · ${if host == '' { node } else { host }}'
 		item:   '${node}  method 0x${method:X}'
 		label:  '${node} · SOME/IP ${at}  (method 0x${method:X})'
@@ -122,6 +139,35 @@ fn eth_shell_target(node string, host string, ident telem.SomeipIdent, method u1
 		ident:  ident
 		method: method
 	}
+}
+
+// same_eth_shell: `t` is the SOME/IP shell of that identity (a name is no identity: two manifests
+// in one folder are named alike).
+fn same_eth_shell(t ToolTarget, ident telem.SomeipIdent, method u16) bool {
+	return t.eth && t.ident.service == ident.service && t.ident.port == ident.port
+		&& t.method == method
+}
+
+// model_note is what is said of a node the system model gives as a target whose ids its manifest
+// does not confirm (`t.confirmed`): where they come from instead, and — for a recorder (`lanes`) —
+// that its lanes are numbered where no manifest of its own was read. A manifest there that could not
+// be read is a warning.
+fn model_note(n sysview.SysNode, t sysview.FrameTarget, lanes bool) (string, bool) {
+	if t.confirmed {
+		return '', false
+	}
+	mut ids := 'the ids its ecu.toml gives'
+	if t.guessed.len > 0 {
+		ids += ", and loom2v's default for ${t.guessed.join(', ')}, which it binds by DBC name"
+	}
+	if n.manifest.found {
+		return 'its manifest states none (an older build): ${ids}', false
+	}
+	tail := if lanes { '; lanes are numbered, not named' } else { '' }
+	if n.manifest.err != '' && !n.manifest.foreign {
+		return '${n.manifest.err} — not read: ${ids}${tail}', true
+	}
+	return 'no manifest generated beside its ecu.toml (gen/trace-manifest.csv): ${ids}${tail}', false
 }
 
 // tool_rows is the CAN channels a tool may reach a node on: the enabled monitored rows, as the
@@ -148,10 +194,10 @@ fn (app &App) row_manifests_on(rows []sysview.ChanRef) []RowManifest {
 }
 
 // trace_targets lists the flight recorders the Trace Chart can talk to: every node the system
-// model gives a trace manifest, on the channel named after the bus its frames are on (and one
-// whose manifest cannot be read, said so, on its CAN buses' channels); a row's own `manifest:` for
-// a node the model does not give there; and, on a channel neither reaches anybody on and the model
-// does not describe, whichever node answers the default ids.
+// model gives one (`[trace]` in its ecu.toml, or trace frames in its manifest), on the channel
+// named after the bus its frames are on; a row's own `manifest:` for a node the model does not
+// give there; and, on a channel neither reaches anybody on and the model does not describe,
+// whichever node answers the default ids.
 fn (mut app App) trace_targets() []ToolTarget {
 	app.sys_model_refresh()
 	rows := app.tool_rows()
@@ -159,12 +205,17 @@ fn (mut app App) trace_targets() []ToolTarget {
 	if app.diag_sys_ok {
 		for t in app.diag_sys.trace_targets(rows) {
 			n := app.diag_sys.nodes[t.node]
-			out << can_trace_target(n.name, t.bus, t.iface, t.shared_name, n.manifest.m, true, '')
-		}
-		for t in app.diag_sys.unread_manifests(rows) {
-			n := app.diag_sys.nodes[t.node]
-			out << can_trace_target(n.name, t.bus, t.iface, t.shared_name, telem.Manifest{}, false,
-				'${n.manifest.err} — not read, so the commands use the default ids and records decode without handler/thread names')
+			note, warn := model_note(n, t, true)
+			out << can_trace_target(TargetOf{
+				node:   n.name
+				chan:   t.bus
+				iface:  t.iface
+				shared: t.shared_name
+				m:      n.manifest.m
+				named:  n.manifest.found
+				note:   note
+				warn:   warn
+			}, t.frames)
 		}
 	}
 	for rm in app.row_manifests_on(rows) {
@@ -172,31 +223,40 @@ fn (mut app App) trace_targets() []ToolTarget {
 		if rm.err == '' && rm.m.someip.service != 0 && rm.m.frames.cmd == 0 {
 			continue
 		}
-		name := rm.node
-		if out.any(it.node == name && it.chan == rm.chan && it.iface == rm.iface) {
+		if out.any(it.node == rm.node && it.chan == rm.chan && it.iface == rm.iface) {
 			continue
 		}
-		note := if rm.err != '' {
-			'manifest ${rm.err} — not read, so the commands use the default ids and records decode without handler/thread names'
-		} else {
-			''
-		}
-		out << can_trace_target(name, rm.chan, rm.iface, false, rm.m, rm.err == '', note)
+		out << can_trace_target(TargetOf{
+			node:  rm.node
+			chan:  rm.chan
+			iface: rm.iface
+			m:     rm.m
+			named: rm.err == ''
+			note:  if rm.err != '' {
+				'manifest ${rm.err} — not read, so the commands use the default ids and records decode without handler/thread names'
+			} else {
+				''
+			}
+			warn:  rm.err != ''
+		}, rm.m.frames.or_defaults())
 	}
 	for r in app.undescribed(rows) {
 		if !out.any(it.chan == r.name && it.iface == r.iface) {
-			out << can_trace_target('', r.name, r.iface, false, telem.Manifest{}, false,
-				'no manifest describes a recorder on ${r.name}: the default ids, and records decode without handler/thread names')
+			out << can_trace_target(TargetOf{
+				chan:  r.name
+				iface: r.iface
+				note:  'no manifest describes a recorder on ${r.name}: the default ids, and records decode without handler/thread names'
+			}, telem.TraceFrames{}.or_defaults())
 		}
 	}
 	return grouped_tools(out)
 }
 
-// shell_targets lists the shells the Shell panel can talk to: every node the system model gives
-// CAN shell frames, on the channel named after their bus (and one whose manifest cannot be read,
-// said so, on its CAN buses' channels), and every node with a SOME/IP shell at its address; a
-// row's own `manifest:` for a node the model does not give there; and, on a channel neither
-// reaches anybody on and the model does not describe, whichever node answers the default ids.
+// shell_targets lists the shells the Shell panel can talk to: every node the system model gives a
+// CAN shell (`[shell]` in its ecu.toml, or shell frames in its manifest), on the channel named after
+// the bus its frames are on, and every node with a SOME/IP shell at its address; a row's own
+// `manifest:` for a node the model does not give there; and, on a channel neither reaches anybody
+// on and the model does not describe, whichever node answers the default ids.
 fn (mut app App) shell_targets() []ToolTarget {
 	app.sys_model_refresh()
 	rows := app.tool_rows()
@@ -204,57 +264,69 @@ fn (mut app App) shell_targets() []ToolTarget {
 	if app.diag_sys_ok {
 		for t in app.diag_sys.shell_targets(rows) {
 			n := app.diag_sys.nodes[t.node]
-			out << can_shell_target(n.name, t.bus, t.iface, t.shared_name, n.manifest.m, true, '')
-		}
-		for t in app.diag_sys.unread_manifests(rows) {
-			n := app.diag_sys.nodes[t.node]
-			out << can_shell_target(n.name, t.bus, t.iface, t.shared_name, telem.Manifest{}, false,
-				'${n.manifest.err} — not read, so the default shell ids are used')
+			note, warn := model_note(n, t, false)
+			out << can_shell_target(TargetOf{
+				node:   n.name
+				chan:   t.bus
+				iface:  t.iface
+				shared: t.shared_name
+				named:  n.manifest.found
+				note:   note
+				warn:   warn
+			}, t.shell)
 		}
 		for e in app.diag_sys.eth_shells() {
 			out << eth_shell_target(app.diag_sys.nodes[e.node].name, e.host, e.ident, e.method)
 		}
 	}
 	for rm in app.row_mans {
-		name := rm.node
 		if rm.err == '' && rm.m.someip.service != 0 && rm.m.shell.input == 0 {
 			// an eth image: its shell, if it has one, needs no CAN row, at an address the
 			// operator types; it says nothing of a shell on this row
-			if rm.m.shell_method != 0 && !out.any(it.eth && it.node == name) {
-				out << eth_shell_target(name, '', rm.m.someip, rm.m.shell_method)
+			if rm.m.shell_method != 0
+				&& !out.any(same_eth_shell(it, rm.m.someip, rm.m.shell_method)) {
+				out << eth_shell_target(rm.node, '', rm.m.someip, rm.m.shell_method)
 			}
 			continue
 		}
 		if !rows.any(it.name == rm.chan && it.iface == rm.iface)
-			|| out.any(it.node == name && it.chan == rm.chan && it.iface == rm.iface) {
+			|| out.any(it.node == rm.node && it.chan == rm.chan && it.iface == rm.iface) {
 			continue
 		}
-		note := if rm.err != '' {
-			'manifest ${rm.err} — not read, so the default shell ids are used'
-		} else {
-			''
-		}
-		out << can_shell_target(name, rm.chan, rm.iface, false, rm.m, rm.err == '', note)
+		out << can_shell_target(TargetOf{
+			node:  rm.node
+			chan:  rm.chan
+			iface: rm.iface
+			named: rm.err == ''
+			note:  if rm.err != '' {
+				'manifest ${rm.err} — not read, so the default shell ids are used'
+			} else {
+				''
+			}
+			warn:  rm.err != ''
+		}, rm.m.shell.or_defaults())
 	}
 	for r in app.undescribed(rows) {
 		if !out.any(it.chan == r.name && it.iface == r.iface) {
-			out << can_shell_target('', r.name, r.iface, false, telem.Manifest{}, false,
-				'no manifest describes a shell on ${r.name}: the default ids')
+			out << can_shell_target(TargetOf{
+				chan:  r.name
+				iface: r.iface
+				note:  'no manifest describes a shell on ${r.name}: the default ids'
+			}, telem.ShellFrames{}.or_defaults())
 		}
 	}
 	return grouped_tools(out)
 }
 
 // undescribed is the channels in `rows` the system model says nothing about: not named after one
-// of its buses, or after one no node has its manifest generated for here (`manifests_built`). On
-// one it does describe, the model's nodes are who is there, and a node it gives no recorder or
-// shell has none: guessing the default ids there would offer what times out.
+// of its buses. On one it does describe, the model's nodes are who is there, and one its ecu.toml
+// gives no recorder or shell has none: guessing the default ids there would offer what times out.
 fn (app &App) undescribed(rows []sysview.ChanRef) []sysview.ChanRef {
 	if !app.diag_sys_ok {
 		return rows
 	}
 	buses := app.diag_sys.buses.map(it.name)
-	return rows.filter(it.name !in buses || !app.diag_sys.manifests_built(it.name))
+	return rows.filter(it.name !in buses)
 }
 
 // flash_targets lists where the Flash panel can program a node: every CAN shell `boot` can be sent
@@ -264,8 +336,11 @@ fn (mut app App) flash_targets() []ToolTarget {
 	mut out := app.shell_targets().filter(!it.eth)
 	for r in app.tool_rows() {
 		if !out.any(it.chan == r.name && it.iface == r.iface) {
-			out << can_shell_target('', r.name, r.iface, false, telem.Manifest{}, false,
-				'no node on ${r.name} is described with a shell: Enter boot mode sends `boot` to the default ids; Flash talks to whichever bootloader answers the ids below')
+			out << can_shell_target(TargetOf{
+				chan:  r.name
+				iface: r.iface
+				note:  'no node on ${r.name} is described with a shell: Enter boot mode sends `boot` to the default ids; Flash talks to whichever bootloader answers the ids below'
+			}, telem.ShellFrames{}.or_defaults())
 		}
 	}
 	return grouped_tools(out)

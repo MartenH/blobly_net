@@ -465,6 +465,7 @@ fn main() {
 		app.snap_rows << app.trace
 		app.snap_trecs.clear()
 		app.snap_trecs << app.trecs
+		app.snap_dumped = app.trace_dumped // the target the records were read from, with them
 		app.snap_chans.clear()
 		app.snap_chans << app.chans
 		app.snap_model_en.clear()
