@@ -216,6 +216,7 @@ mut:
 	manifest     telem.Manifest
 	has_manifest bool
 	manifest_ref string // the `manifest:` value `manifest` was loaded from — names the trace target's channel
+	manifest_err string // `<manifest:>: <why>` for the first manifest that could not be read, said by the Trace Chart
 	// Monotonic ns anchor for every row/record timestamp. Was `t0 i64` in ms via time.ticks(),
 	// which quantised t_ms to whole milliseconds — a 1 kHz bus showed every frame at the same
 	// stamp as its neighbour, and an FPS column computed from those stamps divides by zero.
@@ -1412,6 +1413,7 @@ fn (mut app App) rebuild_from_proj() {
 	app.gen_bufs = []
 	app.has_manifest = false
 	app.manifest_ref = ''
+	app.manifest_err = ''
 	app.eth_someip = telem.SomeipIdent{}
 	app.eth_method = 0
 	app.manifest = telem.Manifest{}
@@ -1511,6 +1513,9 @@ fn (mut app App) rebuild_from_proj() {
 				// a load/validation failure must be SEEN — silently keeping an
 				// earlier manifest reads as "no eth shell" with no reason
 				app.elog('manifest ${ch.manifest}: ${err}')
+				if app.manifest_err == '' {
+					app.manifest_err = '${ch.manifest}: ${err}'
+				}
 			}
 		}
 		// NOT ON A PASSIVE ROW, for the reason its simulation nodes are skipped below: a generator

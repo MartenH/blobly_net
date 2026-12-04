@@ -409,7 +409,9 @@ fn (app &App) trace_target_text() (string, string) {
 	if chan == '' {
 		return 'target: none', 'no channel to send the trace commands on'
 	}
-	node := if !app.has_manifest {
+	node := if !app.has_manifest && app.manifest_err != '' {
+		'unknown — the attached manifest could not be read'
+	} else if !app.has_manifest {
 		'whichever node answers the default ids'
 	} else if !carries {
 		// a fallback route: the loaded manifest describes a node on another channel

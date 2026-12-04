@@ -71,7 +71,9 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	// use TraceFrames.or_defaults(), so a default-configured target answers without one. Keep
 	// the controls live and say what the manifest WOULD add (names) — a hint, not a gate
 	// (codex #65).
-	if !app.has_manifest {
+	if !app.has_manifest && app.manifest_err != '' {
+		vgui.text_colored_wrapped(230, 170, 70, 'manifest ${app.manifest_err} — not read, so the default ids are used and records decode without handler/thread names')
+	} else if !app.has_manifest {
 		vgui.text_dim('no trace manifest attached — using the default ids; records decode without handler/thread names')
 	}
 	if status != '' {
