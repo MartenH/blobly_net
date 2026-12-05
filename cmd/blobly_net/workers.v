@@ -1283,11 +1283,15 @@ fn trace_dump_worker(app &App, t ToolTarget, core_mask u16) {
 	a.trace_ident_have = false
 	a.trace_ident_asked = true
 	a.trace_ident_of = t
+	a.trace_freeze = '' // what the target reports about this dump, not an earlier command's answer
 	a.mu.unlock()
+	// To every core whichever is dumped: op_ident is the node's, and an image from before it
+	// answers bad_opcode only where the command reaches the core that owns the module — addressed
+	// to a satellite alone it answers nothing, or with that core's ring status under opcode 8.
 	a.tx_on(iface, transport.CanFrame{
 		id:       f.cmd
 		extended: cmd_ext
-		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, core_mask)
+		data:     telem.encode_trace_cmd(telem.op_ident, telem.filter_all, t.core_mask(-1))
 	})
 	ident_by := time.sys_mono_now() + u64(trace_ident_wait_ms) * u64(time.millisecond)
 	for time.sys_mono_now() < ident_by {
@@ -1378,6 +1382,7 @@ fn trace_dump_worker(app &App, t ToolTarget, core_mask u16) {
 	}
 	a.mu.lock()
 	a.trecs = synthesize_idle(recs)
+	a.trace_dump_gen++
 	a.trace_dumped = t // the lanes are named from the manifest of the node they were read from
 	a.trace_check_due = true
 	a.rev++

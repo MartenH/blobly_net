@@ -148,14 +148,17 @@ fn draw_tchart(mut app App, trecs []TRec) {
 	}
 	labels, bars, links, span := build_swimlane(app, trecs)
 	if bars.len > 0 {
-		// re-seat the A/B markers into view whenever a new dump (different span) loads.
-		if app.cursor_span != f64(span) {
-			app.cursor_span = f64(span)
+		// a new dump: the whole span in view, the A/B markers at its quarters — fitted once the
+		// plot has drawn, since one clipped away (scrolled out of view) applies no refit
+		refit := app.swim_gen != app.snap_dump_gen
+		if refit {
 			app.cursor_a = f64(span) * 0.25
 			app.cursor_b = f64(span) * 0.75
 		}
 		vgui.text_dim('${dumped.label} · ${trecs.len} records · ${labels.len} lanes')
-		vgui.swimlane('##swim', labels, bars, links, span, &app.cursor_a, &app.cursor_b)
+		if vgui.swimlane('##swim', labels, bars, links, span, &app.cursor_a, &app.cursor_b, refit) {
+			app.swim_gen = app.snap_dump_gen
+		}
 		d := if app.cursor_b > app.cursor_a {
 			app.cursor_b - app.cursor_a
 		} else {

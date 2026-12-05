@@ -196,20 +196,30 @@ fn draw_system(mut app App) {
 			if en.ecu_err != '' {
 				vgui.text_colored(205, 60, 60, 'UNREADABLE: ${en.ecu_err}')
 			}
-			vgui.text_dim('ecu   ${en.ecu}')
-			vgui.text_dim('buses ${en.buses.join(', ')}    NM ${if en.nm != 0 {
-				'0x' + en.nm.hex()
-			} else {
-				'-'
-			}}    ${if en.trace != 0 { 'trace' } else { 'no-trace' }}')
+			// one fact a line: what it is dim, its value in the text colour, in one column
+			lw := vgui.text_w('description') + 28 * sc // past the window's padding, which the column counts
+			sys_field('ecu.toml', if en.ecu != '' { en.ecu } else { '— (none: a declaration only)' },
+				lw)
+			sys_field('buses', if en.buses.len > 0 { en.buses.join(', ') } else { '—' }, lw)
+			if en.address != '' {
+				sys_field('address', en.address, lw)
+			}
+			sys_field('NM', if en.nm != 0 { 'node id 0x${en.nm:X}' } else { 'not an NM node' },
+				lw)
+			sys_field('tools', node_tools(en), lw)
 			if en.diag_err != '' {
 				vgui.text_colored(230, 180, 60, 'diag not read: ${en.diag_err}')
 			} else if en.diag_req != 0 || en.diag_rsp != 0 {
 				// in the width it declares, as the id table beside it marks it
-				vgui.text_dim('diag  ${sysview.pair_text(en.diag_req, en.diag_rsp, en.diag_ext, ' / ')}')
+				sys_field('diagnostics', 'request ${sysview.pair_text(en.diag_req, en.diag_rsp,
+					en.diag_ext, ' → response ')}', lw)
 			}
-			if en.desc.faults.len > 0 || en.desc.dids.len > 0 {
-				vgui.text_dim('diagnostics  ${en.desc.faults.len} fault(s), ${en.desc.dids.len} DID(s), ${en.desc.params.len} parameter(s)')
+			if en.doip != 0 {
+				sys_field('DoIP', 'logical address 0x${en.doip:04X}', lw)
+			}
+			if en.desc.faults.len > 0 || en.desc.dids.len > 0 || en.desc.params.len > 0 {
+				sys_field('description', '${plural(en.desc.faults.len, 'fault')} · ${plural(en.desc.dids.len,
+					'DID')} · ${plural(en.desc.params.len, 'parameter')}', lw)
 			}
 			for e in en.desc.errs {
 				vgui.text_colored(230, 180, 60, 'not read: ${e}')
@@ -234,8 +244,7 @@ fn draw_system(mut app App) {
 					app.notify('restbus: no channel matches ${en.name}\'s buses (check the project\'s interfaces)')
 				}
 			}
-			vgui.same_line()
-			vgui.text_dim('← treat as ECU under test; simulate the other nodes on its buses')
+			vgui.set_item_tooltip('${en.name} as the ECU under test: the other nodes on its buses simulated')
 			vgui.separator_text('produces (${en.writes.len})')
 			for s in en.writes {
 				vgui.text('  ${s}')
@@ -356,4 +365,44 @@ fn draw_system(mut app App) {
 	}
 	vgui.child_end()
 	vgui.end()
+}
+
+// sys_field is one line of the System panel's node detail: the label dim, the value in the text
+// colour at `lw`, so the values line up in one column (as the Configuration panel's fields do); a
+// long value wraps within that column.
+fn sys_field(label string, value string, lw f32) {
+	vgui.text_dim(label)
+	vgui.same_line_at(lw)
+	vgui.text_wrapped(value)
+}
+
+// node_tools is what of a node the Trace Chart and the Shell reach, from its ecu.toml (the trace id
+// is system.toml's, where it gives one).
+fn node_tools(n sysview.SysNode) string {
+	if n.ecu == '' || n.ecu_err != '' {
+		why := if n.ecu == '' { 'no ecu.toml' } else { 'its ecu.toml cannot be read' }
+		given := if n.trace != 0 { ' (system.toml gives it trace id ${n.trace})' } else { '' }
+		return 'unknown: ${why}${given}'
+	}
+	mut out := []string{}
+	id := if n.trace != 0 { ' (trace id ${n.trace})' } else { '' }
+	if n.desc.trace.on {
+		out << 'trace recorder${id}${bus_suffix(n.desc.trace.bus)}'
+	} else if n.trace != 0 {
+		out << 'no trace recorder: system.toml gives it trace id ${n.trace}, its ecu.toml declares none or disables it'
+	}
+	if n.desc.shell.on {
+		method := if n.desc.shell.method != 0 { ', method 0x${n.desc.shell.method:X}' } else { '' }
+		out << 'shell${bus_suffix(n.desc.shell.bus)}${method}'
+	}
+	return if out.len > 0 { out.join(' · ') } else { 'no trace recorder or shell' }
+}
+
+fn bus_suffix(bus string) string {
+	return if bus != '' { ' on ${bus}' } else { '' }
+}
+
+// plural is `n` and `what`, with an s when n is not one.
+fn plural(n int, what string) string {
+	return '${n} ${what}${if n == 1 { '' } else { 's' }}'
 }

@@ -68,6 +68,7 @@ mut:
 	snap_rows  []TraceRow
 	snap_trecs []TRec
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
+	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
 	snap_chans []Chan
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
@@ -168,6 +169,7 @@ mut:
 	replay_view_built u64
 	replay_view       []ReplayGroupView
 	trecs             []TRec
+	trace_dump_gen    u64 // moves with every dump written into trecs: the chart fits a new one
 	rx                u64 // total across channels
 	rev               u64
 	running           bool
@@ -705,7 +707,7 @@ mut:
 	trace_ident_of ToolTarget
 	cursor_a        f64      // Trace Chart measurement markers A/B (µs); the swimlane drags them
 	cursor_b        f64
-	cursor_span     f64 // the span the cursors were placed for — re-seat A/B when a new dump loads
+	swim_gen        u64 // the dump the chart's axes and A/B were last fitted to (trace_dump_gen)
 	// Shell (the target's CAN command line; one worker spawn per submitted line)
 	show_shell        bool
 	show_dbc          bool
