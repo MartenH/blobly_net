@@ -117,7 +117,7 @@ fn C.vgui_add_font(&char, f32) int
 fn C.vgui_set_theme(int)
 fn C.vgui_set_font_scale(f32)
 fn C.vgui_dump_ppm(&char)
-fn C.vgui_swimlane(&char, int, &&char, voidptr, int, voidptr, int, f32, &f64, &f64, i32)
+fn C.vgui_swimlane(&char, int, &&char, voidptr, int, voidptr, int, f32, &f64, &f64, i32) i32
 fn C.vgui_set_next_window(f32, f32, f32, f32)
 fn C.vgui_set_window_focus(&char)
 fn C.vgui_indent_x(f32)
@@ -1235,10 +1235,11 @@ pub fn table_freeze_top() {
 // swimlane draws a handler/task gantt in an ImPlot plot with native pan/zoom/time-axis. cursor_a
 // / cursor_b are the two draggable measurement markers (µs); the widget mutates them (drag or the
 // a/b keys) and the caller reads them back for the Δt readout. `refit` puts the time axis back over
-// the whole span — a new dump; otherwise the view keeps what was panned and zoomed to.
-pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_us f32, cursor_a &f64, cursor_b &f64, refit bool) {
+// the whole span — a new dump; otherwise the view keeps what was panned and zoomed to. Returns
+// whether the plot was drawn: one ImGui clipped away applied no refit.
+pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_us f32, cursor_a &f64, cursor_b &f64, refit bool) bool {
 	if bars.len == 0 {
-		return
+		return false
 	}
 	mut lp := []&char{cap: labels.len}
 	for l in labels {
@@ -1248,8 +1249,8 @@ pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_
 	if links.len > 0 {
 		lnp = unsafe { voidptr(&links[0]) }
 	}
-	C.vgui_swimlane(id.str, labels.len, unsafe { &&char(lp.data) }, unsafe { &bars[0] }, bars.len,
-		lnp, links.len, full_span_us, cursor_a, cursor_b, i32(refit))
+	return C.vgui_swimlane(id.str, labels.len, unsafe { &&char(lp.data) }, unsafe { &bars[0] },
+		bars.len, lnp, links.len, full_span_us, cursor_a, cursor_b, i32(refit)) != 0
 }
 
 // rgba packs a colour into IM_COL32 order (ABGR in memory).

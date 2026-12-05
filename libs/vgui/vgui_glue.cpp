@@ -1293,7 +1293,8 @@ static double snap_to_edge(double t, const VBar* bars, int n_bars, double px) {
 // the hand-rolled zoom buttons + scrollbar. Bars are drawn into the plot's draw list in
 // pixel space via PlotToPixels, so they track pan/zoom exactly. `refit` puts the time axis back
 // over the whole span (a new dump); otherwise it keeps what the operator panned and zoomed to.
-void vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
+// Returns 1 when the plot was drawn (and a refit applied), 0 when ImGui clipped it away.
+int vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
                    const VBar* bars, int n_bars,
                    const VLink* links, int n_links, float full_span_us,
                    double* cursor_a, double* cursor_b, int refit) {
@@ -1304,7 +1305,7 @@ void vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
     // and title come on top, measured from the style and font (a fixed allowance was less than they
     // take, and squeezed a plot of few lanes).
     const ImPlotStyle& ps = ImPlot::GetStyle();
-    float lane_h = ImGui::GetTextLineHeight() + 10.0f; // a label and a margin; the bars take 76% of it
+    float lane_h = ImGui::GetTextLineHeight() * 1.6f; // a label and a margin; the bars take 76% of it
     float deco = 2.0f * (ps.PlotPadding.y + ImGui::GetTextLineHeight() + ps.LabelPadding.y) + 2.0f;
     if (ImPlot::BeginPlot(plot_id, ImVec2(-1, n_lanes * lane_h + deco), pf)) {
         // X axis in milliseconds (values are µs, scaled by 1e-3 for tick labels via format)
@@ -1318,10 +1319,10 @@ void vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
         ImPlot::SetupAxisLimits(ImAxis_Y1, n_lanes, 0, ImPlotCond_Always); // locked: always the lanes drawn
         ImPlot::SetupAxisFormat(ImAxis_X1, "%.0f");
         // lane tick labels
-        static double ticks[64]; static const char* labels[64];
-        int nt = n_lanes < 64 ? n_lanes : 64;
-        for (int i=0;i<nt;i++){ ticks[i]=i+0.5; labels[i]=lane_labels[i]; }
-        ImPlot::SetupAxisTicks(ImAxis_Y1, ticks, nt, labels);
+        static ImVector<double> ticks; // ImPlot copies ticks and labels as they are set up
+        ticks.resize(n_lanes);
+        for (int i=0;i<n_lanes;i++) ticks[i]=i+0.5;
+        ImPlot::SetupAxisTicks(ImAxis_Y1, ticks.Data, n_lanes, lane_labels);
 
         ImDrawList* dl = ImPlot::GetPlotDrawList();
         // faint lane bands
@@ -1432,7 +1433,9 @@ void vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
             }
         }
         ImPlot::EndPlot();
+        return 1;
     }
+    return 0;
 }
 
 } // extern "C"

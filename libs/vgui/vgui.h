@@ -26,7 +26,7 @@ int  vgui_add_font(const char* path, float size_px);
 void vgui_set_theme(int dark);
 void vgui_set_font_scale(float s);
 void vgui_dump_ppm(const char* path);
-void vgui_swimlane(const char* id, int n_lanes, const char** lane_labels,
+int vgui_swimlane(const char* id, int n_lanes, const char** lane_labels,
                    const VBar* bars, int n_bars,
                    const VLink* links, int n_links, float full_span_us,
                    double* cursor_a, double* cursor_b, int refit);

@@ -379,12 +379,17 @@ fn sys_field(label string, value string, lw f32) {
 // node_tools is what of a node the Trace Chart and the Shell reach, from its ecu.toml (the trace id
 // is system.toml's, where it gives one).
 fn node_tools(n sysview.SysNode) string {
+	if n.ecu == '' || n.ecu_err != '' {
+		why := if n.ecu == '' { 'no ecu.toml' } else { 'its ecu.toml cannot be read' }
+		given := if n.trace != 0 { ' (system.toml gives it trace id ${n.trace})' } else { '' }
+		return 'unknown: ${why}${given}'
+	}
 	mut out := []string{}
 	id := if n.trace != 0 { ' (trace id ${n.trace})' } else { '' }
 	if n.desc.trace.on {
 		out << 'trace recorder${id}${bus_suffix(n.desc.trace.bus)}'
 	} else if n.trace != 0 {
-		out << 'no trace recorder: system.toml gives it trace id ${n.trace}, its ecu.toml no [trace]'
+		out << 'no trace recorder: system.toml gives it trace id ${n.trace}, its ecu.toml declares none or disables it'
 	}
 	if n.desc.shell.on {
 		method := if n.desc.shell.method != 0 { ', method 0x${n.desc.shell.method:X}' } else { '' }
