@@ -117,7 +117,7 @@ fn C.vgui_add_font(&char, f32) int
 fn C.vgui_set_theme(int)
 fn C.vgui_set_font_scale(f32)
 fn C.vgui_dump_ppm(&char)
-fn C.vgui_swimlane(&char, int, &&char, voidptr, int, voidptr, int, f32, &f64, &f64)
+fn C.vgui_swimlane(&char, int, &&char, voidptr, int, voidptr, int, f32, &f64, &f64, i32)
 fn C.vgui_set_next_window(f32, f32, f32, f32)
 fn C.vgui_set_window_focus(&char)
 fn C.vgui_indent_x(f32)
@@ -218,6 +218,7 @@ fn C.vgui_is_item_deactivated_after_edit() int
 fn C.vgui_same_line()
 fn C.vgui_same_line_at(f32)
 fn C.vgui_text_dim_wrapped(&char)
+fn C.vgui_text_wrapped(&char)
 fn C.vgui_text_colored_wrapped(int, int, int, &char)
 fn C.vgui_text_w(&char) f32
 fn C.vgui_button_w(&char) f32
@@ -1007,6 +1008,11 @@ pub fn text_dim_wrapped(s string) {
 	C.vgui_text_dim_wrapped(&char(s.str))
 }
 
+// text_wrapped is text wrapped at the region's edge, every line from where the first began.
+pub fn text_wrapped(s string) {
+	C.vgui_text_wrapped(&char(s.str))
+}
+
 // text_w is the width `s` takes in the current font, in px.
 pub fn text_w(s string) f32 {
 	return C.vgui_text_w(&char(s.str))
@@ -1228,8 +1234,9 @@ pub fn table_freeze_top() {
 
 // swimlane draws a handler/task gantt in an ImPlot plot with native pan/zoom/time-axis. cursor_a
 // / cursor_b are the two draggable measurement markers (µs); the widget mutates them (drag or the
-// a/b keys) and the caller reads them back for the Δt readout.
-pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_us f32, cursor_a &f64, cursor_b &f64) {
+// a/b keys) and the caller reads them back for the Δt readout. `refit` puts the time axis back over
+// the whole span — a new dump; otherwise the view keeps what was panned and zoomed to.
+pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_us f32, cursor_a &f64, cursor_b &f64, refit bool) {
 	if bars.len == 0 {
 		return
 	}
@@ -1242,7 +1249,7 @@ pub fn swimlane(id string, labels []string, bars []Bar, links []Link, full_span_
 		lnp = unsafe { voidptr(&links[0]) }
 	}
 	C.vgui_swimlane(id.str, labels.len, unsafe { &&char(lp.data) }, unsafe { &bars[0] }, bars.len,
-		lnp, links.len, full_span_us, cursor_a, cursor_b)
+		lnp, links.len, full_span_us, cursor_a, cursor_b, i32(refit))
 }
 
 // rgba packs a colour into IM_COL32 order (ABGR in memory).

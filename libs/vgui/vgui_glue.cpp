@@ -1039,6 +1039,8 @@ void vgui_text_dim_wrapped(const char* s) {
     ImGui::TextWrapped("%s", s);
     ImGui::PopStyleColor();
 }
+// vgui_text_wrapped: text wrapped at the region's edge, every line from where the first began.
+void vgui_text_wrapped(const char* s) { ImGui::TextWrapped("%s", s); }
 int  vgui_button(const char* label) { return ImGui::Button(label) ? 1 : 0; }
 // a prominent coloured button at an explicit size (for the Start/Stop primary action).
 // r,g,b are 0-255; w/h are pixels (0 = auto for that axis).
@@ -1289,22 +1291,31 @@ static double snap_to_edge(double t, const VBar* bars, int n_bars, double px) {
 // vgui_swimlane draws a handler/task gantt as an ImPlot plot: X = time (µs), Y = lanes.
 // ImPlot gives native pan (drag), zoom (scroll/box), and a time axis for free — replacing
 // the hand-rolled zoom buttons + scrollbar. Bars are drawn into the plot's draw list in
-// pixel space via PlotToPixels, so they track pan/zoom exactly.
+// pixel space via PlotToPixels, so they track pan/zoom exactly. `refit` puts the time axis back
+// over the whole span (a new dump); otherwise it keeps what the operator panned and zoomed to.
 void vgui_swimlane(const char* plot_id, int n_lanes, const char** lane_labels,
                    const VBar* bars, int n_bars,
                    const VLink* links, int n_links, float full_span_us,
-                   double* cursor_a, double* cursor_b) {
+                   double* cursor_a, double* cursor_b, int refit) {
     // Crosshairs: ImPlot draws the follow-the-mouse crosshair; we add a time tag + hover tooltip
     // and two draggable A/B measurement lines below (all in data space, so pan/zoom-correct).
     ImPlotFlags pf = ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText | ImPlotFlags_Crosshairs;
-    if (ImPlot::BeginPlot(plot_id, ImVec2(-1, n_lanes * 26.0f + 40.0f), pf)) {
+    // Every lane one height whatever the count: the plot's padding and the time axis' tick labels
+    // and title come on top, measured from the style and font (a fixed allowance was less than they
+    // take, and squeezed a plot of few lanes).
+    const ImPlotStyle& ps = ImPlot::GetStyle();
+    float lane_h = ImGui::GetTextLineHeight() + 10.0f; // a label and a margin; the bars take 76% of it
+    float deco = 2.0f * (ps.PlotPadding.y + ImGui::GetTextLineHeight() + ps.LabelPadding.y) + 2.0f;
+    if (ImPlot::BeginPlot(plot_id, ImVec2(-1, n_lanes * lane_h + deco), pf)) {
         // X axis in milliseconds (values are µs, scaled by 1e-3 for tick labels via format)
         ImPlot::SetupAxes("time (us)", nullptr,
             ImPlotAxisFlags_None,
             // lane 0 at top; Lock so pan/zoom act on TIME (x) only, never the lanes (y)
             ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_Invert | ImPlotAxisFlags_Lock);
-        ImPlot::SetupAxisLimits(ImAxis_X1, 0, full_span_us, ImPlotCond_Once);
-        ImPlot::SetupAxisLimits(ImAxis_Y1, n_lanes, 0, ImPlotCond_Once);
+        // the lanes every frame and the time axis at each refit: set Once, both would stay the
+        // first dump's, and a dump with fewer lanes is squeezed into the top of its plot
+        ImPlot::SetupAxisLimits(ImAxis_X1, 0, full_span_us, refit ? ImPlotCond_Always : ImPlotCond_Once);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, n_lanes, 0, ImPlotCond_Always); // locked: always the lanes drawn
         ImPlot::SetupAxisFormat(ImAxis_X1, "%.0f");
         // lane tick labels
         static double ticks[64]; static const char* labels[64];
