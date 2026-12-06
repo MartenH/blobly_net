@@ -10,6 +10,8 @@ const topo_someip = vgui.rgba(86, 156, 214, 255)
 const topo_err = vgui.rgba(205, 60, 60, 255)
 const topo_min_px = 2 // the smallest text size the topology zooms out to
 const topo_text_px = 6 // below this text size the topology draws its boxes and lines alone
+const topo_max_zoom = 4 // the largest zoom, times the panel's text size
+const topo_unbounded = f32(1.0e9) // a fit with no limit on that side
 
 // TopoLay is the topology laid out at one text size: the zoom is that size over the panel's.
 struct TopoLay {
@@ -71,27 +73,38 @@ fn draw_topology(mut app App) {
 	lh := vgui.text_h()
 	base := int(lh + 0.5)
 	pad_x, pad_y, bar := vgui.view_insets()
-	full := topo_lay(&app.sys, base, lh, sc)
-	// the zoom chosen; else the largest, no larger than 100%, at which the diagram is no wider
-	// than the view, the view as tall as the diagram is then unless dragged, and the rest
-	// scrolled to — with a scrollbar beside it, which takes from its width
-	mut t := full
-	if app.topo_px > 0 && app.topo_px != base {
-		t = topo_lay(&app.sys, app.topo_px, lh, sc)
-	} else if app.topo_px == 0 {
-		vw := vgui.content_avail_w() - 2 * pad_x - 1
-		t = topo_fit(&app.sys, full, lh, sc, fn [vw] (l toporule.Layout) bool {
-			return l.w <= vw
-		})
+	// a size chosen at another UI scale, as the same zoom at this one
+	if app.topo_px > 0 && app.topo_base > 0 && app.topo_base != base {
+		app.topo_px = topo_clamp(int(f32(app.topo_px) * f32(base) / f32(app.topo_base) + 0.5),
+			base)
+		app.topo_base = base
 	}
+	// the view: as wide as the panel, as tall as the diagram unless dragged (or zoomed, which
+	// keeps its height), the rest scrolled to
+	vw := vgui.content_avail_w() - 2 * pad_x - 1
 	topo_min := 80 * sc
 	topo_max := vgui.content_avail_h() - vgui.frame_height() - 200 * sc
-	h, _ := panerule.drawn(app.sys_topo_h, (t.l.h + 2 * pad_y + 1) / sc, sc, topo_min, topo_max)
-	if app.topo_px == 0 && t.l.h > h - 2 * pad_y - 1 {
-		vw := vgui.content_avail_w() - 2 * pad_x - bar - 1
-		t = topo_fit(&app.sys, t, lh, sc, fn [vw] (l toporule.Layout) bool {
-			return l.w <= vw
-		})
+	mut t := TopoLay{}
+	mut h := f32(0)
+	if app.topo_px > 0 {
+		t = topo_lay(&app.sys, app.topo_px, lh, sc)
+		h, _ = panerule.drawn(app.sys_topo_h, (t.l.h + 2 * pad_y + 1) / sc, sc, topo_min,
+			topo_max)
+	} else if app.topo_px == 0 {
+		// the largest size, no larger than 100%, at which the diagram is no wider than the view —
+		// beside a scrollbar where the view is shorter than it
+		t = topo_fit(&app.sys, topo_lay(&app.sys, base, lh, sc), lh, sc, vw, topo_unbounded)
+		h, _ = panerule.drawn(app.sys_topo_h, (t.l.h + 2 * pad_y + 1) / sc, sc, topo_min,
+			topo_max)
+		if t.l.h > h - 2 * pad_y - 1 {
+			t = topo_fit(&app.sys, t, lh, sc, vw - bar, topo_unbounded)
+		}
+	} else {
+		// Fit: all of it in the view, no larger than 100%
+		full := topo_lay(&app.sys, base, lh, sc)
+		h, _ = panerule.drawn(app.sys_topo_h, (full.l.h + 2 * pad_y + 1) / sc, sc, topo_min,
+			topo_max)
+		t = topo_fit(&app.sys, full, lh, sc, vw, h - 2 * pad_y - 1)
 	}
 	l := t.l
 	k := t.k
@@ -99,11 +112,11 @@ fn draw_topology(mut app App) {
 	mut want := 0
 	mut fit := false
 	if vgui.small_button('-##topo_out') {
-		want = toporule.zoom_step(t.px, -1, topo_min_px, 4 * base)
+		want = toporule.zoom_step(t.px, -1, topo_min_px, topo_max_zoom * base)
 	}
 	vgui.same_line()
 	if vgui.small_button('+##topo_in') {
-		want = toporule.zoom_step(t.px, 1, topo_min_px, 4 * base)
+		want = toporule.zoom_step(t.px, 1, topo_min_px, topo_max_zoom * base)
 	}
 	vgui.same_line()
 	if vgui.small_button('Fit##topo_fit') {
@@ -114,20 +127,16 @@ fn draw_topology(mut app App) {
 		want = base
 	}
 	vgui.same_line()
-	vgui.text_dim('${t.px * 100 / base}%   Ctrl+wheel zooms · drag to pan')
-	avail_w := vgui.content_avail_w()
+	pct := '${t.px * 100 / base}%'
+	vgui.text_dim(if app.topo_px < 0 { 'fit ${pct}' } else { pct } +
+		'   Ctrl+wheel zooms · drag to pan')
 	v := vgui.child_view('##topo', h, l.w, l.h, app.topo_scroll_x, app.topo_scroll_y)
 	app.topo_scroll_x = -1
 	if fit {
-		// all of it in the view, no larger than 100%: the view without scrollbars, which a
-		// diagram that fits does not need
-		vw, vh := avail_w - 2 * pad_x - 1, h - 2 * pad_y - 1
-		app.topo_px = topo_fit(&app.sys, full, lh, sc, fn [vw, vh] (l toporule.Layout) bool {
-			return l.w <= vw && l.h <= vh
-		}).px
+		app.topo_px = -1
 		app.topo_scroll_x, app.topo_scroll_y = 0, 0
 	} else if want > 0 {
-		app.topo_zoom(t.px, want, v.sx + v.w / 2, v.sy + v.h / 2, v)
+		app.topo_zoom(t.px, want, base, v.sx + v.w / 2, v.sy + v.h / 2, v)
 	}
 	mut zoomed := fit || want > 0
 	c := vgui.canvas('##topo_canvas', l.w, l.h)
@@ -164,8 +173,8 @@ fn draw_topology(mut app App) {
 		steps := int(app.topo_wheel)
 		if steps != 0 {
 			app.topo_wheel -= f32(steps)
-			app.topo_zoom(t.px, toporule.zoom_step(t.px, steps, topo_min_px, 4 * base),
-				rx, ry, v)
+			app.topo_zoom(t.px, toporule.zoom_step(t.px, steps, topo_min_px, topo_max_zoom * base),
+				base, rx, ry, v)
 			zoomed = true
 		}
 	}
@@ -249,35 +258,58 @@ fn draw_topology(mut app App) {
 	app.sys_topo_h = app.pane_moved('system_topo', app.sys_topo_h, h, moved, sc)
 }
 
-// topo_fit is the topology at the largest text size, no larger than `from`'s, at which `fits`
-// holds, else at the smallest. By halving: a smaller size's diagram is no larger.
-fn topo_fit(s &sysview.System, from TopoLay, lh f32, sc f32, fits fn (toporule.Layout) bool) TopoLay {
-	if fits(from.l) {
+// topo_fit is the topology at the largest text size, no larger than `from`'s, at which it is no
+// wider than `vw` and no taller than `vh`; else at the smallest. From the proportional size, a
+// step either way until it holds, since text does not scale exactly with its size.
+fn topo_fit(s &sysview.System, from TopoLay, lh f32, sc f32, vw f32, vh f32) TopoLay {
+	fits := fn [vw, vh] (l toporule.Layout) bool {
+		return l.w <= vw && l.h <= vh
+	}
+	if fits(from.l) || from.px <= topo_min_px {
 		return from
 	}
-	mut best := topo_lay(s, topo_min_px, lh, sc)
-	mut lo, mut hi := topo_min_px, from.px - 1
-	if !fits(best.l) {
-		return best
+	r := if vw / from.l.w < vh / from.l.h { vw / from.l.w } else { vh / from.l.h }
+	mut px := int(f32(from.px) * r)
+	px = if px >= from.px { from.px - 1 } else if px < topo_min_px { topo_min_px } else { px }
+	mut t := topo_lay(s, px, lh, sc)
+	if fits(t.l) {
+		for px + 1 < from.px {
+			up := topo_lay(s, px + 1, lh, sc)
+			if !fits(up.l) {
+				break
+			}
+			px++
+			t = up
+		}
+		return t
 	}
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		t := topo_lay(s, mid, lh, sc)
+	for px > topo_min_px {
+		px--
+		t = topo_lay(s, px, lh, sc)
 		if fits(t.l) {
-			lo = mid
-			best = t
-		} else {
-			hi = mid - 1
+			break
 		}
 	}
-	return best
+	return t
 }
 
-// topo_zoom zooms the topology from text size `from` to `to`, keeping the content at (ax, ay) —
-// canvas coordinates at `from` — where it is in the view.
-fn (mut app App) topo_zoom(from int, to int, ax f32, ay f32, v vgui.View) {
+// topo_clamp is a text size within the topology's zoom, the panel's at `base`.
+fn topo_clamp(px int, base int) int {
+	return if px < topo_min_px {
+		topo_min_px
+	} else if px > topo_max_zoom * base {
+		topo_max_zoom * base
+	} else {
+		px
+	}
+}
+
+// topo_zoom zooms the topology from text size `from` to `to` — chosen with the panel's text at
+// `base` — keeping the content at (ax, ay), canvas coordinates at `from`, where it is in the view.
+fn (mut app App) topo_zoom(from int, to int, base int, ax f32, ay f32, v vgui.View) {
 	r := f32(to) / f32(from)
 	app.topo_px = to
+	app.topo_base = base
 	app.topo_scroll_x = max_f32(ax * r - (ax - v.sx), 0)
 	app.topo_scroll_y = max_f32(ay * r - (ay - v.sy), 0)
 }

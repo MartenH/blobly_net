@@ -719,7 +719,8 @@ mut:
 	sel_ecu           string // selected node in the System panel's ECU master-detail
 	sys_ecu_h         f32    // height of the System panel's ECU panes in UNSCALED px (a UI-scale change keeps the proportion); the splitter below them drags it (#270)
 	sys_topo_h        f32    // height of the System panel's topology view in UNSCALED px, 0 its content's at 100%; the splitter below it drags it
-	topo_px           int    // the topology's text size in px, its zoom; 0 to fit its view's width, no larger than 100%
+	topo_px           int    // the topology's text size in px, its zoom; 0 to fit its view's width and -1 all of it, no larger than 100%
+	topo_base         int    // the panel's text size when topo_px was chosen, so a UI-scale change keeps the zoom
 	topo_scroll_x     f32 = -1 // a scroll the topology view takes next frame, -1 none
 	topo_scroll_y     f32
 	topo_wheel        f32  // Ctrl+wheel over the topology not yet a whole zoom step (a touchpad's fractions)
