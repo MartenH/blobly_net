@@ -866,8 +866,28 @@ static float splitter_axis(const char* id, float pos, float min_v, float max_v, 
     if (span < 1.0f) span = 1.0f;
     ImGui::Button(id, horizontal ? ImVec2(span, grip) : ImVec2(grip, span));
     ImGui::PopStyleColor(3);
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+    if (hot)
         ImGui::SetMouseCursor(horizontal ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
+    else {
+        // seen before it is hovered: a hairline along the bar and a grip at its middle (hovered,
+        // the button's own colour shows it)
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f);
+        const ImU32 knob = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        const float half = ImGui::GetFontSize() * 1.25f; // the grip's half length
+        const float t = ImMax(2.0f, ImFloor(grip / 2)); // and its thickness
+        if (horizontal) {
+            const float y = ImFloor((a.y + b.y) * 0.5f) + 0.5f, cx = (a.x + b.x) * 0.5f;
+            dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), line, 1.0f);
+            dl->AddRectFilled(ImVec2(cx - half, y - t / 2), ImVec2(cx + half, y + t / 2), knob, t / 2);
+        } else {
+            const float x = ImFloor((a.x + b.x) * 0.5f) + 0.5f, cy = (a.y + b.y) * 0.5f;
+            dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), line, 1.0f);
+            dl->AddRectFilled(ImVec2(x - t / 2, cy - half), ImVec2(x + t / 2, cy + half), knob, t / 2);
+        }
+    }
     if (ImGui::IsItemActive())
         pos += horizontal ? ImGui::GetIO().MouseDelta.y : ImGui::GetIO().MouseDelta.x;
     if (pos < min_v) pos = min_v;
