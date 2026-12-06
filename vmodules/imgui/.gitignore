@@ -1,0 +1,5 @@
+/build/
+*.a
+*.o
+*_test
+imgui.ini

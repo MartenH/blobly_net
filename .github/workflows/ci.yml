@@ -10,9 +10,9 @@ name: ci
 #                  integration tests (scripts/runtests.sh) against the in-process sim
 #   * test       — the verdict over those three, under the name protect-main requires
 #                  No GUI, no vcan, no Windows — fast and deterministic.
-#   * gui-build — compile-links the Dear ImGui + ImPlot app (cmd/blobly_net): builds
-#                  the imgui/ImPlot/GLFW/FreeType C deps into libs/vgui/libvgui_c.a, then
-#                  compiles the V frontend against it. It does NOT run the app (no display).
+#   * gui-build — compile-links the Dear ImGui + ImPlot app (cmd/blobly_net): installs
+#                  v-imgui's native libraries (vmodules/imgui/build), then compiles the V
+#                  frontend against them, and runs it for 240 frames on Xvfb.
 #   * canary-latest — the GUI, libblobly and one unit part on ubuntu-latest's newer gcc and
 #                  glibc; not required, continue-on-error (#504).
 #
@@ -292,10 +292,11 @@ jobs:
       - name: Set up pinned V (cached)
         uses: ./.github/actions/setup-v
 
-      # cmd/blobly_net links against the imgui C deps: g++ builds them, GLFW is the
-      # windowing backend (its X11 deps come in transitively), FreeType is the glyph
-      # rasterizer, mesa provides libGL. No V-module deps to fetch: vlang/markdown (the Help
-      # browser view) is vendored in libs/markdown, which is already on -path.
+      # cmd/blobly_net links v-imgui's Dear ImGui and ImPlot libraries (its prebuilt package, or
+      # built by g++ where none fits) against the system's GLFW (the windowing backend; its X11
+      # deps come in transitively) and FreeType (the glyph rasterizer); mesa provides libGL. No
+      # V-module deps to fetch: v-imgui is vendored in vmodules/imgui and vlang/markdown (the
+      # Help browser view) in libs/markdown.
       - name: Native deps (apt)
         run: |
           sh scripts/ci_apt_direct.sh
@@ -305,8 +306,8 @@ jobs:
       - name: Build GUI dependencies (cached)
         uses: ./.github/actions/gui-deps
 
-      # scripts/run_gui.sh (RUN=0 = build only) reuses the validated libvgui_c.a and compiles
-      # cmd/blobly_net with the right flags (-cc gcc -enable-globals -path …|libs). Using
+      # scripts/run_gui.sh (RUN=0 = build only) reuses the installed libraries and compiles
+      # cmd/blobly_net with the right flags (-cc gcc -enable-globals, VMODULES). Using
       # the same script devs use keeps CI and local builds identical; RELEASE=1 is the flavour
       # the bundles ship (-O2).
       - name: Build GUI app (RELEASE=1 RUN=0 scripts/run_gui.sh)
@@ -368,16 +369,13 @@ jobs:
           lic="dist-ci/$top/licenses"
           cp thirdparty/lua/LICENSE          "$lic/lua-LICENSE.txt"
           cp libs/markdown/LICENSE           "$lic/vlang-markdown-LICENSE.txt"
-          cp libs/vgui/build/cimgui/imgui/LICENSE.txt "$lic/dear-imgui-LICENSE.txt"
-          cp libs/vgui/build/cimgui/LICENSE  "$lic/cimgui-LICENSE.txt"
-          cp libs/vgui/build/cimplot/implot/LICENSE "$lic/implot-LICENSE.txt"
-          cp libs/vgui/build/cimplot/LICENSE "$lic/cimplot-LICENSE.txt"
+          sh scripts/vimgui_licenses.sh "$lic"
           # V's standard library is MIT and compiled in, and its text is NOT in this repo — it
           # comes from the toolchain this job installed, which is the only place a build can
           # honestly get it (codex round 4).
           vroot="$(dirname "$(readlink -f "$(command -v v)")")"
           cp "$vroot/LICENSE" "$lic/v-stdlib-LICENSE.txt"
-          for f in lua vlang-markdown dear-imgui cimgui implot cimplot v-stdlib; do
+          for f in lua vlang-markdown v-imgui dear-imgui cimgui implot cimplot v-stdlib; do
             test -s "$lic/$f-LICENSE.txt" || { echo "licence text missing: $f"; exit 1; }
           done
           tar -C dist-ci -czf blobly_net-linux-x64.tar.gz "$top"
@@ -401,11 +399,11 @@ jobs:
       # `os` + `vgui`, so it compiles with no app module reachable. libs/vgui has its own v.mod,
       # which roots its imports there, and the repository root is not on the path, so a stray
       # `import blobly.x` fails (checked on both compilers). If the binding ever grows a dependency
-      # on app code, this breaks and the app build does not. Reuses libvgui_c.a from the step
-      # above, so it costs seconds.
+      # on app code, this breaks and the app build does not. Reuses v-imgui's libraries from the
+      # step above, so it costs seconds.
       - name: vgui builds standalone (no app on the path)
         run: |
-          v -cc gcc -path "@vlib|libs|@vmodules" -o /tmp/vgui_standalone \
+          VMODULES="$PWD/vmodules" v -cc gcc -path "@vlib|libs|@vmodules" -o /tmp/vgui_standalone \
             libs/vgui/examples/trace_chart/trace_chart.v
           test -x /tmp/vgui_standalone && echo "OK — vgui has no app dependency"
 

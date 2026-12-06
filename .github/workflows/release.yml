@@ -35,8 +35,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
-# read-only by default: the called Windows build compiles third-party sources (cimgui,
-# vlang/markdown) and must not hold a token that can write releases. Only publish gets write.
+# read-only by default: the called Windows build fetches and compiles third-party code (v-imgui's
+# libraries, vlang/markdown) and must not hold a token that can write releases. Only publish gets write.
 permissions:
   contents: read
 

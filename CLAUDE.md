@@ -34,8 +34,9 @@ For traffic with no hardware, open `projects/sim-demo.blobnet` — the simulated
 ## Decisions
 
 - **Language:** V (vlang). Beta — expect compiler/runtime rough edges. Pin what works.
-- **GUI:** **Dear ImGui + ImPlot**, wrapped as the native-V `vgui` module (`libs/vgui`); the app
-  is `cmd/blobly_net`. *(Migrated 2026-07-06 from `vlang/gui`; the old `src/main.v` app is
+- **GUI:** **Dear ImGui + ImPlot** through **v-imgui** (MartenH/v-imgui, vendored in
+  `vmodules/imgui`, found through `VMODULES`), under the app's `vgui` facade (`libs/vgui`, V with
+  no C of its own); the app is `cmd/blobly_net`. *(Migrated 2026-07-06 from `vlang/gui`; the old `src/main.v` app is
   deleted. Rationale in [`docs/gui_toolkit_evaluation.md`](docs/gui_toolkit_evaluation.md).)*
 - **CAN:** SocketCAN on Linux (`vcan0` virtual, or any adapter); **PCAN**, **Kvaser** and
   **Vector XL** on Windows (vendor DLLs loaded at runtime; all three HW-verified — Vector on a
@@ -56,7 +57,12 @@ cmd/*                CLI tools + smoke tests (flash, dbc_decode, arxml2dbc, mf4_
 python/blobly/       the engine from Python, over cmd/libblobly's C ABI (docs/scripting_python.md);
                      python/examples/ its runnable examples (and a VS Code setup, docs/vscode.md),
                      python/tests/ its tests
-libs/vgui/           the V wrapper around Dear ImGui/ImPlot
+libs/vgui/           the app's UI facade over v-imgui (V only)
+vmodules/imgui/      vendored v-imgui (`scripts/vendor_vimgui.sh <commit>`; never edited): Dear ImGui
+                     + ImPlot for V. `make -C vmodules/imgui` installs its native libraries into
+                     its `build/` (the release's prebuilt package, else from source); found
+                     through VMODULES, since through -path V refuses its empty flag enums. It
+                     pins the V it is tested with, and `.v-version` moves with it
 arxmodel/, flatxml/  vendored (`scripts/vendor_arxmodel.sh <commit>`; never edited): AUTOSAR models
                      from many files as one, and the XML parser under it — what candb reads ARXML
                      through. At the root because V3 resolves `import flatxml` from v.mod's folder;
@@ -444,14 +450,15 @@ leaves nowhere to put the pinned bootstrap.
 **CI build caches.** `.github/actions/setup-v` reuses the complete Linux V toolchain,
 keyed by both pins, the installer/action, the OS, gcc and glibc. It still
 checks both git HEADs and the successful-build stamp on restore. `.github/actions/gui-deps`
-reuses the ImGui/ImPlot archive plus sources (headers and licence texts) on Linux and Windows,
-keyed by the pinned build script, C++ glue/headers, action, g++ and the freetype/glfw headers.
+reuses v-imgui's installed libraries (`vmodules/imgui/build`: headers and licence texts too) on
+Linux and Windows, keyed by the vendored commit and its native sources, the action, g++ and on
+Linux the freetype/glfw headers.
 Neither key names the runner image's build or its whole package list, which move weekly (MSYS2
-on every run); to flush a bad entry, bump the key's `v-1`/`gui-deps-1` prefix. canbridge builds
+on every run); to flush a bad entry, bump the key's `v-1`/`gui-deps-2` prefix. canbridge builds
 BESIDE the mingw jobs, and a `bundle` job joins them where the bundle is published.
 Both use exact keys, rebuild on a miss and save only after a successful dependency build.
-A valid GUI restore refreshes the archive timestamp: checkout timestamps alone would otherwise
-make `run_gui.sh` rebuild unchanged glue. The app and every test still build/run each time.
+On a GUI restore `make` checks the libraries against their stamp and does nothing more. The app
+and every test still build/run each time.
 The Linux release runs on the same `ubuntu-24.04` image as CI's required compiling jobs, so it restores the same caches
 (`canary-latest`, on `ubuntu-latest`, keys its own).
 `.github/actions/setup-v-windows` caches the downloaded toolchain zip, keyed by its asset name

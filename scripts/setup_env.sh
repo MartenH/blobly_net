@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 echo "==> 1/5 System + native GUI/build deps (imgui: g++ + GLFW + FreeType + GL)"
 sudo apt-get update
 sudo apt-get install -y \
-	build-essential g++ git pkg-config python3 \
+	build-essential g++ git make curl pkg-config python3 \
 	libglfw3-dev libfreetype-dev libgl1-mesa-dev libx11-dev \
 	can-utils \
 	mesa-utils xdotool imagemagick x11-utils   # diagnostics + screenshot verification
@@ -56,11 +56,11 @@ ln -sf "$HOME/v/v" "$HOME/.local/bin/v"
 export PATH="$HOME/.local/bin:$PATH"
 "$HOME/v/v" version
 
-echo "==> 3/5 Build the GUI (imgui C deps -> libvgui_c.a, then cmd/blobly_net)"
-# run_gui.sh (RUN=0 = build only) builds libs/vgui/libvgui_c.a from the pinned cimgui/
-# cimplot (via libs/vgui/build_deps.sh) and compiles cmd/blobly_net. Nothing to fetch into
-# @vmodules: vlang/gui and vglyph went away with the migration, and vlang/markdown (the Help
-# panel's 'Open in browser') is vendored in libs/markdown, which is already on -path.
+echo "==> 3/5 Build the GUI (v-imgui's native libraries, then cmd/blobly_net)"
+# run_gui.sh (RUN=0 = build only) installs v-imgui's prebuilt libraries into
+# vmodules/imgui/build (or builds them from source where none fits) and compiles cmd/blobly_net.
+# v-imgui is vendored in vmodules/imgui and vlang/markdown (the Help panel's 'Open in browser')
+# in libs/markdown: nothing else to fetch.
 RUN=0 ./scripts/run_gui.sh
 
 echo "==> 4/5 Tests"

@@ -1,5 +1,5 @@
 name: Build GUI dependencies
-description: Cache the pinned ImGui/ImPlot sources, licences and compiled archive per native toolchain.
+description: Install v-imgui's native libraries (vmodules/imgui/build), cached per vendored commit and native toolchain.
 inputs:
   shell:
     description: Bash on Linux, or the configured MSYS2 shell on Windows.
@@ -7,9 +7,11 @@ inputs:
 runs:
   using: composite
   steps:
-    # What the archive is compiled against: the C++ compiler, the C runtime and system headers
-    # under it, and the headers of the libraries it includes. NOT the runner image's build or
-    # the whole package list — MSYS2 updates on every run and the images weekly.
+    # What the libraries are compiled against when no prebuilt package fits and `make` builds
+    # them from source: the C++ compiler, the C runtime and system headers under it, and on
+    # Linux the system GLFW and FreeType headers (v-imgui bundles both on Windows). NOT the
+    # runner image's build or the whole package list — MSYS2 updates on every run and the
+    # images weekly.
     - name: Identify the native toolchain
       id: environment
       shell: ${{ inputs.shell }}
@@ -19,54 +21,39 @@ runs:
           printf '%s\n' "${ImageOS:?}"
           g++ --version
           g++ -dumpmachine
-          pkg-config --modversion freetype2 glfw3
-          pkg-config --cflags freetype2 glfw3
           if command -v pacman >/dev/null 2>&1; then
             pacman -Q | grep -E -- '-(gcc|crt-git|headers-git|winpthreads-git|libwinpthread-git) '
           else
+            pkg-config --modversion freetype2 glfw3
+            pkg-config --cflags freetype2 glfw3
             dpkg-query -W libc6-dev
           fi
         } | sha256sum | cut -d ' ' -f 1)
         echo "key=$key" >> "$GITHUB_OUTPUT"
 
-    # Keep headers AND licence texts with the archive: compilation and bundle staging need
-    # both. No restore-keys: a compiled archive from different inputs is never reusable.
+    # build/ holds the libraries, their headers and their licence texts: compilation and
+    # bundle staging need all three. No restore-keys: libraries from other inputs are never
+    # reusable.
     - name: Restore GUI dependencies
       id: cache
       uses: actions/cache/restore@v6
       with:
-        path: |
-          libs/vgui/build/cimgui
-          libs/vgui/build/cimplot
-          libs/vgui/libvgui_c.a
-          libs/vgui/libvgui_c.toolchain
-        key: gui-deps-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.environment.outputs.key }}-${{ hashFiles('libs/vgui/build_deps.sh', 'libs/vgui/*.cpp', 'libs/vgui/*.h', '.github/actions/gui-deps/action.yml') }}
+        path: vmodules/imgui/build
+        key: gui-deps-2-${{ runner.os }}-${{ runner.arch }}-${{ steps.environment.outputs.key }}-${{ hashFiles('vmodules/imgui/VENDORED', 'vmodules/imgui/Makefile', 'vmodules/imgui/native.mk', 'vmodules/imgui/scripts/*.sh', 'vmodules/imgui/c/*', '.github/actions/gui-deps/action.yml') }}
 
-    - name: Build or validate GUI dependencies
+    # v-imgui's prebuilt package when it fits the vendored copy, else a build from source.
+    # On a hit this checks the installed libraries against their stamp and does nothing more.
+    - name: Install or validate GUI dependencies
       shell: ${{ inputs.shell }}
-      env:
-        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        if [ "$CACHE_HIT" != true ]; then
-          sh libs/vgui/build_deps.sh
-        else
-          test -s libs/vgui/libvgui_c.a
-          # and for the toolchain run_gui.sh will ask about, or every hit would rebuild there
-          test "$(cat libs/vgui/libvgui_c.toolchain)" = "$(sh libs/vgui/build_deps.sh --toolchain-id)"
-          # An exact content/toolchain match is stronger evidence than mtimes. checkout
-          # gives unchanged glue/headers fresh timestamps; make the validated archive newer
-          # so run_gui.sh's local freshness check does not rebuild it on every cache hit.
-          touch libs/vgui/libvgui_c.a
-        fi
+        make -C vmodules/imgui --no-print-directory
+        test -s vmodules/imgui/build/libvimgui.a
+        test -s vmodules/imgui/build/libvimplot.a
 
     - name: Save GUI dependencies
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
-        path: |
-          libs/vgui/build/cimgui
-          libs/vgui/build/cimplot
-          libs/vgui/libvgui_c.a
-          libs/vgui/libvgui_c.toolchain
+        path: vmodules/imgui/build
         key: ${{ steps.cache.outputs.cache-primary-key }}

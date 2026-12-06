@@ -6,8 +6,8 @@
 //            at boot. All engine work reuses the GUI-free modules (project/transport/candb/
 //            telem) unchanged; gui's src/main.v stays the shipping app until parity.
 //
-// Build: libs/vgui/build_deps.sh  then
-//   v -enable-globals -cc gcc -path "@vlib|libs|@vmodules" run cmd/blobly_net/
+// Build: scripts/run_gui.sh, or  make -C vmodules/imgui  then
+//   VMODULES=$PWD/vmodules v -enable-globals -cc gcc -path "@vlib|libs|@vmodules" run cmd/blobly_net/
 // (the DIRECTORY — the app is many files in one `module main`; naming one file fails on the
 // first cross-file reference)
 // Project: argv[1] (a .blobnet path — the Windows file association passes it — or an E3

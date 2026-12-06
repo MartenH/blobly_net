@@ -1,0 +1,5 @@
+# Every text file is checked out with LF line endings, on Windows too: the shell scripts
+# must run under MSYS2 bash, and the source fingerprint of the prebuilt libraries
+# (scripts/prebuilt.sh) hashes the files byte for byte, so it must not depend on the
+# platform the checkout was made on.
+* text=auto eol=lf
