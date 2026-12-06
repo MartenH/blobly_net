@@ -219,6 +219,16 @@ fn C.vgui_same_line()
 fn C.vgui_same_line_at(f32)
 fn C.vgui_text_dim_wrapped(&char)
 fn C.vgui_text_wrapped(&char)
+fn C.vgui_canvas(&char, f32, f32, &f32)
+fn C.vgui_dl_line(f32, f32, f32, f32, u32, f32)
+fn C.vgui_dl_rect(f32, f32, f32, f32, u32, f32, f32)
+fn C.vgui_dl_rect_filled(f32, f32, f32, f32, u32, f32)
+fn C.vgui_dl_circle_filled(f32, f32, f32, u32)
+fn C.vgui_dl_text(f32, f32, u32, &char)
+fn C.vgui_tooltip(&char)
+fn C.vgui_text_h() f32
+fn C.vgui_style_color(i32) u32
+fn C.vgui_child_hscroll(&char, f32)
 fn C.vgui_text_colored_wrapped(int, int, int, &char)
 fn C.vgui_text_w(&char) f32
 fn C.vgui_button_w(&char) f32
@@ -1011,6 +1021,88 @@ pub fn text_dim_wrapped(s string) {
 // text_wrapped is text wrapped at the region's edge, every line from where the first began.
 pub fn text_wrapped(s string) {
 	C.vgui_text_wrapped(&char(s.str))
+}
+
+// Canvas is an area of the window drawn on in screen coordinates (the dl_* calls), from (x, y).
+pub struct Canvas {
+pub:
+	x       f32 // its top-left on screen
+	y       f32
+	mx      f32 // the mouse on screen
+	my      f32
+	hovered bool
+	pressed bool // the left button went down over it this frame, at (mx, my)
+}
+
+// canvas reserves w x h at the cursor as one item that takes the mouse.
+pub fn canvas(id string, w f32, h f32) Canvas {
+	mut out := [6]f32{}
+	C.vgui_canvas(&char(id.str), w, h, &out[0])
+	return Canvas{
+		x:       out[0]
+		y:       out[1]
+		mx:      out[2]
+		my:      out[3]
+		hovered: out[4] != 0
+		pressed: out[5] != 0
+	}
+}
+
+// dl_line draws a line in screen coordinates into the current window.
+pub fn dl_line(x0 f32, y0 f32, x1 f32, y1 f32, col u32, thick f32) {
+	C.vgui_dl_line(x0, y0, x1, y1, col, thick)
+}
+
+// dl_rect draws a rectangle's outline in screen coordinates.
+pub fn dl_rect(x0 f32, y0 f32, x1 f32, y1 f32, col u32, rounding f32, thick f32) {
+	C.vgui_dl_rect(x0, y0, x1, y1, col, rounding, thick)
+}
+
+// dl_rect_filled draws a filled rectangle in screen coordinates.
+pub fn dl_rect_filled(x0 f32, y0 f32, x1 f32, y1 f32, col u32, rounding f32) {
+	C.vgui_dl_rect_filled(x0, y0, x1, y1, col, rounding)
+}
+
+// dl_circle_filled draws a filled circle in screen coordinates.
+pub fn dl_circle_filled(x f32, y f32, r f32, col u32) {
+	C.vgui_dl_circle_filled(x, y, r, col)
+}
+
+// dl_text draws `s` with its top-left at (x, y) in screen coordinates.
+pub fn dl_text(x f32, y f32, col u32, s string) {
+	C.vgui_dl_text(x, y, col, &char(s.str))
+}
+
+// tooltip shows `s` by the mouse this frame.
+pub fn tooltip(s string) {
+	C.vgui_tooltip(&char(s.str))
+}
+
+// text_h is the height of a line of text in the current font, without the spacing below it.
+pub fn text_h() f32 {
+	return C.vgui_text_h()
+}
+
+// Tone is a colour of the current theme, as style_color gives it.
+pub enum Tone {
+	text
+	text_dim
+	frame
+	frame_hovered
+	header // a selected row's background
+	border
+	accent
+}
+
+// style_color is the current theme's colour for `t`, packed as rgba packs one.
+pub fn style_color(t Tone) u32 {
+	return C.vgui_style_color(i32(t))
+}
+
+// child_hscroll opens a bordered child as wide as the region and tall enough for `content_h` px
+// of content and a horizontal scrollbar, shown when the content is wider. Pair with child_end.
+pub fn child_hscroll(id string, content_h f32) {
+	C.vgui_child_hscroll(&char(id.str), content_h)
 }
 
 // text_w is the width `s` takes in the current font, in px.
