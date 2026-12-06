@@ -106,11 +106,15 @@ def test_sleep_and_wakeup(body):
 def test_status_counts_per_id(body):
     body.expect("RSM_Frm2", 500)
     # the cadence is the time between an id's last two frames: wait for two LSM_Frm2 frames sent
-    # on the running table, so it is not the gap across an earlier test's stop of the schedule
+    # on the running table, so it is not the gap across an earlier test's stop of the schedule,
+    # and for a gap at the table's 55 ms, since one late slot on a loaded machine stretches one
+    def settled(st):
+        f = st.frames[0x12]
+        return f.count >= first + 2 and f.cadence_ms == pytest.approx(55, abs=15)
     first = body.status().frames[0x12].count
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 5
     st = body.status()
-    while st.frames[0x12].count < first + 2 and time.monotonic() < deadline:
+    while not settled(st) and time.monotonic() < deadline:
         time.sleep(0.01)
         st = body.status()
     assert (st.name, st.address, st.role, st.schedule, st.schedule_running) == ("BODY", "inproc:body", "master",

@@ -24,6 +24,8 @@ const inproc_closed = 'bus is closed' // recv on a closed bus: an end, not a qui
 struct InprocHub {
 mut:
 	subs []&InprocBus
+	// held for a frame's whole fan-out, so every subscriber is given the frames in one order
+	order &sync.Mutex = sync.new_mutex()
 }
 
 // InprocRegistry is the single process-global: name -> hub, plus a monotonic id
@@ -125,12 +127,15 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 	// statement), were ~1.2 KB of garbage per frame, on the thread whose collections are the
 	// replay stutter (#299's follow-up). Same outcome per subscriber: delivered, or dropped and
 	// counted for the one that fell behind (codex round 10 on #231).
-	// The frame is queued for every subscriber before any is woken for it, as a wire puts it in
-	// front of every node at once: a subscriber woken first could answer it, and its answer reach
-	// a third one ahead of the frame it answers. A post claims every frame queued since the last
-	// one, so a full queue is never posted for.
+	// The frame is queued for every subscriber, under the hub's lock, before any is woken for it,
+	// as a wire puts it in front of every node at once: a subscriber that takes it at once (a
+	// polling one, or one woken first) and answers cannot queue the answer for a third one ahead
+	// of the frame it answers. A post claims every frame queued since the last one, so a full
+	// queue is never posted for.
 	rlock inproc_reg {
 		if hub := inproc_reg.hubs[b.name] {
+			mut order := unsafe { hub.order }
+			order.lock()
 			for s in hub.subs {
 				if s.id == b.id {
 					continue
@@ -151,6 +156,7 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 					t.ready.post()
 				}
 			}
+			order.unlock()
 		}
 	}
 }
