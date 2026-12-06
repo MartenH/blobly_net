@@ -1041,6 +1041,58 @@ void vgui_text_dim_wrapped(const char* s) {
 }
 // vgui_text_wrapped: text wrapped at the region's edge, every line from where the first began.
 void vgui_text_wrapped(const char* s) { ImGui::TextWrapped("%s", s); }
+// --- a canvas: an area of the window drawn on in screen coordinates, taking the mouse ---
+// vgui_canvas reserves w x h at the cursor; out: its top-left on screen (0, 1), the mouse (2, 3),
+// hovered (4), clicked — pressed and released over it this frame (5).
+void vgui_canvas(const char* id, float w, float h, float* out) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(w > 1.0f ? w : 1.0f, h > 1.0f ? h : 1.0f));
+    ImVec2 m = ImGui::GetIO().MousePos;
+    out[0] = p.x; out[1] = p.y; out[2] = m.x; out[3] = m.y;
+    out[4] = ImGui::IsItemHovered() ? 1.0f : 0.0f;
+    out[5] = clicked ? 1.0f : 0.0f;
+}
+void vgui_dl_line(float x0, float y0, float x1, float y1, unsigned int col, float thick) {
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick);
+}
+void vgui_dl_rect(float x0, float y0, float x1, float y1, unsigned int col, float rounding, float thick) {
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, rounding, thick);
+}
+void vgui_dl_rect_filled(float x0, float y0, float x1, float y1, unsigned int col, float rounding) {
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col, rounding);
+}
+void vgui_dl_circle_filled(float x, float y, float r, unsigned int col) {
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(x, y), r, col);
+}
+void vgui_dl_text(float x, float y, unsigned int col, const char* s) {
+    ImGui::GetWindowDrawList()->AddText(ImVec2(x, y), col, s);
+}
+// vgui_tooltip: a tooltip by the mouse this frame, `s` as it is (lines split at \n).
+void vgui_tooltip(const char* s) { ImGui::SetTooltip("%s", s); }
+// vgui_text_h: the height of a line of text in the current font, no spacing.
+float vgui_text_h(void) { return ImGui::GetTextLineHeight(); }
+// vgui_style_color: a colour of the current theme, by vgui's own numbering (vgui.v's Tone).
+unsigned int vgui_style_color(int which) {
+    ImGuiCol c;
+    switch (which) {
+    case 0: c = ImGuiCol_Text; break;
+    case 1: c = ImGuiCol_TextDisabled; break;
+    case 2: c = ImGuiCol_FrameBg; break;
+    case 3: c = ImGuiCol_FrameBgHovered; break;
+    case 4: c = ImGuiCol_Header; break;
+    case 5: c = ImGuiCol_Border; break;
+    case 6: c = ImGuiCol_CheckMark; break;
+    default: c = ImGuiCol_Text; break;
+    }
+    return ImGui::GetColorU32(c);
+}
+// vgui_child_hscroll: a bordered child as wide as the region and tall enough for `content_h` of
+// content and a horizontal scrollbar, which it shows when its content is wider than it.
+void vgui_child_hscroll(const char* id, float content_h) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    ImGui::BeginChild(id, ImVec2(0, content_h + 2.0f * st.WindowPadding.y + st.ScrollbarSize),
+                      ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+}
 int  vgui_button(const char* label) { return ImGui::Button(label) ? 1 : 0; }
 // a prominent coloured button at an explicit size (for the Start/Stop primary action).
 // r,g,b are 0-255; w/h are pixels (0 = auto for that axis).

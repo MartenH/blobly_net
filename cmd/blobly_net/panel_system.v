@@ -157,6 +157,8 @@ fn draw_system(mut app App) {
 	if !sel_valid {
 		app.sel_ecu = if app.sys.nodes.len > 0 { app.sys.nodes[0].name } else { '' }
 	}
+	vgui.separator_text('topology')
+	draw_topology(mut app)
 	vgui.separator_text('nodes')
 	// BOTH panes get the SAME fixed height: a child_fill detail pane would eat all remaining
 	// vertical space, and ImGui advances the parent past the taller same-line child — pushing
