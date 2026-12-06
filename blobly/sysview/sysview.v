@@ -72,6 +72,8 @@ pub mut:
 	address  string // its network address (`endpoint = { address = ... }`, or its `host` on its segment's subnet); '' = none
 	host     i64    // `endpoint = { host = 50 }`: resolved into address by resolve_hosts
 	has_host bool   // the endpoint gives `host` (any value): its address is derived, '' when it cannot be
+	// the endpoint says `someip = false`: on its segment by address, speaking no SOME/IP there
+	no_someip bool
 	trace    int
 	reads    []string // signal names its FB handlers read (from its ecu.toml)
 	writes   []string // signal names its FB handlers write
@@ -114,6 +116,8 @@ pub mut:
 	sources []Source
 	alloc   map[string][]IdUse
 	cols  map[string][]u64
+	// bus -> the identities whose sender the model names (heard.v), precomputed with the allocation
+	talk map[string][]Speaker
 }
 
 fn tstr(m map[string]toml.Any, key string) string {
@@ -252,6 +256,9 @@ pub fn load(path string) !System {
 				n.has_host = true
 				n.host = if hv is i64 { hv } else { -1 } // not an integer: refused as no host
 			}
+			if sv := ev.as_map()['someip'] {
+				n.no_someip = sv is bool && !sv
+			}
 		}
 		// a node system.toml declares and nothing here builds: not described, and no failure; an
 		// `ecu` that is not a path is a mistake, and said
@@ -323,8 +330,10 @@ pub fn load(path string) !System {
 	}
 	// precompute the id tables ONCE — the panel renders every frame
 	for b in sys.buses {
-		sys.alloc[b.name] = sys.compute_allocation(b.name)
-		sys.cols[b.name] = compute_collisions(sys.alloc[b.name])
+		alloc, senders := sys.compute_allocation(b.name)
+		sys.alloc[b.name] = alloc
+		sys.cols[b.name] = compute_collisions(alloc)
+		sys.talk[b.name] = sys.compute_speakers(b.name, alloc, senders)
 	}
 	return sys
 }
@@ -348,8 +357,12 @@ pub fn (sys System) is_collision(bus string, id u32, ext bool) bool {
 	return key in (sys.cols[bus] or { []u64{} })
 }
 
-fn (mut sys System) compute_allocation(bus string) []IdUse {
+// compute_allocation is the allocation of `bus`, and beside it each DBC frame identity's
+// transmitters (Message.senders, every message defining it), which the speakers are read from
+// without loading the DBC twice.
+fn (mut sys System) compute_allocation(bus string) ([]IdUse, map[u64][]string) {
 	mut out := []IdUse{}
+	mut senders := map[u64][]string{}
 	mut b := SysBus{}
 	for sb in sys.buses {
 		if sb.name == bus {
@@ -358,7 +371,7 @@ fn (mut sys System) compute_allocation(bus string) []IdUse {
 	}
 	// only a CAN bus has arbitration ids to allocate; a someip segment's contract is its service
 	if !b.is_can() {
-		return out
+		return out, senders
 	}
 	if b.dbc == '' {
 		sys.errs << 'bus ${bus}: no dbc declared — frame ids absent from the allocation'
@@ -372,6 +385,14 @@ fn (mut sys System) compute_allocation(bus string) []IdUse {
 					kind:  'frame'
 					owner: m.name
 				}
+				k := heard_key(0, m.id, m.ext)
+				mut tx := senders[k] or { []string{} }
+				for n in m.senders() {
+					if n !in tx {
+						tx << n
+					}
+				}
+				senders[k] = tx
 			}
 		} else {
 			// an omitted DBC would make the table LOOK valid while missing
@@ -425,7 +446,7 @@ fn (mut sys System) compute_allocation(bus string) []IdUse {
 		}
 		return a.owner.compare(x.owner)
 	})
-	return out
+	return out, senders
 }
 
 // compute_collisions: (id, kind) identities allocated more than once — the

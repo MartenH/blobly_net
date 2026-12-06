@@ -90,6 +90,7 @@ fn (mut app App) load_system(path string) {
 	if sy := sysview.load(path) {
 		app.sys = sy
 		app.sys_loaded = true
+		app.heard_follow_model(&app.sys)
 		app.diag_sys_key = '' // the Diagnostics panel names DTCs from this one now
 		app.diag_sys_print = ''
 		app.sys_path_buf = mkbuf(path, path.len + 64)
@@ -188,9 +189,20 @@ fn draw_system(mut app App) {
 	sys_max := vgui.content_avail_h() - 100 * sc // 100*sc keeps the tree's header and a row or two
 	ecu_h, sys_kept := panerule.drawn(app.sys_ecu_h, 160, sc, sys_min, sys_max)
 	app.sys_ecu_h = sys_kept
-	vgui.child_wh('##ecu_list', 130 * sc, ecu_h)
+	// each node's last frame or datagram this run (heard.v)
+	now_ms := app.since_ms()
+	app.heard_snapshot(now_ms)
+	heard := app.heard_snap
+	known := app.heard_known
+	sim := app.heard_sim
+	vgui.child_wh('##ecu_list', 170 * sc, ecu_h)
 	for n in app.sys.nodes {
-		lbl := if n.unreadable() { '${n.name}  (!)' } else { n.name }
+		quiet := heard_suffix(heard_of(heard, n.name), known[n.name], sim[n.name], app.running,
+			now_ms)
+		mut lbl := if n.unreadable() { '${n.name}  (!)' } else { n.name }
+		if quiet != '' {
+			lbl += '  ${quiet}'
+		}
 		if vgui.selectable('${lbl}##ecusel_${n.name}', n.name == app.sel_ecu) {
 			app.sel_ecu = n.name
 		}
@@ -219,6 +231,8 @@ fn draw_system(mut app App) {
 			sys_field('ecu.toml', if en.ecu != '' { en.ecu } else { '— (none: a declaration only)' },
 				lw)
 			sys_field('buses', if en.buses.len > 0 { en.buses.join(', ') } else { '—' }, lw)
+			sys_field('last heard', heard_text(heard_of(heard, en.name), known[en.name],
+				sim[en.name], app.running, now_ms), lw)
 			if en.address != '' {
 				sys_field('address', en.address, lw)
 			}
