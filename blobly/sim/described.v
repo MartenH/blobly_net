@@ -53,7 +53,13 @@ pub fn describe(sys &sysview.System, t sysview.TargetAddr, name string, cfg ?pro
 	if n.ecu_err != '' {
 		return Described{
 			node:  n.name
-			notes: ['${n.name}: its ecu.toml could not be read (${n.ecu_err}); served from the project']
+			notes: [
+				if n.unreadable() {
+					'${n.name}: its ecu.toml could not be read (${n.ecu_err}); served from the project'
+				} else {
+					'${n.name}: no ecu.toml describes it (declared in system.toml only); served from the project'
+				},
+			]
 		}
 	}
 	if !n.desc.server {

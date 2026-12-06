@@ -255,7 +255,11 @@ fn (app &App) diag_desc(t DiagTarget) DiagDesc {
 	if n.ecu_err != '' {
 		return DiagDesc{
 			node: n.name
-			why:  '${n.name}: ${n.ecu} could not be read'
+			why:  if n.unreadable() {
+				'${n.name}: ${n.ecu} could not be read'
+			} else {
+				'${n.name}: no ecu.toml describes it (declared in system.toml only)'
+			}
 		}
 	}
 	return DiagDesc{

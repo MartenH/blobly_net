@@ -233,7 +233,7 @@ fn draw_topology(mut app App) {
 		} else {
 			vgui.style_color(.frame)
 		}
-		edge := if n.ecu_err != '' {
+		edge := if n.unreadable() {
 			topo_err
 		} else if i == sel {
 			vgui.style_color(.accent)
@@ -374,8 +374,10 @@ fn node_summary(n sysview.SysNode, selected bool) string {
 	if n.diag_err == '' && (n.diag_req != 0 || n.diag_rsp != 0) {
 		lines << 'diagnostics ${sysview.pair_text(n.diag_req, n.diag_rsp, n.diag_ext, ' → ')}'
 	}
-	if n.ecu_err != '' {
-		lines << 'its ecu.toml cannot be read'
+	if n.unreadable() {
+		lines << 'its description cannot be read'
+	} else if n.ecu_err != '' {
+		lines << 'declared in system.toml only'
 	}
 	if !selected {
 		lines << 'click to show it below'

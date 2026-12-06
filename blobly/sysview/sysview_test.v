@@ -179,3 +179,24 @@ fn test_missing_node_ecu_degrades_not_fails() {
 	assert sys.nodes[1].ecu_err != '' // reported, not fatal
 	assert sys.signals[1].consumers == ['sysnode'] // the readable side still derives
 }
+
+fn test_a_node_declared_with_no_ecu_is_not_described_and_not_unreadable() {
+	dir := fixture_dir()
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	path := os.join_path(dir, 'system.toml')
+	os.write_file(path, os.read_file(path) or { panic(err) }.replace('ecu   = "nodes/domain.toml"\n',
+		'')) or { panic(err) }
+	sys := load(path) or { panic(err) }
+	n := sys.nodes[1]
+	assert n.name == 'domain' && n.ecu == ''
+	assert n.ecu_err == no_ecu // a tester knows nothing of what it serves
+	assert !n.unreadable()
+	assert sys.nodes[0].ecu_err == '' && !sys.nodes[0].unreadable()
+	// nothing is read for it, the folder its ecu.toml would sit in least of all
+	assert !sys.sources.any(os.is_dir(it.path))
+	os.rm(os.join_path(dir, 'nodes', 'sysnode.toml')) or {}
+	gone := load(path) or { panic(err) }
+	assert gone.nodes[0].unreadable()
+}
