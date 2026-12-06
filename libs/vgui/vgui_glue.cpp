@@ -47,6 +47,7 @@ static void apply_style_tweaks() {
     s.WindowRounding  = 5.0f; s.FrameRounding = 4.0f; s.PopupRounding = 4.0f;
     s.TabRounding     = 4.0f; s.GrabRounding  = 3.0f; s.ScrollbarRounding = 4.0f;
     s.WindowBorderSize= 1.0f; s.FrameBorderSize = 0.0f;
+    s.DockingSeparatorSize = 6.0f;            // the bar between docked panels, as wide as a pane's
 }
 // hx() unpacks 0xRRGGBB (+ alpha) into an imgui ImVec4.
 static ImVec4 hx(unsigned int c, float a = 1.0f) {
@@ -328,11 +329,21 @@ void vgui_frame_begin() {
     ImGui::PopStyleVar(4);
 }
 
+static void dock_grips(ImDrawList* dl, ImGuiDockNode* n);
+
 // dockspace creates the dockspace filling the remaining content region of the host window
 // (call it AFTER the activity-bar child + SameLine).
 void vgui_dockspace() {
     g_dockspace_id = ImGui::GetID("##dockspace");
     ImGui::DockSpace(g_dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+    // into the window the dockspace draws its bars in, which the panels cover
+    ImGuiDockNode* root = ImGui::DockBuilderGetNode(g_dockspace_id);
+    if (root != nullptr && root->HostWindow != nullptr) {
+        ImDrawList* dl = root->HostWindow->DrawList;
+        dl->PushClipRect(root->Pos, ImVec2(root->Pos.x + root->Size.x, root->Pos.y + root->Size.y), false);
+        dock_grips(dl, root);
+        dl->PopClipRect();
+    }
 }
 
 // vgui_dock_2col builds a one-time 2-column docked layout in the main dockspace: window
@@ -856,6 +867,46 @@ int vgui_is_item_deactivated_after_edit(void) {
 // the first horizontal call site re-derived the sibling's clamp and dropped exactly that floor
 // — a short pane then inverted the clamp, drove the stored size negative, and the caller's
 // "<= 0 means default" seed reset the user's dragged height every frame.
+// draw_grip is how a drag bar is seen before it is hovered — a pane's splitter and the bar between
+// docked panels alike: a hairline along the bar (a..b) and a grip at its middle, in the text colour
+// half seen, so it reads on a panel and on the grey between panels in either theme. Hovered, the
+// bar's own highlight shows it instead.
+static void draw_grip(ImDrawList* dl, ImVec2 a, ImVec2 b, bool horizontal) {
+    const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f);
+    const ImU32 knob = ImGui::GetColorU32(ImGuiCol_Text, 0.45f);
+    const float half = ImGui::GetFontSize() * 1.25f;                              // the grip's half length
+    const float t = ImMax(2.0f, ImFloor((horizontal ? b.y - a.y : b.x - a.x) / 2)); // and its thickness
+    if (horizontal) {
+        const float y = ImFloor((a.y + b.y) * 0.5f) + 0.5f, cx = (a.x + b.x) * 0.5f;
+        dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), line, 1.0f);
+        dl->AddRectFilled(ImVec2(cx - half, y - t / 2), ImVec2(cx + half, y + t / 2), knob, t / 2);
+    } else {
+        const float x = ImFloor((a.x + b.x) * 0.5f) + 0.5f, cy = (a.y + b.y) * 0.5f;
+        dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), line, 1.0f);
+        dl->AddRectFilled(ImVec2(x - t / 2, cy - half), ImVec2(x + t / 2, cy + half), knob, t / 2);
+    }
+}
+
+// dock_grips draws a grip on every bar between two visible docked panels under `n`, into the
+// window the dockspace draws its bars in, which every panel and floating window covers — so a
+// grip shows in the gap between panels and never over one. Not over the bar the mouse is on:
+// ImGui highlights it.
+static void dock_grips(ImDrawList* dl, ImGuiDockNode* n) {
+    if (n == nullptr || !n->IsSplitNode()) return;
+    ImGuiDockNode* c0 = n->ChildNodes[0];
+    ImGuiDockNode* c1 = n->ChildNodes[1];
+    if (c0->IsVisible && c1->IsVisible) {
+        const bool horizontal = n->SplitAxis == ImGuiAxis_Y; // stacked: a bar across
+        const ImVec2 a = horizontal ? ImVec2(n->Pos.x, c0->Pos.y + c0->Size.y) : ImVec2(c0->Pos.x + c0->Size.x, n->Pos.y);
+        const ImVec2 b = horizontal ? ImVec2(n->Pos.x + n->Size.x, c1->Pos.y) : ImVec2(c1->Pos.x, n->Pos.y + n->Size.y);
+        const ImRect bar(a, b);
+        if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f && !bar.Contains(ImGui::GetIO().MousePos))
+            draw_grip(dl, a, b, horizontal);
+    }
+    dock_grips(dl, c0);
+    dock_grips(dl, c1);
+}
+
 static float splitter_axis(const char* id, float pos, float min_v, float max_v, bool horizontal) {
     if (max_v < min_v) max_v = min_v;
     ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0,0,0,0));
@@ -869,25 +920,8 @@ static float splitter_axis(const char* id, float pos, float min_v, float max_v, 
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
     if (hot)
         ImGui::SetMouseCursor(horizontal ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
-    else {
-        // seen before it is hovered: a hairline along the bar and a grip at its middle (hovered,
-        // the button's own colour shows it)
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f);
-        const ImU32 knob = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-        const float half = ImGui::GetFontSize() * 1.25f; // the grip's half length
-        const float t = ImMax(2.0f, ImFloor(grip / 2)); // and its thickness
-        if (horizontal) {
-            const float y = ImFloor((a.y + b.y) * 0.5f) + 0.5f, cx = (a.x + b.x) * 0.5f;
-            dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), line, 1.0f);
-            dl->AddRectFilled(ImVec2(cx - half, y - t / 2), ImVec2(cx + half, y + t / 2), knob, t / 2);
-        } else {
-            const float x = ImFloor((a.x + b.x) * 0.5f) + 0.5f, cy = (a.y + b.y) * 0.5f;
-            dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), line, 1.0f);
-            dl->AddRectFilled(ImVec2(x - t / 2, cy - half), ImVec2(x + t / 2, cy + half), knob, t / 2);
-        }
-    }
+    else
+        draw_grip(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), horizontal);
     if (ImGui::IsItemActive())
         pos += horizontal ? ImGui::GetIO().MouseDelta.y : ImGui::GetIO().MouseDelta.x;
     if (pos < min_v) pos = min_v;
