@@ -174,8 +174,8 @@ own maps per frame); and `cmd/blobly_net/genrule/`, what a GUI generator's entry
 sends (#691) — when its cycle is armed (cyclic, its tap up, its target not departed: rows that all
 left the run, never a wire nobody reads; armed again, it starts from then, `cyclic.Grid`), when
 the frame it built last is stale (an edit since, or a value source), when a cycle's failure is
-said (once while it repeats), and when it asks the GUI again (`App.gen_rev` moved, or a second); and `cmd/blobly_net/toporule/`, the System panel's topology diagram (`panel_topology.v`) — buses as bars in declared order, nodes as boxes above them at the mean of their buses' rows (those on the lower buses alone below, sharing a column where the two lines cannot meet), a dot where a node is on a bus and a break where its line crosses one it is not; and when a bus-load interval closes and what a spawning or unread row does with the one in
-progress — the path #263 took four rounds on; and `cmd/blobly_net/cyclerule/`, the trace's
+said (once while it repeats), and when it asks the GUI again (`App.gen_rev` moved, or a second); and when a bus-load interval closes and what a spawning or unread row does with the one in
+progress — the path #263 took four rounds on; and `cmd/blobly_net/toporule/`, the System panel's topology diagram (`panel_topology.v`) — buses as bars in declared order, nodes as boxes above them at the mean of their buses' rows (those on the lower buses alone below, sharing a column where the two lines cannot meet), a dot where a node is on a bus and a break where its line crosses one it is not; and `cmd/blobly_net/cyclerule/`, the trace's
 `cycle (ms)` window — when it restarts, at a run or clock boundary the caller names from row
 identity and at a gap out of proportion to the cadence, so a Stop's or a dropout's silence is
 never averaged into a cadence (#266); and `cmd/blobly_net/watchrule/`, WHAT MAKES TWO PLOTTED SIGNALS DIFFERENT — a watch's identity

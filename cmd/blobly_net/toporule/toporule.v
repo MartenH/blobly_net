@@ -28,6 +28,7 @@ pub:
 	pad    f32 // inside a box, either side of its label; around the label column
 	gap    f32 // between two boxes
 	min_w  f32 // the narrowest box
+	lgap   f32 // between a bar and its labels: the name above it, the detail below
 }
 
 pub struct Rect {
@@ -43,12 +44,13 @@ pub fn (r Rect) contains(x f32, y f32) bool {
 	return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1
 }
 
-// Drop is the line from a node's box to the farthest bus it is on, and a dot on each of its buses.
+// Drop is a node's line and a dot on each of its buses: from a box above the bars down to the
+// farthest bus it is on, or from the nearest bus down to a box below them.
 pub struct Drop {
 pub:
 	x    f32
-	y0   f32 // its top
-	y1   f32 // its bottom; y0 for a node on no drawn bus: no line
+	y0   f32 // its top: the box above, or the nearest bus
+	y1   f32 // its bottom: the farthest bus, or the box below; y0 for a node on no drawn bus
 	dots []int // the buses it is on, as indices
 	// the buses it crosses and is not on, top to bottom: drawn with a break in the line there
 	crossings []int
@@ -66,7 +68,8 @@ pub:
 	bar_x0  f32    // the bars run from here
 	bar_x1  f32    // to here
 	label_x f32    // where a bus's labels begin
-	line_h  f32    // a line of text: a bus's name sits that far above its bar, its detail below
+	line_h  f32    // a line of text: a bus's name sits that and lgap above its bar, its detail below
+	lgap    f32
 }
 
 // order is the nodes left to right: each at the mean of its buses' rows, so a node joining two
@@ -227,7 +230,7 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	right := x + m.gap
 	mut bottom := if buses.len > 0 { last_bus + 1.3 * m.line_h } else { box_h + m.pad }
 	if down.len > 0 {
-		bottom = down_y0 + box_h + 2
+		bottom = down_y0 + box_h + m.lgap
 	}
 	mut ord := up.clone()
 	ord << down
@@ -243,6 +246,7 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 		bar_x1:  right
 		label_x: label_x
 		line_h:  m.line_h
+		lgap:    m.lgap
 	}
 }
 
@@ -262,7 +266,7 @@ pub fn (l Layout) bus_at(x f32, y f32) int {
 		return -1
 	}
 	// in the label column, the name above the bar and the detail below it; along the bar, near it
-	half := if x < l.bar_x0 { l.line_h + 2 } else { 0.45 * l.line_h }
+	half := if x < l.bar_x0 { l.line_h + l.lgap } else { 0.45 * l.line_h }
 	for i, y0 in l.bus_y {
 		if y >= y0 - half && y <= y0 + half {
 			return i

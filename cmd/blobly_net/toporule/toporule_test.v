@@ -5,6 +5,7 @@ const m = Metrics{
 	pad:    8
 	gap:    14
 	min_w:  60
+	lgap:   2
 }
 
 // system_full: compute, edge, tel; sysnode the gateway on all three
@@ -155,9 +156,9 @@ fn test_the_mouse_finds_a_box_a_bar_or_a_bus_label() {
 	assert l.bus_at(l.bar_x1 - 1, l.bus_y[1] + 3) == 1
 	assert l.bus_at(l.bar_x0 + 1, l.bus_y[2] - 3) == 2
 	assert l.bus_at(l.bar_x1 - 1, (l.bus_y[0] + l.bus_y[1]) / 2) == -1
-	// a bus's name above its bar and its detail below, in the label column
-	assert l.bus_at(l.label_x + 2, l.bus_y[1] - m.line_h) == 1
-	assert l.bus_at(l.label_x + 2, l.bus_y[1] + m.line_h) == 1
+	// a bus's name above its bar and its detail below, in the label column, to their far edges
+	assert l.bus_at(l.label_x + 2, l.bus_y[1] - m.line_h - m.lgap) == 1
+	assert l.bus_at(l.label_x + 2, l.bus_y[1] + m.line_h + m.lgap) == 1
 	// past the bars, and above the first
 	assert l.bus_at(l.bar_x1 + 1, l.bus_y[0]) == -1
 	assert l.bus_at(l.bar_x0 + 1, l.boxes[0].y1) == -1

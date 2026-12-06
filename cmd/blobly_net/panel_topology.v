@@ -45,6 +45,7 @@ fn draw_topology(mut app App) {
 		pad:    8 * sc
 		gap:    14 * sc
 		min_w:  56 * sc
+		lgap:   2 * sc
 	})
 	vgui.child_hscroll('##topo', l.h)
 	c := vgui.canvas('##topo_canvas', l.w, l.h)
@@ -62,8 +63,8 @@ fn draw_topology(mut app App) {
 		y := c.y + l.bus_y[i]
 		near := i == hover_bus || (sel >= 0 && i in l.drops[sel].dots)
 		vgui.dl_line(c.x + l.bar_x0, y, c.x + l.bar_x1, y, bus_color(b), if near { 3.5 * sc } else { 2 * sc })
-		vgui.dl_text(c.x + l.label_x, y - lh - 2 * sc, text, b.name)
-		vgui.dl_text(c.x + l.label_x, y + 2 * sc, dim, bus_detail(b))
+		vgui.dl_text(c.x + l.label_x, y - lh - l.lgap, text, b.name)
+		vgui.dl_text(c.x + l.label_x, y + l.lgap, dim, bus_detail(b))
 	}
 	// each node's line down through the bars, a dot where it is on one
 	for i, d in l.drops {
