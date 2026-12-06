@@ -20,8 +20,11 @@ pytestmark = pytest.mark.usefixtures("engine")
 @pytest.fixture(scope="class")
 def auth_demo(engine):
     net = blobly.Project(AUTH_DEMO).start()
-    yield net
-    net.stop()
+    try:
+        net.wait_ready()  # start() returns before the simulated nodes listen
+        yield net
+    finally:
+        net.stop()
 
 
 @pytest.mark.parametrize("row", ["AUTH", "AUTH_IP"])

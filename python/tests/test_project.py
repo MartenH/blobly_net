@@ -927,6 +927,7 @@ class TestExpect:
             time.sleep(0.2)
             net.stop()
             net.start()
+            net.wait_ready()  # start() returns before the simulated nodes listen
             can1.send(0x101, b"\x05")  # an answer the old wait must not take from the new run
             t.join()
             assert got == [_lib.BB_ERR_STATE]

@@ -116,22 +116,20 @@ class TestSenders:
 
 class TestProjectStop:
     def test_the_project_stop_ends_its_senders(self):
-        net = blobly.Project(SIM_DEMO).start()
-        can = net.channels.CAN1
-        s = can.send_cyclic(0x333, b"", period_ms=10)
-        assert frames(can, 0x333, 60)
-        t0 = time.monotonic()
-        assert net.stop()  # within its bound: the sender's loop is the run's
-        assert time.monotonic() - t0 < 1.5
-        st = s.status()
-        assert not st.running and st.sent > 0
-        net.start()
-        try:
+        with blobly.Project(SIM_DEMO) as net:
+            can = net.channels.CAN1
+            can.look()  # the handle open before the sender's first frame
+            s = can.send_cyclic(0x333, b"", period_ms=10)
+            can.expect(0x333, 2000, ext=False)
+            t0 = time.monotonic()
+            assert net.stop()  # within its bound: the sender's loop is the run's
+            assert time.monotonic() - t0 < 1.5
+            st = s.status()
+            assert not st.running and st.sent > 0
+            net.start()
             drain(net.channels.CAN1)
             assert frames(net.channels.CAN1, 0x333, 80) == []
             assert s.stop()  # of the stopped run: nothing to do
-        finally:
-            net.stop()
 
     def test_a_row_that_cannot_be_opened_is_refused(self, tmp_path):
         net = blobly.Project(write(tmp_path, "absent.blobnet", ABSENT)).start()

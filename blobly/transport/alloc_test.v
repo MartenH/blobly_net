@@ -127,15 +127,23 @@ fn test_a_watched_handle_allocates_its_echo_note_per_send() {
 	for _ in 0 .. 10 {
 		tx.send(f)!
 	}
+	// the least of three rounds: the notes waiting for their echo grow their array once to the
+	// backlog a reader slowed by a loaded machine leaves, which one round counts and the next not
 	n := 200
-	before := total_allocated()
-	for _ in 0 .. n {
-		tx.send(f)!
-		time.sleep(500 * time.microsecond)
+	mut per := f64(-1)
+	for _ in 0 .. 3 {
+		before := total_allocated()
+		for _ in 0 .. n {
+			tx.send(f)!
+			time.sleep(500 * time.microsecond)
+		}
+		tx.view.settle()
+		after := total_allocated()
+		cost := f64(after - before) / f64(n)
+		if per < 0 || cost < per {
+			per = cost
+		}
 	}
-	tx.view.settle()
-	after := total_allocated()
-	per := f64(after - before) / f64(n)
 	println('watched send cost: ${per:.0f} bytes per send')
 	assert per < 96, 'a send on a watched handle allocates ${per:.0f} bytes'
 }

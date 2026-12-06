@@ -148,6 +148,7 @@ class TestLifecycle:
                 tp.send(b"\x22\xf1\x90")
             assert e.value.code == _lib.BB_ERR_STATE
             net.start()
+            net.wait_ready()  # start() returns before the simulated nodes listen
             tp.send(b"\x22\xf1\x90")
             assert tp.recv() == VIN_ANSWER
             tp.close()

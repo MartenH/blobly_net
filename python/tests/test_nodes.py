@@ -22,6 +22,7 @@ pytestmark = pytest.mark.usefixtures("engine")
 @pytest.fixture(scope="class")
 def net(engine):
     with blobly.Project(DESCRIBED) as n:
+        n.wait_ready()  # start() returns before the simulated nodes listen
         yield n
 
 
@@ -126,6 +127,7 @@ class TestDescribedNode:
             net.nodes
         assert e.value.code == _lib.BB_ERR_STATE
         net.start()
+        net.wait_ready()
         assert net.nodes.zone_a is zone_a, "kept: the same node at its position"
         assert diag.read("VIN") == "BLOBLY-ZONE_A-H723", "its connection reopened on the same ids"
 
@@ -150,6 +152,7 @@ class TestReachedNowhere:
         d = tmp_path / "demo"
         ecu, system = d / "nodes" / "zone_a" / "ecu.toml", d / "system.toml"
         with blobly.Project(d / "described-ecu-demo.blobnet") as net:
+            net.wait_ready()
             diag = net.nodes.zone_a.uds()
             assert diag.dtcs()[0].fault == "SpeedImplausible"
             net.stop()
