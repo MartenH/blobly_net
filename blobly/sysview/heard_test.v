@@ -94,7 +94,11 @@ BO_ 260 Twice: 8 dom
 
 BO_ 260 Twice: 8 gw
 
+BO_ 1298 AtNm: 8 dom
+
 BO_TX_BU_ 258 : dom,gw;
+
+BO_TX_BU_ 1298 : dom,gw;
 ') or {
 		panic(err)
 	}
@@ -112,7 +116,8 @@ fn test_speakers_name_one_sender_per_identity() {
 	assert got['100'] == 'dom Speed'
 	assert got['200x'] == 'gw Wide'
 	assert got['511'] == 'gw NM'
-	assert got['512'] == 'dom NM'
+	// dom's NM id is also a DBC frame both dom and gw transmit: nobody named
+	assert '512' !in got
 	assert got['7A8'] == 'gw diagnostic response'
 	// a transmitter not on the bus, two transmitters, the placeholder: nobody named
 	assert '101' !in got
@@ -124,7 +129,7 @@ fn test_speakers_name_one_sender_per_identity() {
 	assert '7A0' !in got && '7B0' !in got
 	// an identity defined twice with two transmitters names neither
 	assert '104' !in got
-	assert got.len == 5, '${got}'
+	assert got.len == 4, '${got}'
 	// a bus no NM cluster is on gives no NM id, a someip segment no CAN speakers
 	assert sys.speakers('edge').all(it.what != 'NM')
 	assert sys.speakers('tel').len == 0

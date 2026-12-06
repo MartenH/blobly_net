@@ -20,8 +20,9 @@ pub:
 // speakers is every identity on CAN bus `bus` whose sender the model names alone: each frame of the
 // bus's DBC whose one transmitter is a node on the bus, each node's NM alive frame and its diagnostic
 // response — the frames of the id allocation that a node sends. An identity two nodes send names
-// neither and is left out; one with several transmitters, or one no node of the bus, likewise; and
-// one that is a node's diagnostic request, which a tester sends.
+// neither and is left out; one a DBC frame gives several transmitters, or one off the bus,
+// likewise, whatever else declares it; and one that is a node's diagnostic request, which a
+// tester sends.
 pub fn (sys System) speakers(bus string) []Speaker {
 	return sys.talk[bus] or { []Speaker{} }
 }
@@ -34,13 +35,20 @@ fn (sys System) compute_speakers(bus string, alloc []IdUse, senders map[u64][]st
 		}
 	}
 	mut cands := []Speaker{}
+	mut shared := map[u64]bool{}
 	for a in alloc {
 		mut node := a.owner
 		mut what := ''
 		match a.kind {
 			'frame' {
-				tx := senders[heard_key(0, a.id, a.ext)] or { []string{} }
+				k := heard_key(0, a.id, a.ext)
+				tx := senders[k] or { []string{} }
 				if tx.len != 1 || !on_bus[tx[0]] {
+					// several transmitters, or one off the bus (a gateway forwards it): the
+					// identity names nobody, whatever else declares it
+					if tx.len > 0 {
+						shared[k] = true
+					}
 					continue
 				}
 				node = tx[0]
@@ -66,7 +74,6 @@ fn (sys System) compute_speakers(bus string, alloc []IdUse, senders map[u64][]st
 	}
 	// an identity two nodes send names neither, and a node's diagnostic request is a tester's
 	mut nodes_of := map[u64]string{}
-	mut shared := map[u64]bool{}
 	for a in alloc {
 		if a.kind == 'diag-req' {
 			shared[heard_key(0, a.id, a.ext)] = true

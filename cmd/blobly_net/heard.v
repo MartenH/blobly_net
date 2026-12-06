@@ -18,13 +18,15 @@ struct Heard {
 // ear_wires is what the run reads, for sysview.ear: each CAN row by its wire and name, and whether
 // a SOME/IP row listens. A wire under both its spellings, as build_wire_dbs keys it: the
 // adapter-aware one and the one a live row's frames are filed under (destination_key of the
-// interface), which differ for a vendor adapter where its driver is not. Caller holds app.mu or
-// is the GUI thread while stopped.
+// interface), which differ for a vendor adapter where its driver is not. A row by the project's
+// enabled bit, what Start opens: the runtime one a previous run's reader may still be retiring.
+// Caller holds app.mu or is the GUI thread while stopped.
 fn (app &App) ear_wires() ([]sysview.EarWire, bool) {
 	mut out := []sysview.EarWire{}
 	mut someip := false
-	for c in app.chans {
-		if !c.enabled {
+	for ci, c in app.chans {
+		on := if ci < app.proj.channels.len { app.proj.channels[ci].enabled } else { c.enabled }
+		if !on {
 			continue
 		}
 		match c.kind {
