@@ -137,10 +137,23 @@ fn draw_system(mut app App) {
 		return
 	}
 
-	// nodes + identities
-	// load-time problems (unreadable DBCs etc.) must stay visible
-	for e in app.sys.errs {
-		vgui.text_colored(205, 60, 60, e)
+	// load-time problems (unreadable DBCs etc.) stay visible: open while they are few, a count
+	// folded when many, so that a system of many buses does not push everything else down
+	if app.sys.errs.len > 0 {
+		vgui.text_colored(205, 60, 60, '⚠')
+		vgui.same_line()
+		what := '${plural(app.sys.errs.len, 'problem')} reading the system'
+		shown := if app.sys.errs.len <= 3 {
+			vgui.tree_node_open('${what}###sys_errs_few')
+		} else {
+			vgui.tree_node('${what}###sys_errs_many')
+		}
+		if shown {
+			for e in app.sys.errs {
+				vgui.text_colored(205, 60, 60, e)
+			}
+			vgui.tree_pop()
+		}
 	}
 	vgui.text_dim('showing: ${app.sys.path}')
 	// Nodes as a compact master-detail: a small selectable list (left) + the selected
@@ -177,7 +190,7 @@ fn draw_system(mut app App) {
 	app.sys_ecu_h = sys_kept
 	vgui.child_wh('##ecu_list', 130 * sc, ecu_h)
 	for n in app.sys.nodes {
-		lbl := if n.ecu_err != '' { '${n.name}  (!)' } else { n.name }
+		lbl := if n.unreadable() { '${n.name}  (!)' } else { n.name }
 		if vgui.selectable('${lbl}##ecusel_${n.name}', n.name == app.sel_ecu) {
 			app.sel_ecu = n.name
 		}
@@ -198,7 +211,7 @@ fn draw_system(mut app App) {
 		if si >= 0 {
 			en := app.sys.nodes[si]
 			vgui.text(en.name)
-			if en.ecu_err != '' {
+			if en.unreadable() {
 				vgui.text_colored(205, 60, 60, 'UNREADABLE: ${en.ecu_err}')
 			}
 			// one fact a line: what it is dim, its value in the text colour, in one column

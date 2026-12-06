@@ -50,6 +50,10 @@ pub mut:
 	consumers []string // node names whose ecu.toml FBs read it (derived)
 }
 
+// no_ecu is the `ecu_err` of a node declared with no ecu.toml: a tester knows nothing of what it
+// serves, as of a node whose ecu.toml cannot be read, but nothing failed.
+pub const no_ecu = 'no ecu.toml: declared in system.toml only'
+
 pub struct SysNode {
 pub mut:
 	name     string
@@ -78,6 +82,12 @@ pub mut:
 	// the wires (transport.destination_key) of the rows describing it by ODX: it is reached on a
 	// row of its bus's name on one of them only; empty for a system.toml node
 	wires []string
+}
+
+// unreadable is whether the node's description failed to load: an ecu.toml or ODX it names that
+// cannot be read, never a node declared with none.
+pub fn (n &SysNode) unreadable() bool {
+	return n.ecu_err != '' && n.ecu_err != no_ecu
 }
 
 // IdUse is one allocated identifier on a bus, for the allocation table.
@@ -243,6 +253,18 @@ pub fn load(path string) !System {
 				n.host = if hv is i64 { hv } else { -1 } // not an integer: refused as no host
 			}
 		}
+		// a node system.toml declares and nothing here builds: not described, and no failure; an
+		// `ecu` that is not a path is a mistake, and said
+		if n.ecu == '' {
+			if 'ecu' in nm {
+				n.ecu_err = 'node ${n.name}: ecu is not a path'
+				sys.errs << n.ecu_err
+			} else {
+				n.ecu_err = no_ecu
+			}
+			sys.nodes << n
+			continue
+		}
 		// the node's internals: reads/writes across every FB handler
 		epath := os.join_path(base, n.ecu)
 		esrc, etext := read_source(epath)
@@ -250,13 +272,11 @@ pub fn load(path string) !System {
 		// unwrapped once, before the chain: V3 narrows `etext` after the none check and refuses
 		// an or-block on it, while the older compiler does not narrow — this reads the same on both
 		ecu_text := etext or { '' }
-		// beside its ecu.toml; a node with none (one the system names but does not build) has none
-		if n.ecu != '' {
-			mpath := manifest_path(epath)
-			msrc, mtext := read_source(mpath)
-			sys.sources << msrc // a missing one too: a build writing it is a change
-			n.manifest = read_manifest(mpath, mtext, n.name)
-		}
+		// beside its ecu.toml
+		mpath := manifest_path(epath)
+		msrc, mtext := read_source(mpath)
+		sys.sources << msrc // a missing one too: a build writing it is a change
+		n.manifest = read_manifest(mpath, mtext, n.name)
 		if etext == none {
 			n.ecu_err = 'cannot read ${epath}'
 		} else if ndoc := toml.parse_text(ecu_text) {

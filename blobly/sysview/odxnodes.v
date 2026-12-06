@@ -49,11 +49,13 @@ pub fn (sys System) with_odx_nodes(proj_dir string, chans []project.Channel) (Sy
 						out.nodes[i].wires << wire
 					}
 				} else {
-					notes << '${label}: a node of that name is already described (${if n.odx != '' {
-						n.odx
+					notes << '${label}: a node of that name is ${if n.odx != '' {
+						'already described (${n.odx})'
+					} else if n.ecu != '' {
+						'already described (${n.ecu})'
 					} else {
-						n.ecu
-					}}); not added'
+						'declared in system.toml'
+					}}; not added'
 				}
 				continue
 			}

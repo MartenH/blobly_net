@@ -228,7 +228,11 @@ fn C.vgui_dl_text(f32, f32, u32, &char)
 fn C.vgui_tooltip(&char)
 fn C.vgui_text_h() f32
 fn C.vgui_style_color(i32) u32
-fn C.vgui_child_hscroll(&char, f32)
+fn C.vgui_child_view(&char, f32, f32, f32, f32, f32, &f32)
+fn C.vgui_dl_text_sized(f32, f32, f32, u32, &char)
+fn C.vgui_text_w_at(&char, f32) f32
+fn C.vgui_set_cursor(int)
+fn C.vgui_view_insets(&f32)
 fn C.vgui_text_colored_wrapped(int, int, int, &char)
 fn C.vgui_text_w(&char) f32
 fn C.vgui_button_w(&char) f32
@@ -1032,11 +1036,16 @@ pub:
 	my      f32
 	hovered bool
 	pressed bool // the left button went down over it this frame, at (mx, my)
+	active  bool // held since a press on it
+	wheel   f32  // the mouse wheel this frame, > 0 away from the user
+	ctrl    bool // a Ctrl key held
+	dx      f32  // how far the mouse moved since the last frame
+	dy      f32
 }
 
 // canvas reserves w x h at the cursor as one item that takes the mouse.
 pub fn canvas(id string, w f32, h f32) Canvas {
-	mut out := [6]f32{}
+	mut out := [11]f32{}
 	C.vgui_canvas(&char(id.str), w, h, &out[0])
 	return Canvas{
 		x:       out[0]
@@ -1045,6 +1054,11 @@ pub fn canvas(id string, w f32, h f32) Canvas {
 		my:      out[3]
 		hovered: out[4] != 0
 		pressed: out[5] != 0
+		active:  out[6] != 0
+		wheel:   out[7]
+		ctrl:    out[8] != 0
+		dx:      out[9]
+		dy:      out[10]
 	}
 }
 
@@ -1099,10 +1113,52 @@ pub fn style_color(t Tone) u32 {
 	return C.vgui_style_color(i32(t))
 }
 
-// child_hscroll opens a bordered child as wide as the region and tall enough for `content_h` px
-// of content and a horizontal scrollbar, shown when the content is wider. Pair with child_end.
-pub fn child_hscroll(id string, content_h f32) {
-	C.vgui_child_hscroll(&char(id.str), content_h)
+// View is what a child_view shows: its scroll, and the size of the content it shows (inside its
+// padding and scrollbars).
+pub struct View {
+pub:
+	sx f32
+	sy f32
+	w  f32
+	h  f32
+}
+
+// child_view opens a bordered child as wide as the region and `h` px tall, scrolling both ways
+// over content of `cw` x `ch` px, scrolled to (sx, sy) first where sx >= 0. Pair with child_end.
+pub fn child_view(id string, h f32, cw f32, ch f32, sx f32, sy f32) View {
+	mut out := [4]f32{}
+	C.vgui_child_view(&char(id.str), h, cw, ch, sx, sy, &out[0])
+	return View{out[0], out[1], out[2], out[3]}
+}
+
+// dl_text_sized draws `s` at `size` px in the current font, screen coordinates, into the current
+// window.
+pub fn dl_text_sized(x f32, y f32, size f32, col u32, s string) {
+	C.vgui_dl_text_sized(x, y, size, col, &char(s.str))
+}
+
+// text_w_at is the width `s` takes at `size` px in the current font.
+pub fn text_w_at(s string, size f32) f32 {
+	return C.vgui_text_w_at(&char(s.str), size)
+}
+
+// view_insets is what a child_view takes from its size before its content: its padding (x, y)
+// and the width of a scrollbar, px.
+pub fn view_insets() (f32, f32, f32) {
+	mut out := [3]f32{}
+	C.vgui_view_insets(&out[0])
+	return out[0], out[1], out[2]
+}
+
+pub enum Cursor {
+	arrow
+	hand
+	move
+}
+
+// set_cursor sets the mouse cursor for this frame.
+pub fn set_cursor(c Cursor) {
+	C.vgui_set_cursor(int(c))
 }
 
 // text_w is the width `s` takes in the current font, in px.

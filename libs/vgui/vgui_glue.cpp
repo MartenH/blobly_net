@@ -1043,14 +1043,39 @@ void vgui_text_dim_wrapped(const char* s) {
 void vgui_text_wrapped(const char* s) { ImGui::TextWrapped("%s", s); }
 // --- a canvas: an area of the window drawn on in screen coordinates, taking the mouse ---
 // vgui_canvas reserves w x h at the cursor; out: its top-left on screen (0, 1), the mouse (2, 3),
-// hovered (4), pressed — the left button went down over it this frame, where the mouse is (5).
+// hovered (4), pressed — the left button went down over it this frame, where the mouse is (5),
+// active — held since a press on it (6), the wheel this frame (7), Ctrl held (8), and how far the
+// mouse moved since the last frame (9, 10).
 void vgui_canvas(const char* id, float w, float h, float* out) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton(id, ImVec2(w > 1.0f ? w : 1.0f, h > 1.0f ? h : 1.0f));
-    ImVec2 m = ImGui::GetIO().MousePos;
-    out[0] = p.x; out[1] = p.y; out[2] = m.x; out[3] = m.y;
+    const ImGuiIO& io = ImGui::GetIO();
+    out[0] = p.x; out[1] = p.y; out[2] = io.MousePos.x; out[3] = io.MousePos.y;
     out[4] = ImGui::IsItemHovered() ? 1.0f : 0.0f;
     out[5] = ImGui::IsItemClicked(ImGuiMouseButton_Left) ? 1.0f : 0.0f;
+    out[6] = ImGui::IsItemActive() ? 1.0f : 0.0f;
+    out[7] = io.MouseWheel;
+    out[8] = io.KeyCtrl ? 1.0f : 0.0f;
+    out[9] = io.MouseDelta.x; out[10] = io.MouseDelta.y;
+}
+// vgui_dl_text_sized: text at `size` px in the current font, crisp at any size (1.92 bakes each).
+void vgui_dl_text_sized(float x, float y, float size, unsigned int col, const char* s) {
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), size, ImVec2(x, y), col, s);
+}
+// vgui_text_w_at: the width of `s` at `size` px in the current font.
+float vgui_text_w_at(const char* s, float size) {
+    return ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, s).x;
+}
+// vgui_view_insets: what a scrolling child takes from its size before its content: its padding
+// (x, y) and the width of a scrollbar (2).
+void vgui_view_insets(float* out) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    out[0] = st.WindowPadding.x; out[1] = st.WindowPadding.y; out[2] = st.ScrollbarSize;
+}
+// vgui_set_cursor: the mouse cursor this frame — 0 the arrow, 1 a hand, 2 the four-way move.
+void vgui_set_cursor(int which) {
+    ImGui::SetMouseCursor(which == 1 ? ImGuiMouseCursor_Hand
+                          : which == 2 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Arrow);
 }
 void vgui_dl_line(float x0, float y0, float x1, float y1, unsigned int col, float thick) {
     ImGui::GetWindowDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick);
@@ -1086,12 +1111,19 @@ unsigned int vgui_style_color(int which) {
     }
     return ImGui::GetColorU32(c);
 }
-// vgui_child_hscroll: a bordered child as wide as the region and tall enough for `content_h` of
-// content and a horizontal scrollbar, which it shows when its content is wider than it.
-void vgui_child_hscroll(const char* id, float content_h) {
+// vgui_child_view: a bordered child as wide as the region and `h` tall, scrolling both ways over
+// content of `cw` x `ch` (stated, so a change of size clamps the scroll this frame rather than
+// the next), scrolled to (sx, sy) first where sx >= 0. out: its scroll (0, 1) and the size of
+// what it shows of the content, inside its padding and scrollbars (2, 3).
+void vgui_child_view(const char* id, float h, float cw, float ch, float sx, float sy, float* out) {
+    ImGui::SetNextWindowContentSize(ImVec2(cw, ch));
+    if (sx >= 0.0f) ImGui::SetNextWindowScroll(ImVec2(sx, sy));
+    ImGui::BeginChild(id, ImVec2(0, h), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
     const ImGuiStyle& st = ImGui::GetStyle();
-    ImGui::BeginChild(id, ImVec2(0, content_h + 2.0f * st.WindowPadding.y + st.ScrollbarSize),
-                      ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    out[0] = ImGui::GetScrollX(); out[1] = ImGui::GetScrollY();
+    out[2] = w->InnerRect.GetWidth() - 2.0f * st.WindowPadding.x;
+    out[3] = w->InnerRect.GetHeight() - 2.0f * st.WindowPadding.y;
 }
 int  vgui_button(const char* label) { return ImGui::Button(label) ? 1 : 0; }
 // a prominent coloured button at an explicit size (for the Start/Stop primary action).
