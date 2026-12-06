@@ -185,6 +185,7 @@ fn (mut app App) warn_layout(what string) {
 fn (mut app App) collect_panes() {
 	live := {
 		'system_ecu':    app.sys_ecu_h
+		'system_topo':   app.sys_topo_h
 		'discover_list': app.disc_list_h
 		'script_editor': app.script_ed_h
 		'diagnostics_tab': app.diag_tab_h

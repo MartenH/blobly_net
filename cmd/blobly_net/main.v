@@ -254,6 +254,7 @@ fn main() {
 	if !headless {
 		// the dragged panes are per-user state too: a headless render keeps the defaults (r13)
 		app.sys_ecu_h = app.prefs.panes['system_ecu'] or { 0 }
+		app.sys_topo_h = app.prefs.panes['system_topo'] or { 0 }
 		app.disc_list_h = app.prefs.panes['discover_list'] or { 0 }
 		app.script_ed_h = app.prefs.panes['script_editor'] or { 0 }
 		app.diag_tab_h = app.prefs.panes['diagnostics_tab'] or { 0 }

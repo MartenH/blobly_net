@@ -1,8 +1,13 @@
-// toporule is the System panel's topology diagram as geometry: buses as horizontal bars, one
-// below the other in the order the system declares them, the nodes as boxes in a row above them
-// — those on the lower buses alone in a row below — and a line from each box through the bars
-// with a dot where the node is on that bus. Pure: the caller measures the labels and draws;
-// everything here is in canvas coordinates (0, 0 the diagram's top-left).
+// toporule is the System panel's topology diagram as geometry. Each bus is a band: a row of the
+// nodes on that bus alone, left to right in the order given, over the bus's bar, each box with a
+// short line down to a dot on it. A node on several buses (a gateway, a tester) has a column to
+// the right of every band, its box in the row of its first bus and its line down through the bars
+// to its last, a dot on each bus it is on and a break where it crosses a bar it is not on; two
+// such nodes share a column where one's buses all lie below the other's. So the diagram is as
+// tall as its buses and as wide as its busiest bus plus those columns: eighteen buses are
+// eighteen bands, not one row of every node. A bar runs to its last box or dot. Pure: the caller
+// measures the labels, scales the metrics by its zoom and draws; everything here is in canvas
+// coordinates, (0, 0) the diagram's top-left.
 module toporule
 
 // Bus is a bus as the diagram labels it: its name above its bar and its detail below, in the
@@ -26,7 +31,7 @@ pub struct Metrics {
 pub:
 	line_h f32 // a line of text
 	pad    f32 // inside a box, either side of its label; around the label column
-	gap    f32 // between two boxes
+	gap    f32 // between two boxes in a row
 	min_w  f32 // the narrowest box
 	lgap   f32 // between a bar and its labels: the name above it, the detail below
 }
@@ -44,15 +49,15 @@ pub fn (r Rect) contains(x f32, y f32) bool {
 	return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1
 }
 
-// Drop is a node's line and a dot on each of its buses: from a box above the bars down to the
-// farthest bus it is on, or from the nearest bus down to a box below them.
+// Drop is a node's line from the bottom of its box down to the last bus it is on, with a dot on
+// each of its buses.
 pub struct Drop {
 pub:
 	x    f32
-	y0   f32 // its top: the box above, or the nearest bus
-	y1   f32 // its bottom: the farthest bus, or the box below; y0 for a node on no drawn bus
-	dots []int // the buses it is on, as indices
-	// the buses it crosses and is not on, top to bottom: drawn with a break in the line there
+	y0   f32   // the box's bottom
+	y1   f32   // the last bus's bar; y0 for a node on no drawn bus: no line
+	dots []int // the buses it is on, as indices, top to bottom
+	// the bars it crosses and is not on, top to bottom: drawn with a break in the line there
 	crossings []int
 }
 
@@ -60,79 +65,30 @@ pub struct Layout {
 pub:
 	w       f32
 	h       f32
-	order   []int  // the node indices, left to right: the row above, then the row below
-	below   []bool // per node index: in the row below the bars
+	column  []int  // per node index: its column, -1 for a node in a band or on no bus
 	boxes   []Rect // per node index
 	drops   []Drop // per node index
 	bus_y   []f32  // each bar's y
-	bar_x0  f32    // the bars run from here
-	bar_x1  f32    // to here
+	bar_x0  f32    // every bar runs from here
+	bar_x1  []f32  // each bar runs to here
 	label_x f32    // where a bus's labels begin
-	line_h  f32    // a line of text: a bus's name sits that and lgap above its bar, its detail below
+	line_h  f32    // a bus's name sits a line and lgap above its bar, its detail below
 	lgap    f32
 }
 
-// order is the nodes left to right: each at the mean of its buses' rows, so a node joining two
-// buses sits between their members; equal means in the order given, nodes on no bus last.
-pub fn order(nodes []Node, n_buses int) []int {
-	mut idx := []int{len: nodes.len, init: index}
-	mut key := []f64{len: nodes.len}
-	for i, n in nodes {
-		mut sum := 0.0
-		mut cnt := 0
-		for b in n.buses {
-			if b >= 0 && b < n_buses {
-				sum += f64(b)
-				cnt++
-			}
-		}
-		key[i] = if cnt > 0 { sum / f64(cnt) } else { f64(n_buses) }
-	}
-	// insertion sort: stable, and a system is tens of nodes
-	for i in 1 .. idx.len {
-		v := idx[i]
-		mut j := i - 1
-		for j >= 0 && key[idx[j]] > key[v] {
-			idx[j + 1] = idx[j]
-			j--
-		}
-		idx[j + 1] = v
-	}
-	return idx
-}
-
-// is_below is whether a node hangs below the bars: every bus it is on in the lower half, so its
-// line meets nothing above.
-pub fn is_below(n Node, n_buses int) bool {
-	mut lo := n_buses
+// buses_of is the drawn buses a node is on, each once, top to bottom.
+pub fn buses_of(n Node, n_buses int) []int {
+	mut out := []int{}
 	for b in n.buses {
-		if b >= 0 && b < n_buses && b < lo {
-			lo = b
+		if b >= 0 && b < n_buses && b !in out {
+			out << b
 		}
 	}
-	return lo < n_buses && f64(lo) > f64(n_buses - 1) / 2.0
+	out.sort()
+	return out
 }
 
-struct Col {
-mut:
-	above int = -1
-	below int = -1
-}
-
-// reach is the nearest (up) or farthest (down) bus a node is on; -1 for none.
-fn reach(n Node, n_buses int, farthest bool) int {
-	mut r := -1
-	for b in n.buses {
-		if b >= 0 && b < n_buses && (r < 0 || (farthest && b > r) || (!farthest && b < r)) {
-			r = b
-		}
-	}
-	return r
-}
-
-// layout places the buses and nodes. Each row keeps order's left-to-right; a box below shares a
-// column with the box above where their lines cannot meet — the one above ends on a bus above
-// the first the one below reaches.
+// layout places the buses and nodes.
 pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	mut label_w := f32(0)
 	for b in buses {
@@ -140,110 +96,141 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	}
 	label_x := m.pad
 	gutter := if buses.len > 0 { label_x + label_w + 2 * m.pad } else { m.pad }
-	box_h := m.line_h + 0.7 * m.line_h
-	row := 2.6 * m.line_h // a bus's name above its bar and its detail below
+	box_h := 1.6 * m.line_h
+	stub := 0.8 * m.line_h // from a band's boxes down to its bar
+	// under a bar: its detail, then a gap before the next band's boxes
+	pitch := box_h + stub + m.lgap + m.line_h + 0.5 * m.line_h
 	mut bus_y := []f32{cap: buses.len}
 	for i in 0 .. buses.len {
-		bus_y << box_h + 0.9 * row + f32(i) * row
+		bus_y << f32(i) * pitch + box_h + stub
 	}
-	below := []bool{len: nodes.len, init: is_below(nodes[index], buses.len)}
-	mut up_ix := []int{}
-	mut down_ix := []int{}
-	for i in 0 .. nodes.len {
-		if below[i] {
-			down_ix << i
-		} else {
-			up_ix << i
-		}
-	}
-	up := order(up_ix.map(nodes[it]), buses.len).map(up_ix[it])
-	down := order(down_ix.map(nodes[it]), buses.len).map(down_ix[it])
-	mut cols := []Col{len: up.len, init: Col{
-		above: up[index]
-	}}
-	mut next := 0
-	for i in down {
-		first := reach(nodes[i], buses.len, false)
-		mut placed := false
-		for c in next .. cols.len {
-			a := cols[c].above
-			if cols[c].below < 0 && (a < 0 || reach(nodes[a], buses.len, true) < first) {
-				cols[c].below = i
-				next = c + 1
-				placed = true
-				break
-			}
-		}
-		if !placed {
-			cols << Col{
-				below: i
-			}
-			next = cols.len
-		}
-	}
-	last_bus := if buses.len > 0 { bus_y[buses.len - 1] } else { box_h }
-	down_y0 := last_bus + 1.6 * m.line_h
+	on := nodes.map(buses_of(it, buses.len))
 	mut boxes := []Rect{len: nodes.len}
 	mut drops := []Drop{len: nodes.len}
+	mut column := []int{len: nodes.len, init: -1}
+	box_w := fn [m] (n Node) f32 {
+		return max_f(n.label_w + 2 * m.pad, m.min_w)
+	}
+	// the bands, and below them a row of the nodes on no bus
+	none_y := f32(buses.len) * pitch
+	mut row_x := []f32{len: buses.len + 1, init: gutter}
+	mut bar_x1 := []f32{len: buses.len, init: gutter - m.pad + m.min_w}
+	for i, n in nodes {
+		if on[i].len > 1 {
+			continue
+		}
+		row := if on[i].len == 1 { on[i][0] } else { buses.len }
+		y0 := if row < buses.len { f32(row) * pitch } else { none_y }
+		x := row_x[row]
+		w := box_w(n)
+		boxes[i] = Rect{x, y0, x + w, y0 + box_h}
+		row_x[row] = x + w + m.gap
+		if row < buses.len {
+			drops[i] = Drop{
+				x:    x + w / 2
+				y0:   y0 + box_h
+				y1:   bus_y[row]
+				dots: [row]
+			}
+			bar_x1[row] = max_f(bar_x1[row], x + w)
+		} else {
+			drops[i] = Drop{
+				x:  x + w / 2
+				y0: y0 + box_h
+				y1: y0 + box_h
+			}
+		}
+	}
 	mut x := gutter
-	for k, col in cols {
-		if k > 0 {
-			x += m.gap
-		}
-		mut w := m.min_w
-		for i in [col.above, col.below] {
-			if i >= 0 {
-				w = max_f(w, nodes[i].label_w + 2 * m.pad)
-			}
-		}
-		for i in [col.above, col.below] {
-			if i < 0 {
-				continue
-			}
-			mut dots := []int{}
-			for b in nodes[i].buses {
-				if b >= 0 && b < buses.len && b !in dots {
-					dots << b
-				}
-			}
-			mut y0, mut y1 := box_h, box_h
-			if below[i] {
-				boxes[i] = Rect{x, down_y0, x + w, down_y0 + box_h}
-				y0, y1 = bus_y[reach(nodes[i], buses.len, false)], down_y0
-			} else {
-				boxes[i] = Rect{x, 0, x + w, box_h}
-				last := reach(nodes[i], buses.len, true)
-				if last >= 0 {
-					y1 = bus_y[last]
-				}
-			}
-			mut crossings := []int{}
-			for b, y in bus_y {
-				if y > y0 && y < y1 && b !in dots {
-					crossings << b
-				}
-			}
-			drops[i] = Drop{x + w / 2, y0, y1, dots, crossings}
-		}
-		x += w
+	for b in 0 .. buses.len {
+		x = max_f(x, row_x[b])
 	}
-	right := x + m.gap
-	mut bottom := if buses.len > 0 { last_bus + 1.3 * m.line_h } else { box_h + m.pad }
-	if down.len > 0 {
-		bottom = down_y0 + box_h + m.lgap
+	// the multi-bus nodes by their first bus, the longest first; each in the first column whose
+	// last node's buses all lie above its own
+	mut multi := []int{}
+	for i in 0 .. nodes.len {
+		if on[i].len > 1 {
+			multi << i
+		}
 	}
-	mut ord := up.clone()
-	ord << down
+	multi.sort_with_compare(fn [on] (a &int, b &int) int {
+		ta, tb := on[*a][0], on[*b][0]
+		if ta != tb {
+			return ta - tb
+		}
+		la, lb := on[*a].last(), on[*b].last()
+		if la != lb {
+			return lb - la
+		}
+		return *a - *b
+	})
+	mut col_end := []int{} // per column: the last bus of its lowest node
+	mut col_w := []f32{}
+	for i in multi {
+		mut c := 0
+		for c < col_end.len && col_end[c] >= on[i][0] {
+			c++
+		}
+		if c == col_end.len {
+			col_end << on[i].last()
+			col_w << box_w(nodes[i])
+		} else {
+			col_end[c] = on[i].last()
+			col_w[c] = max_f(col_w[c], box_w(nodes[i]))
+		}
+		column[i] = c
+	}
+	mut col_x := []f32{cap: col_w.len}
+	if col_w.len > 0 && x > gutter {
+		x += m.gap
+	}
+	for w in col_w {
+		col_x << x + w / 2
+		x += w + m.gap
+	}
+	for i in multi {
+		cx := col_x[column[i]]
+		w := box_w(nodes[i])
+		y0 := f32(on[i][0]) * pitch
+		boxes[i] = Rect{cx - w / 2, y0, cx + w / 2, y0 + box_h}
+		for b in on[i] {
+			bar_x1[b] = max_f(bar_x1[b], cx + m.gap)
+		}
+	}
+	// a line breaks only where a bar reaches it
+	for i in multi {
+		cx := col_x[column[i]]
+		mut crossings := []int{}
+		for b in on[i][0] + 1 .. on[i].last() {
+			if b !in on[i] && bar_x1[b] > cx {
+				crossings << b
+			}
+		}
+		drops[i] = Drop{
+			x:         cx
+			y0:        boxes[i].y1
+			y1:        bus_y[on[i].last()]
+			dots:      on[i]
+			crossings: crossings
+		}
+	}
+	mut w := max_f(x - m.gap, row_x[buses.len] - m.gap)
+	for e in bar_x1 {
+		w = max_f(w, e)
+	}
+	mut h := if buses.len > 0 { bus_y.last() + m.lgap + m.line_h } else { f32(0) }
+	if row_x[buses.len] > gutter {
+		h = none_y + box_h
+	}
 	return Layout{
-		w:       right
-		h:       bottom
-		order:   ord
-		below:   below
+		w:       max_f(w, gutter) + m.pad
+		h:       h + m.pad
+		column:  column
 		boxes:   boxes
 		drops:   drops
 		bus_y:   bus_y
 		bar_x0:  gutter - m.pad
-		bar_x1:  right
+		bar_x1:  bar_x1
 		label_x: label_x
 		line_h:  m.line_h
 		lgap:    m.lgap
@@ -262,17 +249,43 @@ pub fn (l Layout) node_at(x f32, y f32) int {
 
 // bus_at is the bus whose bar, or whose labels, hold (x, y), or -1.
 pub fn (l Layout) bus_at(x f32, y f32) int {
-	if x < l.label_x || x > l.bar_x1 {
+	if x < l.label_x {
 		return -1
 	}
 	// in the label column, the name above the bar and the detail below it; along the bar, near it
 	half := if x < l.bar_x0 { l.line_h + l.lgap } else { 0.45 * l.line_h }
 	for i, y0 in l.bus_y {
-		if y >= y0 - half && y <= y0 + half {
+		if x <= l.bar_x1[i] && y >= y0 - half && y <= y0 + half {
 			return i
 		}
 	}
 	return -1
+}
+
+// zoom_step is the text size `steps` zoom steps from `px`: a step is a fifth larger or smaller,
+// and at least a pixel, so a small size still moves; within [lo, hi].
+pub fn zoom_step(px int, steps int, lo int, hi int) int {
+	mut p := px
+	for _ in 0 .. (if steps < 0 { -steps } else { steps }) {
+		if steps > 0 {
+			up := int(f32(p) * 1.2)
+			p = if up > p + 1 { up } else { p + 1 }
+		} else {
+			q := f32(p) / 1.2
+			mut down := int(q)
+			if f32(down) < q {
+				down++
+			}
+			p = if down < p - 1 { down } else { p - 1 }
+		}
+	}
+	return if p < lo {
+		lo
+	} else if p > hi {
+		hi
+	} else {
+		p
+	}
 }
 
 fn max_f(a f32, b f32) f32 {

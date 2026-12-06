@@ -19,6 +19,8 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   becomes `bool = ...` and mingw stops with `expected identifier or '(' before '=' token` deep in
   `src.c`. Linux, and `check_cmds.sh`'s `-os windows -check`, never see it: nothing compiles the C
   against windows.h but the mingw jobs. Hit by #725 (`near`, `far`). Name a local anything else.
+  Fixed upstream (vlang/v#31065 renames `near` and `far`, commit d79bf76 `small`), after the
+  pinned V: this entry goes with the next joint `.v-version` bump.
 - 🟢 **V3 does not embed a `$embed_file` outside `-prod`.** The generated C carries the build
   machine's ABSOLUTE path and `.uncompressed = NULL`; `.data()` reads that file at run time and
   **panics** when it is missing (`-d embed_only` does not change it; `-prod` does embed). On the

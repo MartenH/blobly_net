@@ -175,7 +175,7 @@ sends (#691) — when its cycle is armed (cyclic, its tap up, its target not dep
 left the run, never a wire nobody reads; armed again, it starts from then, `cyclic.Grid`), when
 the frame it built last is stale (an edit since, or a value source), when a cycle's failure is
 said (once while it repeats), and when it asks the GUI again (`App.gen_rev` moved, or a second); and when a bus-load interval closes and what a spawning or unread row does with the one in
-progress — the path #263 took four rounds on; and `cmd/blobly_net/toporule/`, the System panel's topology diagram (`panel_topology.v`) — buses as bars in declared order, nodes as boxes above them at the mean of their buses' rows (those on the lower buses alone below, sharing a column where the two lines cannot meet), a dot where a node is on a bus and a break where its line crosses one it is not; and `cmd/blobly_net/cyclerule/`, the trace's
+progress — the path #263 took four rounds on; and `cmd/blobly_net/toporule/`, the System panel's topology diagram (`panel_topology.v`) — a band per bus in declared order, the nodes on that bus alone in a row over its bar, the nodes on several buses in columns beside every band (two sharing one where one's buses all lie below the other's), a dot where a node is on a bus, a break where its line crosses a bar it is not on, and each bar ending at its last box or dot; and the zoom step (a fifth, and at least a pixel of text) — so eighteen buses are eighteen bands; the panel fits the view's width (at most 100%), scrolls the rest, zooms with Ctrl+wheel around the mouse or its buttons, pans by a drag off the boxes, and keeps a dragged height (`system_topo`); and `cmd/blobly_net/cyclerule/`, the trace's
 `cycle (ms)` window — when it restarts, at a run or clock boundary the caller names from row
 identity and at a gap out of proportion to the cadence, so a Stop's or a dropout's silence is
 never averaged into a cadence (#266); and `cmd/blobly_net/watchrule/`, WHAT MAKES TWO PLOTTED SIGNALS DIFFERENT — a watch's identity
@@ -203,7 +203,7 @@ the external editor command, the UI scale, and `emb_panels` — whether the acti
 blobly_emb panels, off by default and written only when on) and how an editor command becomes an argv (#306) — plus `headless_size`, the fixed window a headless render gets (1500x850, or `VGUI_SIZE=2400x1350` for a screenshot that needs room); and `cmd/blobly_net/panerule/`, the persisted
 divider — how tall a dragged pane is THIS frame (clamped before it is drawn, from what the container
 has now) and what a drag changes (a drag persists, a clamp does not; stored unscaled) — one rule
-for the panes that had it written per pane in two shapes (#305 r2, #306) — seven now, the Diagnostics panel's DTC/DIDs content over its log among them; and `cmd/blobly_net/gaterule/`, WHICH J1939 READING A RECORDED BUS TAKES — which of the
+for the panes that had it written per pane in two shapes (#305 r2, #306) — eight now, the Diagnostics panel's DTC/DIDs content over its log and the System panel's topology view among them; and `cmd/blobly_net/gaterule/`, WHICH J1939 READING A RECORDED BUS TAKES — which of the
 four routes IDENTIFIED the bus (its label names a configured wire) and which merely PLACED it
 (an MF4's own numbering, a label two wires answer to, the sole-wire fallback), because the
 file's own evidence may overrule a placement and must not overrule an identification.
