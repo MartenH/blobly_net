@@ -212,9 +212,9 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 				y0, y1 = bus_y[reach(nodes[i], buses.len, false)], down_y0
 			} else {
 				boxes[i] = Rect{x, 0, x + w, box_h}
-				far := reach(nodes[i], buses.len, true)
-				if far >= 0 {
-					y1 = bus_y[far]
+				last := reach(nodes[i], buses.len, true)
+				if last >= 0 {
+					y1 = bus_y[last]
 				}
 			}
 			mut crossings := []int{}

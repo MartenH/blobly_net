@@ -62,8 +62,8 @@ fn draw_topology(mut app App) {
 	// the bars, thicker for the selected node's buses and the one under the mouse
 	for i, b in app.sys.buses {
 		y := c.y + l.bus_y[i]
-		near := i == hover_bus || (sel >= 0 && i in l.drops[sel].dots)
-		vgui.dl_line(c.x + l.bar_x0, y, c.x + l.bar_x1, y, bus_color(b), if near { 3.5 * sc } else { 2 * sc })
+		bold := i == hover_bus || (sel >= 0 && i in l.drops[sel].dots)
+		vgui.dl_line(c.x + l.bar_x0, y, c.x + l.bar_x1, y, bus_color(b), if bold { 3.5 * sc } else { 2 * sc })
 		vgui.dl_text(c.x + l.label_x, y - lh - l.lgap, text, b.name)
 		vgui.dl_text(c.x + l.label_x, y + l.lgap, dim, bus_detail(b))
 	}

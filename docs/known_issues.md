@@ -13,6 +13,12 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
 
 ## V language / compiler / tooling
 
+- 🔴 **A local named `near`, `far` or `small` breaks the Windows build, and only there.** V3
+  emits a V local under its own name unless it is a C keyword (`naming.reserved_words`), and
+  `<windows.h>` defines `near` and `far` as empty macros (`small` as `char`), so `near := ...`
+  becomes `bool = ...` and mingw stops with `expected identifier or '(' before '=' token` deep in
+  `src.c`. Linux, and `check_cmds.sh`'s `-os windows -check`, never see it: nothing compiles the C
+  against windows.h but the mingw jobs. Hit by #725 (`near`, `far`). Name a local anything else.
 - 🟢 **V3 does not embed a `$embed_file` outside `-prod`.** The generated C carries the build
   machine's ABSOLUTE path and `.uncompressed = NULL`; `.data()` reads that file at run time and
   **panics** when it is missing (`-d embed_only` does not change it; `-prod` does embed). On the
