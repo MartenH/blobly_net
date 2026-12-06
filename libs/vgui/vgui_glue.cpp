@@ -850,9 +850,6 @@ int vgui_input_int(const char* label, int* v) {
     // (id / dlc / cycle / bit positions) and add nothing over typing the value.
     return ImGui::InputInt(label, v, 0, 0) ? 1 : 0;
 }
-// A thin draggable divider between two side-by-side panes. Place it (with same_line) after the
-// left child_end and before the right child. Drag it to grow/shrink the left pane; returns the
-// new width, clamped to [min_w, max_w]. The handle is invisible until hovered/active.
 // remaining content-region extent in the current window/child — pane-budget arithmetic for
 // splitter clamps and fill-minus-N layouts.
 float vgui_content_avail_w(void) { return ImGui::GetContentRegionAvail().x; }
@@ -862,35 +859,41 @@ int vgui_is_item_deactivated_after_edit(void) {
     return ImGui::IsItemDeactivatedAfterEdit() ? 1 : 0;
 }
 
-// ONE splitter body for both axes. The guarantee "neither pane can be squeezed out" is a
-// property of the WIDGET, not a discipline for call sites: max is floored at min here, because
-// the first horizontal call site re-derived the sibling's clamp and dropped exactly that floor
-// — a short pane then inverted the clamp, drove the stored size negative, and the caller's
-// "<= 0 means default" seed reset the user's dragged height every frame.
 // draw_grip is how a drag bar is seen before it is hovered — a pane's splitter and the bar between
-// docked panels alike: a hairline along the bar (a..b) and a grip at its middle, in the text colour
-// half seen, so it reads on a panel and on the grey between panels in either theme. Hovered, the
-// bar's own highlight shows it instead.
+// panels docked in the main window alike: a hairline along the bar (a..b) and a grip at its middle,
+// in the text colour half seen, so it reads on a panel and on the grey between panels in either
+// theme. Both stay inside the bar: on a bar shorter than the grip, the grip is left out. Hovered or
+// dragged, the bar's own highlight shows it instead.
 static void draw_grip(ImDrawList* dl, ImVec2 a, ImVec2 b, bool horizontal) {
     const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f);
     const ImU32 knob = ImGui::GetColorU32(ImGuiCol_Text, 0.45f);
-    const float half = ImGui::GetFontSize() * 1.25f;                              // the grip's half length
-    const float t = ImMax(2.0f, ImFloor((horizontal ? b.y - a.y : b.x - a.x) / 2)); // and its thickness
+    const float len = horizontal ? b.x - a.x : b.y - a.y;
+    const float t = ImMax(2.0f, ImFloor((horizontal ? b.y - a.y : b.x - a.x) / 2)); // the grip's thickness
+    const float half = ImMin(ImGui::GetFontSize() * 1.25f, len * 0.5f - t);          // and half its length
     if (horizontal) {
         const float y = ImFloor((a.y + b.y) * 0.5f) + 0.5f, cx = (a.x + b.x) * 0.5f;
         dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), line, 1.0f);
-        dl->AddRectFilled(ImVec2(cx - half, y - t / 2), ImVec2(cx + half, y + t / 2), knob, t / 2);
+        if (half >= t)
+            dl->AddRectFilled(ImVec2(cx - half, y - t / 2), ImVec2(cx + half, y + t / 2), knob, t / 2);
     } else {
         const float x = ImFloor((a.x + b.x) * 0.5f) + 0.5f, cy = (a.y + b.y) * 0.5f;
         dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), line, 1.0f);
-        dl->AddRectFilled(ImVec2(x - t / 2, cy - half), ImVec2(x + t / 2, cy + half), knob, t / 2);
+        if (half >= t)
+            dl->AddRectFilled(ImVec2(x - t / 2, cy - half), ImVec2(x + t / 2, cy + half), knob, t / 2);
     }
 }
 
+// whether ImGui is showing n's bar itself: hovered (within its hover padding) or dragged. The id is
+// the one DockNodeTreeUpdateSplitter gives it: "##Splitter" under the node's id, in its host window.
+static bool dock_bar_hot(ImGuiDockNode* n) {
+    ImGuiContext& g = *GImGui;
+    const ImGuiID id = ImHashStr("##Splitter", 0, n->HostWindow->GetID((int)n->ID));
+    return g.HoveredId == id || g.ActiveId == id;
+}
+
 // dock_grips draws a grip on every bar between two visible docked panels under `n`, into the
-// window the dockspace draws its bars in, which every panel and floating window covers — so a
-// grip shows in the gap between panels and never over one. Not over the bar the mouse is on:
-// ImGui highlights it.
+// window the dockspace draws its bars in. A floating window holding docked panels gets none: its
+// host is drawn later in the frame, after this.
 static void dock_grips(ImDrawList* dl, ImGuiDockNode* n) {
     if (n == nullptr || !n->IsSplitNode()) return;
     ImGuiDockNode* c0 = n->ChildNodes[0];
@@ -900,13 +903,18 @@ static void dock_grips(ImDrawList* dl, ImGuiDockNode* n) {
         const ImVec2 a = horizontal ? ImVec2(n->Pos.x, c0->Pos.y + c0->Size.y) : ImVec2(c0->Pos.x + c0->Size.x, n->Pos.y);
         const ImVec2 b = horizontal ? ImVec2(n->Pos.x + n->Size.x, c1->Pos.y) : ImVec2(c1->Pos.x, n->Pos.y + n->Size.y);
         const ImRect bar(a, b);
-        if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f && !bar.Contains(ImGui::GetIO().MousePos))
+        if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f && !dock_bar_hot(n))
             draw_grip(dl, a, b, horizontal);
     }
     dock_grips(dl, c0);
     dock_grips(dl, c1);
 }
 
+// ONE splitter body for both axes. The guarantee "neither pane can be squeezed out" is a
+// property of the WIDGET, not a discipline for call sites: max is floored at min here, because
+// the first horizontal call site re-derived the sibling's clamp and dropped exactly that floor
+// — a short pane then inverted the clamp, drove the stored size negative, and the caller's
+// "<= 0 means default" seed reset the user's dragged height every frame.
 static float splitter_axis(const char* id, float pos, float min_v, float max_v, bool horizontal) {
     if (max_v < min_v) max_v = min_v;
     ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0,0,0,0));
@@ -929,6 +937,9 @@ static float splitter_axis(const char* id, float pos, float min_v, float max_v, 
     return pos;
 }
 
+// A thin draggable divider between two side-by-side panes. Place it (with same_line) after the
+// left child_end and before the right child. Drag it to grow/shrink the left pane; returns the
+// new width, clamped to [min_w, max_w]. Its grip shows until it is hovered, then its highlight.
 float vgui_splitter_v(const char* id, float w, float min_w, float max_w) {
     return splitter_axis(id, w, min_w, max_w, false);
 }
