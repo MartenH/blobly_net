@@ -90,12 +90,19 @@ fn (mut app App) heard_snapshot(now_ms f64) {
 
 const heard_snap_ms = 250.0
 
-// heard_frame_locked notes a frame of `wire` the bus brought (not ours). Caller holds app.mu.
+// heard_frame_locked notes a frame of `wire` the bus brought (not ours): from the RX loop, or
+// once a refused send hands back an echo it had claimed (settle_echo_locked), which may be older
+// than what the node was last heard by. Caller holds app.mu.
 fn (mut app App) heard_frame_locked(wire string, f transport.CanFrame, t_ms f64) {
 	if f.rtr {
 		return
 	}
 	s := app.ear.frame(wire, f.id, f.extended) or { return }
+	if prev := app.heard[s.node] {
+		if prev.t_ms > t_ms {
+			return
+		}
+	}
 	app.heard[s.node] = Heard{
 		t_ms: t_ms
 		what: s.what

@@ -765,6 +765,7 @@ fn (mut app App) settle_echo_locked(rc wiretap.Reclaim, emit_rec u64) bool {
 				app.chans[row].rx_last = rc.t_ms
 			}
 			app.chans[row].rx_seen++
+			app.heard_frame_locked(dest, rc.frame, rc.t_ms)
 		}
 	}
 	return kept
