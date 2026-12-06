@@ -186,6 +186,14 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   by value (`transport.copied`) or reading it from its owner rather than through a local copy;
   `allocated_bytes` tests (`blobly/wiretap/bench_test.v`, `blobly/*/alloc_test.v`,
   `blobly/headless/send_alloc_test.v`) pin what is left in bytes.
+- 🟡 **A local that `chan.try_pop` writes into is moved to the heap (pin `26dcf9e`).**
+  `mut f := T{}` then `ch.try_pop(mut f)` makes V allocate `f` on the heap where it is declared,
+  one allocation of the element per call: the transform treats a struct local passed to a
+  `voidptr` parameter as escaping (callback userdata), and `try_pop`'s destination is one. A plain
+  `mut` argument, an explicit `voidptr(&f)` and `<-ch` stay on the stack, and `5f7d4d0` kept this
+  one there too. `transport.InprocBus.recv` pops into a field of the bus instead (`rx`), which
+  `blobly/transport/alloc_test.v` holds; the other `try_pop` sites (`lin`, `player/chunked.v`, the
+  Diagnostics panel's request queue) are not per-frame hot paths and keep their locals.
 - 🟢 **`spawn` could pass an `f64` argument as zero (pre-V3 compiler).** `spawn read_passes(path,
   specs, rows, t0, pos, ch)` delivered `pos` = 0.03 to the thread as 0.0, every time, with no
   warning (`-old-compiler`, #172). V3 delivers it intact (checked on `0535623` and master

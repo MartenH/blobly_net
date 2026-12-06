@@ -96,7 +96,7 @@ fn bridge_launch_wsl(distro string, ep BridgeEndpoint) ! {
 	args << bridge_launch_args(distro, ep)
 	params := args.map(win_quote(it)).join(' ')
 	// SW_HIDE = 0. A return above 32 is a launch; anything else is why not.
-	r := int(usize(C.ShellExecuteW(unsafe { nil }, 'open'.to_wide(), 'wsl.exe'.to_wide(),
+	r := int(uint(C.ShellExecuteW(unsafe { nil }, 'open'.to_wide(), 'wsl.exe'.to_wide(),
 		params.to_wide(), unsafe { nil }, 0)))
 	if r <= 32 {
 		return error('wsl.exe did not start (ShellExecute ${r}) — is WSL installed?')

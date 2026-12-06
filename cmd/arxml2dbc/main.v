@@ -438,7 +438,7 @@ fn unstage(staged [][]string) {
 fn write_all(fd i32, text string) ! {
 	mut off := 0
 	for off < text.len {
-		n := C.write(fd, unsafe { text.str + off }, usize(text.len - off))
+		n := C.write(fd, unsafe { text.str + off }, uint(text.len - off))
 		if n <= 0 {
 			return error('write failed after ${off} of ${text.len} bytes')
 		}

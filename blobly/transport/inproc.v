@@ -54,6 +54,9 @@ mut:
 	// Frames a sender dropped because THIS subscriber's queue was full -- the in-process bus's
 	// only loss, counted on the sender's thread and read on the subscriber's (#213).
 	dropped u64
+	// what recv pops into: the pinned V moves a local that `try_pop` writes into onto the heap,
+	// one allocation per frame (docs/known_issues.md)
+	rx CanFrame
 }
 
 // parse_inproc_iface recognises `inproc` or `inproc:NAME` (default name 'CAN').
@@ -174,12 +177,11 @@ pub fn (mut b InprocBus) recv(timeout_ms int) !CanFrame {
 		return frame
 	}
 	deadline := time.sys_mono_now() + u64(timeout_ms) * u64(time.millisecond)
-	mut frame := CanFrame{}
 	for {
-		match b.queue.try_pop(mut frame) {
+		match b.queue.try_pop(mut b.rx) {
 			.success {
 				b.ready.try_wait()
-				return frame
+				return b.rx
 			}
 			.closed {
 				return carrier_gone(inproc_closed)
