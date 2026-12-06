@@ -121,17 +121,17 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 	f.hw_domain = ''
 	f.placed_ns = 0
 	// UNDER the registry's read lock, and through try_push: a non-blocking push either lands
-	// the frame or reports the queue full, so nothing here can wait while holding the lock —
-	// which is what lets the fan-out skip the target list a send used to build first. That
+	// the frame or reports the queue full, so nothing here waits on a subscriber while holding
+	// the lock — which is what lets the fan-out skip the target list a send used to build first. That
 	// list, and the `select` per target it was walked with (V builds its case arrays per
 	// statement), were ~1.2 KB of garbage per frame, on the thread whose collections are the
 	// replay stutter (#299's follow-up). Same outcome per subscriber: delivered, or dropped and
 	// counted for the one that fell behind (codex round 10 on #231).
-	// The frame is queued for every subscriber, under the hub's lock, before any is woken for it,
-	// as a wire puts it in front of every node at once: a subscriber that takes it at once (a
-	// polling one, or one woken first) and answers cannot queue the answer for a third one ahead
-	// of the frame it answers. A post claims every frame queued since the last one, so a full
-	// queue is never posted for.
+	// The frame is queued for every subscriber under the hub's lock, as a wire puts it in front of
+	// every node at once: a subscriber that takes it at once and answers cannot queue the answer
+	// for a third one ahead of the frame it answers. So a send waits for another sender's pushes on
+	// the same hub, holding the registry's read lock. A post claims every frame queued since the
+	// last one, so a full queue is never posted for.
 	rlock inproc_reg {
 		if hub := inproc_reg.hubs[b.name] {
 			mut order := unsafe { hub.order }
@@ -147,6 +147,7 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 					stdatomic.add_u64(&t.dropped, 1)
 				}
 			}
+			order.unlock()
 			for s in hub.subs {
 				if s.id == b.id {
 					continue
@@ -156,7 +157,6 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 					t.ready.post()
 				}
 			}
-			order.unlock()
 		}
 	}
 }
