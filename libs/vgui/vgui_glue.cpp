@@ -1043,14 +1043,14 @@ void vgui_text_dim_wrapped(const char* s) {
 void vgui_text_wrapped(const char* s) { ImGui::TextWrapped("%s", s); }
 // --- a canvas: an area of the window drawn on in screen coordinates, taking the mouse ---
 // vgui_canvas reserves w x h at the cursor; out: its top-left on screen (0, 1), the mouse (2, 3),
-// hovered (4), clicked — pressed and released over it this frame (5).
+// hovered (4), pressed — the left button went down over it this frame, where the mouse is (5).
 void vgui_canvas(const char* id, float w, float h, float* out) {
     ImVec2 p = ImGui::GetCursorScreenPos();
-    bool clicked = ImGui::InvisibleButton(id, ImVec2(w > 1.0f ? w : 1.0f, h > 1.0f ? h : 1.0f));
+    ImGui::InvisibleButton(id, ImVec2(w > 1.0f ? w : 1.0f, h > 1.0f ? h : 1.0f));
     ImVec2 m = ImGui::GetIO().MousePos;
     out[0] = p.x; out[1] = p.y; out[2] = m.x; out[3] = m.y;
     out[4] = ImGui::IsItemHovered() ? 1.0f : 0.0f;
-    out[5] = clicked ? 1.0f : 0.0f;
+    out[5] = ImGui::IsItemClicked(ImGuiMouseButton_Left) ? 1.0f : 0.0f;
 }
 void vgui_dl_line(float x0, float y0, float x1, float y1, unsigned int col, float thick) {
     ImGui::GetWindowDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick);

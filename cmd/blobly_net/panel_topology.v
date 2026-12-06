@@ -9,7 +9,7 @@ const topo_someip = vgui.rgba(86, 156, 214, 255)
 const topo_err = vgui.rgba(205, 60, 60, 255)
 
 // draw_topology draws the loaded system as a diagram: its buses as bars, its nodes as boxes above
-// them with a dot on each bus a node is on. A click on a box selects that node below; the mouse
+// them with a dot on each bus a node is on. A press on a box selects that node below; the mouse
 // over a box or a bus says what it is.
 fn draw_topology(mut app App) {
 	sc := app.prefs.ui_scale
@@ -52,7 +52,8 @@ fn draw_topology(mut app App) {
 	rx, ry := c.mx - c.x, c.my - c.y
 	hover_node := if c.hovered { l.node_at(rx, ry) } else { -1 }
 	hover_bus := if c.hovered && hover_node < 0 { l.bus_at(rx, ry) } else { -1 }
-	if c.clicked && hover_node >= 0 {
+	// on the press, so the box chosen is the one the button went down on
+	if c.pressed && hover_node >= 0 {
 		app.sel_ecu = app.sys.nodes[hover_node].name
 		sel = hover_node
 	}

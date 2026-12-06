@@ -1031,7 +1031,7 @@ pub:
 	mx      f32 // the mouse on screen
 	my      f32
 	hovered bool
-	clicked bool // pressed and released over it this frame
+	pressed bool // the left button went down over it this frame, at (mx, my)
 }
 
 // canvas reserves w x h at the cursor as one item that takes the mouse.
@@ -1044,7 +1044,7 @@ pub fn canvas(id string, w f32, h f32) Canvas {
 		mx:      out[2]
 		my:      out[3]
 		hovered: out[4] != 0
-		clicked: out[5] != 0
+		pressed: out[5] != 0
 	}
 }
 
