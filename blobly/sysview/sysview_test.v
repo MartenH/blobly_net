@@ -199,4 +199,14 @@ fn test_a_node_declared_with_no_ecu_is_not_described_and_not_unreadable() {
 	os.rm(os.join_path(dir, 'nodes', 'sysnode.toml')) or {}
 	gone := load(path) or { panic(err) }
 	assert gone.nodes[0].unreadable()
+	// an `ecu` that is not a path is a mistake, not a declaration
+	for bad in ['7', '""'] {
+		os.write_file(path, os.read_file(path) or { panic(err) }.replace('ecu   = "nodes/sysnode.toml"',
+			'ecu   = ${bad}')) or { panic(err) }
+		wrong := load(path) or { panic(err) }
+		assert wrong.nodes[0].unreadable(), bad
+		assert wrong.errs.any(it.contains('sysnode: ecu is not a path')), '${wrong.errs}'
+		os.write_file(path, os.read_file(path) or { panic(err) }.replace('ecu   = ${bad}',
+			'ecu   = "nodes/sysnode.toml"')) or { panic(err) }
+	}
 }

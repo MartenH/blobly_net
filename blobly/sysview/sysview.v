@@ -253,9 +253,15 @@ pub fn load(path string) !System {
 				n.host = if hv is i64 { hv } else { -1 } // not an integer: refused as no host
 			}
 		}
-		// a node system.toml declares and nothing here builds: not described, and no failure
+		// a node system.toml declares and nothing here builds: not described, and no failure; an
+		// `ecu` that is not a path is a mistake, and said
 		if n.ecu == '' {
-			n.ecu_err = no_ecu
+			if 'ecu' in nm {
+				n.ecu_err = 'node ${n.name}: ecu is not a path'
+				sys.errs << n.ecu_err
+			} else {
+				n.ecu_err = no_ecu
+			}
 			sys.nodes << n
 			continue
 		}

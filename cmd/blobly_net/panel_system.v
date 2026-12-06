@@ -137,12 +137,18 @@ fn draw_system(mut app App) {
 		return
 	}
 
-	// load-time problems (unreadable DBCs etc.) stay visible as a count, folded so that a system
-	// of many buses does not push everything else down
+	// load-time problems (unreadable DBCs etc.) stay visible: open while they are few, a count
+	// folded when many, so that a system of many buses does not push everything else down
 	if app.sys.errs.len > 0 {
 		vgui.text_colored(205, 60, 60, '⚠')
 		vgui.same_line()
-		if vgui.tree_node('${app.sys.errs.len} problem(s) reading the system###sys_errs') {
+		what := '${plural(app.sys.errs.len, 'problem')} reading the system'
+		shown := if app.sys.errs.len <= 3 {
+			vgui.tree_node_open('${what}###sys_errs_few')
+		} else {
+			vgui.tree_node('${what}###sys_errs_many')
+		}
+		if shown {
 			for e in app.sys.errs {
 				vgui.text_colored(205, 60, 60, e)
 			}
