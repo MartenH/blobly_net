@@ -136,10 +136,11 @@ fn draw_topology(mut app App) {
 		app.topo_px = -1
 		app.topo_scroll_x, app.topo_scroll_y = 0, 0
 	} else if want > 0 {
-		app.topo_zoom(t.px, want, base, v.sx + v.w / 2, v.sy + v.h / 2, v)
+		app.topo_zoom(t, want, base, lh, sc, v.sx + v.w / 2, v.sy + v.h / 2, v)
 	}
 	mut zoomed := fit || want > 0
-	c := vgui.canvas('##topo_canvas', l.w, l.h)
+	// the whole view takes the wheel and a drag, the blank beside a small diagram too
+	c := vgui.canvas('##topo_canvas', max_f32(l.w, v.w), max_f32(l.h, v.h))
 	rx, ry := c.mx - c.x, c.my - c.y
 	hover_node := if c.hovered { l.node_at(rx, ry) } else { -1 }
 	hover_bus := if c.hovered && hover_node < 0 { l.bus_at(rx, ry) } else { -1 }
@@ -161,7 +162,8 @@ fn draw_topology(mut app App) {
 	panning := c.active && app.topo_pan
 	if panning {
 		vgui.set_cursor(.move)
-		if c.dx != 0 || c.dy != 0 {
+		// the press frame's movement came before the button went down
+		if !c.pressed && (c.dx != 0 || c.dy != 0) {
 			app.topo_scroll_x = max_f32(v.sx - c.dx, 0)
 			app.topo_scroll_y = max_f32(v.sy - c.dy, 0)
 		}
@@ -173,8 +175,8 @@ fn draw_topology(mut app App) {
 		steps := int(app.topo_wheel)
 		if steps != 0 {
 			app.topo_wheel -= f32(steps)
-			app.topo_zoom(t.px, toporule.zoom_step(t.px, steps, topo_min_px, topo_max_zoom * base),
-				base, rx, ry, v)
+			app.topo_zoom(t, toporule.zoom_step(t.px, steps, topo_min_px, topo_max_zoom * base),
+				base, lh, sc, rx, ry, v)
 			zoomed = true
 		}
 	}
@@ -304,14 +306,18 @@ fn topo_clamp(px int, base int) int {
 	}
 }
 
-// topo_zoom zooms the topology from text size `from` to `to` — chosen with the panel's text at
-// `base` — keeping the content at (ax, ay), canvas coordinates at `from`, where it is in the view.
-fn (mut app App) topo_zoom(from int, to int, base int, ax f32, ay f32, v vgui.View) {
-	r := f32(to) / f32(from)
+// topo_zoom zooms the topology from the layout `from` to text size `to` — chosen with the
+// panel's text at `base` — keeping the content at (ax, ay), canvas coordinates in `from`, where
+// it is in the view. The layout at `to` is measured, since text does not scale with its size.
+fn (mut app App) topo_zoom(from TopoLay, to int, base int, lh f32, sc f32, ax f32, ay f32, v vgui.View) {
 	app.topo_px = to
 	app.topo_base = base
-	app.topo_scroll_x = max_f32(ax * r - (ax - v.sx), 0)
-	app.topo_scroll_y = max_f32(ay * r - (ay - v.sy), 0)
+	if to == from.px {
+		return
+	}
+	nx, ny := from.l.carry(topo_lay(&app.sys, to, lh, sc).l, ax, ay)
+	app.topo_scroll_x = max_f32(nx - (ax - v.sx), 0)
+	app.topo_scroll_y = max_f32(ny - (ay - v.sy), 0)
 }
 
 fn max_f32(a f32, b f32) f32 {

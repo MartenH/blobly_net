@@ -238,3 +238,48 @@ fn test_a_zoom_step_moves_a_fifth_and_at_least_a_pixel() {
 	assert zoom_step(3, -3, 2, 64) == 2
 	assert zoom_step(60, 2, 2, 64) == 64
 }
+
+fn test_a_place_is_carried_to_another_size_by_what_both_share() {
+	buses, nodes := sample()
+	small := layout(buses, nodes, m)
+	// the same diagram at a larger size whose labels are not in proportion: text does not
+	// scale exactly with its size
+	k := f32(1.25)
+	big_m := Metrics{m.line_h * k, m.pad * k, m.gap * k, m.min_w * k, m.lgap * k}
+	big := layout(buses.map(Bus{it.name_w * k + 7, it.detail_w * k + 3}), nodes.map(Node{it.label_w * k + 11, it.buses}),
+		big_m)
+	// the middle of chassis's box is the middle of chassis's box
+	b, nb := small.boxes[4], big.boxes[4]
+	x, y := small.carry(big, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)
+	assert about(x, (nb.x0 + nb.x1) / 2)
+	assert about(y, (nb.y0 + nb.y1) / 2)
+	// a point on the tester's line is on the tester's line, in any band it crosses
+	for bus in 0 .. 3 {
+		lx, _ := small.carry(big, small.drops[2].x, small.bus_y[bus])
+		assert about(lx, big.drops[2].x)
+	}
+	// halfway along the label column is halfway along it; past the right edge, as far past it
+	gx, _ := small.carry(big, small.bar_x0 / 2, small.bus_y[1])
+	assert about(gx, big.bar_x0 / 2)
+	ex, _ := small.carry(big, small.w + 5, 0)
+	assert about(ex, big.w + 5)
+	// a box in the row of nodes on no bus, wide enough to reach under the columns
+	wide := Node{900, []int{}}
+	lone := layout(buses, [nodes[2], wide], m)
+	lone2 := layout(buses, [nodes[2], Node{1100, []int{}}], m)
+	lb, lb2 := lone.boxes[1], lone2.boxes[1]
+	assert lb.x1 > lone.drops[0].x
+	wx, _ := lone.carry(lone2, (lb.x0 + lb.x1) / 2, (lb.y0 + lb.y1) / 2)
+	assert about(wx, (lb2.x0 + lb2.x1) / 2)
+	rx, _ := lone.carry(lone2, (lb.x1 + lone.w) / 2, (lb.y0 + lb.y1) / 2)
+	assert about(rx, (lb2.x1 + lone2.w) / 2)
+	// and back again
+	bx, by := big.carry(small, x, y)
+	assert about(bx, (b.x0 + b.x1) / 2)
+	assert about(by, (b.y0 + b.y1) / 2)
+}
+
+fn about(a f32, b f32) bool {
+	d := a - b
+	return d < 0.01 && d > -0.01
+}

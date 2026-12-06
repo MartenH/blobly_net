@@ -65,6 +65,8 @@ pub struct Layout {
 pub:
 	w       f32
 	h       f32
+	row     []int  // per node index: the bus whose band it is in, the bus count for the row of
+	// nodes on no bus, -1 for a node in a column
 	column  []int  // per node index: its column, -1 for a node in a band or on no bus
 	boxes   []Rect // per node index
 	drops   []Drop // per node index
@@ -74,6 +76,7 @@ pub:
 	label_x f32    // where a bus's labels begin
 	line_h  f32    // a bus's name sits a line and lgap above its bar, its detail below
 	lgap    f32
+	pitch   f32    // from one band to the next
 }
 
 // buses_of is the drawn buses a node is on, each once, top to bottom.
@@ -108,6 +111,7 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	mut boxes := []Rect{len: nodes.len}
 	mut drops := []Drop{len: nodes.len}
 	mut column := []int{len: nodes.len, init: -1}
+	mut rows := []int{len: nodes.len, init: -1}
 	box_w := fn [m] (n Node) f32 {
 		return max_f(n.label_w + 2 * m.pad, m.min_w)
 	}
@@ -120,6 +124,7 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 			continue
 		}
 		row := if on[i].len == 1 { on[i][0] } else { buses.len }
+		rows[i] = row
 		y0 := if row < buses.len { f32(row) * pitch } else { none_y }
 		x := row_x[row]
 		w := box_w(n)
@@ -225,6 +230,7 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	return Layout{
 		w:       max_f(w, gutter) + m.pad
 		h:       h + m.pad
+		row:     rows
 		column:  column
 		boxes:   boxes
 		drops:   drops
@@ -234,7 +240,52 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 		label_x: label_x
 		line_h:  m.line_h
 		lgap:    m.lgap
+		pitch:   pitch
 	}
+}
+
+// carry is where (x, y) on this layout is on `to`, a layout of the same buses and nodes at
+// another size. Up and down the layout scales exactly; across it does not, since text does not
+// scale exactly with its size, so x is carried piecewise between the places both layouts share
+// along the band at y: the label column's edges, its boxes' edges, the columns' lines, the right
+// edge.
+pub fn (l Layout) carry(to Layout, x f32, y f32) (f32, f32) {
+	ny := if l.pitch > 0 { y * to.pitch / l.pitch } else { y * to.h / l.h }
+	mut band := if l.pitch > 0 { int(y / l.pitch) } else { 0 }
+	band = if band < 0 { 0 } else if band > l.bus_y.len { l.bus_y.len } else { band }
+	mut from := [f32(0), l.bar_x0]
+	mut onto := [f32(0), to.bar_x0]
+	for i, r in l.row {
+		if r == band {
+			from << l.boxes[i].x0
+			from << l.boxes[i].x1
+			onto << to.boxes[i].x0
+			onto << to.boxes[i].x1
+		}
+	}
+	// the columns left to right, a column's index being its place; their lines do not reach the
+	// row of nodes on no bus, whose boxes may lie under them
+	mut cols := 0
+	for c in l.column {
+		cols = if c + 1 > cols && band < l.bus_y.len { c + 1 } else { cols }
+	}
+	for c in 0 .. cols {
+		i := l.column.index(c)
+		from << l.drops[i].x
+		onto << to.drops[i].x
+	}
+	from << l.w
+	onto << to.w
+	if x >= from.last() {
+		return x - from.last() + onto.last(), ny
+	}
+	for j in 1 .. from.len {
+		if x <= from[j] && from[j] > from[j - 1] {
+			f := (x - from[j - 1]) / (from[j] - from[j - 1])
+			return onto[j - 1] + f * (onto[j] - onto[j - 1]), ny
+		}
+	}
+	return x, ny
 }
 
 // node_at is the node whose box holds (x, y), or -1.
