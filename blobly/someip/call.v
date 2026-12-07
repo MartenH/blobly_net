@@ -81,6 +81,13 @@ fn call_lent(mut l transport.UdpLend, to string, mut cli RpcClient, payload []u8
 	}
 	sw := time.new_stopwatch()
 	req := cli.send(payload, 0) or { return error('a request is already in flight') }
+	key := [request_key(cli.service, cli.method, cli.client_id, cli.session)]
+	l.hold(key) or {
+		return error('${err} (service 0x${cli.service:04X} method 0x${cli.method:04X} client 0x${cli.client_id:04X} session ${cli.session})')
+	}
+	defer {
+		l.let_go(key)
+	}
 	l.send(addr, req)!
 	for cli.state == .waiting {
 		left := i64(cli.timeout_us) - sw.elapsed().microseconds()
@@ -110,4 +117,10 @@ fn take_answer(mut cli RpcClient, data []u8, from string, sw time.StopWatch) {
 			return
 		}
 	}
+}
+
+// request_key is a request's identity as its answer carries it: service, method, client and
+// session (what RpcClient matches an answer by).
+fn request_key(service u16, method u16, client u16, session u16) u64 {
+	return u64(service) << 48 | u64(method) << 32 | u64(client) << 16 | u64(session)
 }

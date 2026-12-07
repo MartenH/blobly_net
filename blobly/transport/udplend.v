@@ -21,9 +21,11 @@ pub:
 	owner string // 'channel tel' — named when the lend is gone
 mut:
 	v6     bool // the bind's family: a destination is resolved in it
+	dual   bool // bound on `::`, which this V makes dual-stack: an IPv4 peer is IPv4-mapped
 	mu     &sync.Mutex = sync.new_mutex()
 	sock   &net.UdpConn = unsafe { nil }
 	taps   []&UdpTap
+	held   map[u64]bool // the answers exchanges through the loan await (hold)
 	closed bool
 }
 
@@ -54,6 +56,7 @@ pub fn new_udp_lend(owner string, canon string, sock &net.UdpConn) &UdpLend {
 	return &UdpLend{
 		owner: owner
 		v6:    v6
+		dual:  canon == '::'
 		sock:  unsafe { sock }
 	}
 }
@@ -71,14 +74,58 @@ pub fn lend_endpoint(canon string, port int, owner string, l &UdpLend) {
 	}
 }
 
-// resolve is `to` ("host:port") as an address of the lent socket's family.
+// resolve is `to` ("host:port") as an address of the lent socket's family; on a dual-stack
+// socket an IPv4 peer is its IPv4-mapped address, the form its answers arrive from.
 pub fn (l &UdpLend) resolve(to string) !net.Addr {
+	if l.dual {
+		if a := first_addr(to, .ip6) {
+			return a
+		}
+		v4 := first_addr(to, .ip) or { return error('resolve ${to}: ${err}') }
+		s := v4.str()
+		i := s.last_index(':') or { return error('resolve ${to}: no port in ${s}') }
+		return first_addr('[::ffff:${s[..i]}]:${s[i + 1..]}', .ip6)
+	}
 	fam := if l.v6 { net.AddrFamily.ip6 } else { net.AddrFamily.ip }
+	return first_addr(to, fam) or {
+		return error('${err} (${l.owner} listens on ${if l.v6 { 'IPv6' } else { 'IPv4' }})')
+	}
+}
+
+fn first_addr(to string, fam net.AddrFamily) !net.Addr {
 	addrs := net.resolve_addrs(to, fam, .udp) or { return error('resolve ${to}: ${err}') }
 	if addrs.len == 0 {
-		return error('${to} has no ${if l.v6 { 'IPv6' } else { 'IPv4' }} address (${l.owner} listens on ${if l.v6 { 'IPv6' } else { 'IPv4' }})')
+		return error('${to} has no ${if fam == .ip6 { 'IPv6' } else { 'IPv4' }} address')
 	}
 	return addrs[0]
+}
+
+// hold marks `keys` (the caller's identity of an answer, such as a SOME/IP request id) as awaited
+// through the loan, refusing them all when another exchange already awaits one: both would take
+// its answer. let_go ends the hold.
+pub fn (mut l UdpLend) hold(keys []u64) ! {
+	l.mu.lock()
+	defer {
+		l.mu.unlock()
+	}
+	for k in keys {
+		if k in l.held {
+			return error('another exchange through ${l.owner} awaits the same answer')
+		}
+	}
+	for k in keys {
+		l.held[k] = true
+	}
+}
+
+pub fn (mut l UdpLend) let_go(keys []u64) {
+	l.mu.lock()
+	defer {
+		l.mu.unlock()
+	}
+	for k in keys {
+		l.held.delete(k)
+	}
 }
 
 // send writes `data` to `to` from the lent socket. Taken under the lend's lock, so close cannot

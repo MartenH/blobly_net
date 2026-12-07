@@ -173,6 +173,21 @@ pub fn exchange(host string, port int, to string, datagrams [][]u8, window_ms in
 		if err is transport.ClaimHeld {
 			if err.lend != unsafe { nil } {
 				mut l := unsafe { err.lend }
+				// the requests among them await their answers, as a call through the loan does
+				mut keys := []u64{}
+				for d in datagrams {
+					msgs, _ := split(d)
+					for m in msgs {
+						if m.header.msg_type == mt_request {
+							keys << request_key(m.header.service, m.header.method, m.header.client,
+								m.header.session)
+						}
+					}
+				}
+				l.hold(keys)!
+				defer {
+					l.let_go(keys)
+				}
 				got = transport.udp_exchange_lent(mut l, to, datagrams, window_ms)!
 			} else {
 				return err

@@ -191,3 +191,75 @@ fn test_a_call_and_an_exchange_on_a_lent_port_go_through_its_listener() {
 	reader.wait()
 	sock.close() or {}
 }
+
+fn test_a_call_waiting_for_an_awaited_answer_is_refused() {
+	local := testports.someip.slot(2, 0)
+	canon := transport.claim_endpoint('', local, 'channel tel', .row, '')!
+	defer {
+		transport.release_endpoint(canon, local, 'channel tel')
+	}
+	mut sock := transport.listen_udp_shared(bind_addr(canon, local))!
+	defer {
+		sock.close() or {}
+	}
+	mut l := transport.new_udp_lend('channel tel', canon, sock)
+	transport.lend_endpoint(canon, local, 'channel tel', l)
+	key := [request_key(0x100, 0x1, 0x0E01, 5)]
+	l.hold(key)!
+	mut s := Sessions{}
+	m := Outgoing{
+		service: 0x100
+		method:  0x1
+		client:  0x0E01
+		session: 5
+	}
+	if _ := s.call_once(local, '127.0.0.1:1', m, 100, 'a script') {
+		assert false, 'two exchanges awaiting one answer'
+	} else {
+		assert err.msg().contains('awaits the same answer'), err.msg()
+	}
+	if _ := s.send_messages(local, '127.0.0.1:1', [Outgoing{
+		...m
+		session: 6
+	}, m], 10)
+	{
+		assert false, 'an exchange sent a request whose answer another awaits'
+	}
+	l.let_go(key)
+	s.send_messages(local, '127.0.0.1:1', [Outgoing{
+		...m
+		session: 7
+	}], 10)!
+	l.close()
+}
+
+fn test_a_dual_stack_loan_reaches_an_ipv4_node() {
+	local := testports.someip.slot(2, 0)
+	peer := testports.someip.slot(2, 1)
+	canon := transport.claim_endpoint('::', local, 'channel tel', .row, '')!
+	defer {
+		transport.release_endpoint(canon, local, 'channel tel')
+	}
+	mut sock := transport.listen_udp_shared(bind_addr(canon, local))!
+	mut l := transport.new_udp_lend('channel tel', canon, sock)
+	transport.lend_endpoint(canon, local, 'channel tel', l)
+	shared st := LentRow{}
+	reader := spawn lent_row_reader(mut sock, mut l, shared st)
+	echo := spawn echo_once(peer)
+	time.sleep(100 * time.millisecond)
+	mut s := Sessions{}
+	a := s.call_once(local, '127.0.0.1:${peer}', Outgoing{
+		service: 0x100
+		method:  0x1
+		payload: [u8(1), 2]
+	}, 1000, 'the eth shell')!
+	echo.wait()
+	assert !a.timed_out, 'the IPv4 node was not reached, or its answer not taken'
+	assert a.payload == [u8(2), 1]
+	l.close()
+	lock st {
+		st.stop = true
+	}
+	reader.wait()
+	sock.close() or {}
+}
