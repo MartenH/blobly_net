@@ -97,7 +97,19 @@ duplicate schema knowledge, so:
   node identities, and per-bus id allocation (DBC frames via candb + NM alive
   ids + diag pairs) with collision highlights. Read-only; no schema
   ownership; degrades gracefully on unreadable node files. Trace-manifest
-  rows and a drawn topology graph await the fill_rect binding;
+  rows and a drawn topology graph await the fill_rect binding.
+  While a run is going, each node's **last heard** is beside it: how long ago
+  the buses last carried something the model names that node for, and what —
+  a DBC frame whose one transmitter it is, its NM alive frame or diagnostic
+  response on a CAN row named after its bus, or a SOME/IP message from its
+  endpoint address on a `someip` row (`sysview.Ear`). Frames this run sends
+  never count, and a rest-bus node the run simulates says so instead. The node list
+  notes a node quiet for more than two seconds, or never heard; a node nothing
+  the project reads would name says that. It states a fact and judges no
+  silence, as `last RX` on the Buses panel does. Under WSL, inbound UDP that
+  no traffic from the PC opened is dropped by Windows, so a `someip` row there
+  hears a board's cyclic events only once a Hyper-V firewall rule lets that
+  port in;
 - **wizards second**: "add a signal/frame" generators that emit
   correctly-shaped TOML blocks to append — mutations that never rewrite the
   file, so comments survive and diffs stay clean;

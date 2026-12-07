@@ -1115,6 +1115,8 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 			// as anything on this host kept transmitting into it.
 			a.chans[ci].rx_last = t_ms
 			a.chans[ci].rx_seen++
+			// and the node the model names for it (System panel)
+			a.heard_frame_locked(want_dest, f, t_ms)
 		}
 		a.mu.unlock()
 		now := time.ticks()
@@ -2013,6 +2015,10 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		if a.recording && !said_rec && cap.messages.len > 0 {
 			a.log_append_locked('${chname}: SOME/IP messages are shown in the trace but NOT recorded — a recording holds CAN frames')
 			said_rec = true
+		}
+		// the node it came from, by its source address (System panel); paused or not, as on CAN
+		if cap.messages.len > 0 {
+			a.heard_datagram_locked(cap.messages[0].from, chname, t_ms)
 		}
 		if !a.paused {
 			for m in cap.messages {

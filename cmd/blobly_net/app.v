@@ -282,6 +282,17 @@ mut:
 	nm_rec     map[string]&nm.Tracker
 	nm_rec_end f64
 	nm_cfg_at  f64 // when the stopped panel last re-read the configuration (host ms)
+	// Which node each frame or datagram came from (heard.v): `ear` published at Start from the
+	// model the run is described by, `heard` each node's last one this run (host ms), fed by the
+	// RX loops under app.mu and read by the System panel.
+	ear   sysview.Ear
+	heard map[string]Heard
+	// the System panel's copy of them and of the simulated nodes, and when it was taken (host
+	// ms, -1 to take it at the next frame)
+	heard_snap  map[string]Heard
+	heard_known map[string]bool
+	heard_sim   map[string]bool
+	heard_at    f64 = -1
 	// the panel's views, rebuilt a few times a second (draw_nm), and when (host ms)
 	nm_views     []NmSection
 	nm_view_note string
