@@ -1732,7 +1732,8 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 // socket binds the manifest peer\'s PORT: the board\'s static source filter
 // accepts only its configured peer endpoint, and the WSL->LAN NAT path
 // preserves a bound source port (the emb#158 bench recipe). Single-flight
-// via the same shell_busy latch as the CAN worker.
+// via the same shell_busy latch as the CAN worker. A SOME/IP row of the run listening on that
+// port carries the call: its socket sends, its stream answers (someip.call).
 fn shell_worker_eth(app &App, line string, target string, sip telem.SomeipIdent, method u16) {
 	mut a := unsafe { app }
 	a.mu.lock()
@@ -1976,6 +1977,10 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	}
 	a.mu.unlock()
 	vgui.wake()
+	// the socket lent to an exchange that must leave from this port (the eth shell, a script's
+	// someip.call / someip.send): it sends from here and hears its answer in this stream
+	mut lend := transport.new_udp_lend(owner, canon, sock)
+	transport.lend_endpoint(canon, port, owner, lend)
 	// Datagrams that were not SOME/IP to the end — empty, truncated, a bad Length — counted and
 	// narrated when the count changes, once a second at most: a fact about the wire the operator
 	// should see, not a row per fault.
@@ -2003,6 +2008,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		if a.run_gen != gen {
 			break
 		}
+		lend.deliver(d)
 		t_ms := a.since_ms()
 		mut cap := someip.Capture{}
 		cap.ingest(d)
@@ -2075,6 +2081,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 			vgui.wake()
 		}
 	}
+	lend.close()
 	sock.close() or {}
 	a.mu.lock()
 	// THE LAST COUNT, before anything else. Malformed datagrams make no trace row and are held

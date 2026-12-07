@@ -11,10 +11,21 @@ import blobly.transport
 // deadline); an error is only for what kept the request from going out. The GUI's eth shell and
 // Lua's someip.call both go through here, so correlation, the drain, the version check and the
 // sender filter have one home. The session `cli` used stays burned in `cli.session` either way.
+// A port a listener of this process reads and lends (a GUI SOME/IP row, transport/udplend.v) is
+// used through that listener: the request leaves from its socket and the answer is taken from
+// its stream.
 pub fn call(port int, to string, mut cli RpcClient, payload []u8, owner string) ! {
 	// claimed like every other listener in this process: two sockets on one UDP port split the
 	// answers between them (transport/udpclaims.v)
-	canon := transport.claim_endpoint('', port, owner, .tool, '')!
+	canon := transport.claim_endpoint('', port, owner, .tool, '') or {
+		if err is transport.ClaimHeld {
+			if err.lend != unsafe { nil } {
+				mut l := unsafe { err.lend }
+				return call_lent(mut l, to, mut cli, payload)
+			}
+		}
+		return err
+	}
 	defer {
 		transport.release_endpoint(canon, port, owner)
 	}
@@ -53,16 +64,50 @@ pub fn call(port int, to string, mut cli RpcClient, payload []u8, owner string) 
 		// the deadline first: a reply read after it (a wake-up that overshot) does not count
 		cli.poll(u64(sw.elapsed().microseconds()))
 		if cli.state == .waiting && from.str() == want {
-			// a datagram may pack several messages (vsomeip does under load): any may be ours
-			msgs, _ := split(buf[..n])
-			for msg in msgs {
-				if cli.on_message(msg) {
-					cli.result.from = from.str()
-					cli.result.at_us = u64(sw.elapsed().microseconds())
-					break
-				}
-			}
+			take_answer(mut cli, buf[..n], want, sw)
 		}
 		cli.poll(u64(sw.elapsed().microseconds()))
+	}
+}
+
+// call_lent is call through a lent listener: the request from its socket, the answer from its
+// stream, only `to` heard.
+fn call_lent(mut l transport.UdpLend, to string, mut cli RpcClient, payload []u8) ! {
+	addr := l.resolve(to)!
+	want := addr.str()
+	mut tap := l.tap(want)!
+	defer {
+		l.untap(tap)
+	}
+	sw := time.new_stopwatch()
+	req := cli.send(payload, 0) or { return error('a request is already in flight') }
+	l.send(addr, req)!
+	for cli.state == .waiting {
+		left := i64(cli.timeout_us) - sw.elapsed().microseconds()
+		d := tap.take(time.Duration(if left > 1000 { left } else { 1000 }) * time.microsecond) or {
+			cli.poll(u64(sw.elapsed().microseconds()))
+			if cli.state == .waiting && tap.closed() {
+				return error('${l.owner} stopped listening before the answer')
+			}
+			continue
+		}
+		cli.poll(u64(sw.elapsed().microseconds()))
+		if cli.state == .waiting {
+			take_answer(mut cli, d.data, want, sw)
+		}
+		cli.poll(u64(sw.elapsed().microseconds()))
+	}
+}
+
+// take_answer offers each message of a datagram from `from` to `cli`; a datagram may pack several
+// (vsomeip does under load), and any may be the answer.
+fn take_answer(mut cli RpcClient, data []u8, from string, sw time.StopWatch) {
+	msgs, _ := split(data)
+	for msg in msgs {
+		if cli.on_message(msg) {
+			cli.result.from = from
+			cli.result.at_us = u64(sw.elapsed().microseconds())
+			return
+		}
 	}
 }
