@@ -1,6 +1,7 @@
 module main
 
 import cyclerule
+import tracecolor
 import blobly.transport
 import blobly.candb
 import blobly.j1939
@@ -131,7 +132,7 @@ fn draw_trace(mut app App, rows []TraceRow, gcount map[string]u64, rx u64) {
 	}
 	trace_capture_chips(mut app)
 	if app.chans.len > 1 {
-		app.trace_bus = bus_chips(app.chans, app.trace_bus, 't')
+		app.trace_bus = app.bus_chips(app.chans, app.trace_bus, 't')
 	}
 	brows := app.filter_bus(rows, app.trace_bus)
 	filt := vgui.buf_str(app.trace_filter_buf).to_lower()
@@ -140,7 +141,7 @@ fn draw_trace(mut app App, rows []TraceRow, gcount map[string]u64, rx u64) {
 		draw_trace_grouped(mut app, brows, gcount, filt)
 	} else {
 		vgui.separator_text('frames (newest first)')
-		draw_trace_all('trace9', brows, filt)
+		app.draw_trace_all('trace9', brows, filt)
 	}
 	vgui.end()
 }
@@ -178,7 +179,7 @@ fn draw_ftrace(mut app App, rows []TraceRow, gcount map[string]u64) {
 		}
 	}
 	if app.chans.len > 1 {
-		app.ftrace_bus = bus_chips(app.chans, app.ftrace_bus, 'f')
+		app.ftrace_bus = app.bus_chips(app.chans, app.ftrace_bus, 'f')
 	}
 	vgui.separator()
 	if app.fwatch.len == 0 {
@@ -198,15 +199,15 @@ fn draw_ftrace(mut app App, rows []TraceRow, gcount map[string]u64) {
 	if app.trace_grouped2 {
 		draw_trace_grouped(mut app, frows, gcount, filt)
 	} else {
-		draw_trace_all('ftrace9', frows, filt)
+		app.draw_trace_all('ftrace9', frows, filt)
 	}
 	vgui.end()
 }
 
 // bus_chips renders "show: [All] [bus…]" toggle-chips from the configured buses (labelled
-// network/name when a network label is set) and returns the selected bus name ('' = all).
-// `key` disambiguates the two Trace panels' widget ids.
-fn bus_chips(chans []Chan, cur string, key string) string {
+// network/name when a network label is set, each after its colour) and returns the selected bus
+// name ('' = all). `key` disambiguates the two Trace panels' widget ids.
+fn (app &App) bus_chips(chans []Chan, cur string, key string) string {
 	mut sel := cur
 	vgui.text('show:')
 	vgui.same_line()
@@ -216,6 +217,7 @@ fn bus_chips(chans []Chan, cur string, key string) string {
 	for c in chans {
 		label := if c.network != '' { '${c.network}/${c.name}' } else { c.name }
 		vgui.same_line()
+		app.bus_swatch(c.name, true)
 		if vgui.toggle_button('${label}##bc${key}_${c.name}', cur == c.name, 0) {
 			sel = if cur == c.name { '' } else { c.name }
 		}
@@ -290,8 +292,9 @@ fn idstr(id u32, ext bool) string {
 // How many payload bytes a trace cell shows before it says how many more there are. A frame is
 // at most 64 bytes and is always shown whole; a rejoined J1939 transport-protocol message is up
 // to 1785, and a row that wide is a table nobody can read (and, in the grouped view, 1785 text
-// widgets per repaint for one row). The filter searches the same bytes the cell shows.
-const trace_data_shown = 64
+// widgets per repaint for one row). The filter searches the same bytes the cell shows, and the
+// grouped view highlights a change in any of them (tracecolor.Changes).
+const trace_data_shown = tracecolor.width
 
 // hex_shown is hex() over the first trace_data_shown bytes, saying what it left out.
 fn hex_shown(b []u8) string {
@@ -437,9 +440,9 @@ fn verdict_mark(refused bool, missed bool) string {
 	return if missed { '!' } else { '' }
 }
 
-fn draw_trace_all(id string, rows []TraceRow, filt string) {
-	// see gtrace11 below: a changed default width needs a changed table id, or imgui.ini wins
-	if vgui.table_begin(id + '2', 9) {
+fn (app &App) draw_trace_all(id string, rows []TraceRow, filt string) {
+	// see gtrace12 below: a changed default width needs a changed table id, or imgui.ini wins
+	if vgui.table_begin(id + '3', 9) {
 		// Column order follows the layout every CAN tool's summary view has taught people to
 		// read: index and time lead, then where (ch) and what (id/name), then the frame's shape.
 		vgui.table_setup_col('idx', 60)
@@ -447,7 +450,7 @@ fn draw_trace_all(id string, rows []TraceRow, filt string) {
 		// that all read alike; the clock behind t_ms is ns-resolution now, so the decimals are
 		// real, and seconds is the unit candump readers already think in.
 		vgui.table_setup_col('t (s)', 100)
-		vgui.table_setup_col('ch', 52)
+		vgui.table_setup_col('ch', 66) // its colour and its name
 		vgui.table_setup_col('id', 82)
 		// 235, not 150: the widest real reading is an ADDRESSED group's, `PGN 0xEA00 DA 0x03
 		// SA 0x00`, and the old width cut it
@@ -472,8 +475,9 @@ fn draw_trace_all(id string, rows []TraceRow, filt string) {
 			}
 			shown++
 			vgui.table_row()
+			origin_wash(r.origin)
 			trace_idx_t_cells(r)
-			vgui.table_cell(r.ch)
+			app.bus_cell(r.ch)
 			vgui.table_cell(idstr_row(r.id, r.ext, r.someip, r.lin))
 			// A violation is appended to the NAME rather than given a column: it is rare, and
 			// a permanently-empty column costs width on every row for the frames that are fine.
@@ -540,6 +544,33 @@ mut:
 	refused bool
 	last    TraceRow // newest frame of this group in the window
 	prev    TraceRow // the frame before `last` (empty data if only one seen) — for byte-delta dim
+	chg     int      // its change times' place in App.gchg — the data column's highlight
+}
+
+// take adds row `r` to the group, and the bytes it changed to `chg`.
+fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes) {
+	if r.missed {
+		g.missed = true
+	}
+	if r.refused {
+		g.refused = true
+		// the verdict folds in, the METRICS do not: a refused frame was never on the
+		// wire, and counting it into count/cycle showed a bus-off group still cycling
+		// while the header said TX 0 (codex #143 r2). last/prev stay too — the
+		// newest-data cells must show what the wire carried, not what it refused.
+		return
+	}
+	if g.count > 0 {
+		g.prev = g.last // slide the previous-frame window forward
+	}
+	// only ACCEPTED frames feed the cycle (the refused ones returned above): a group
+	// whose oldest retained row was refused otherwise carried the whole bus-off interval
+	// in its span, overstating the cycle long after recovery (codex #143 r3)
+	new_run := g.count > 0 && (g.last.run != r.run || g.last.imported != r.imported)
+	g.cyc = cyclerule.step(g.cyc, r.t_ms, new_run)
+	chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
+	g.count++
+	g.last = r
 }
 
 // gkey is the stable per-group identity used for both the grouped-view rows and the
@@ -650,12 +681,13 @@ const gcol_name = 3
 const gcol_data = 7
 
 fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt string) {
-	// The aggregate is app.gagg, cleared and refilled. map.clear() keeps the key and value
-	// storage but resets the hash index to its initial size, so a repaint regrows the index —
-	// measured at ~40 KB a repaint at 400 groups, ~1 MB/s — where a fresh map per frame was
-	// ~1 MB a frame. The rest of it (the ~400-byte value copied out and back per row, the
-	// string hashing) is the per-group index the ROADMAP names as the deeper change.
-	app.gagg.clear()
+	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
+	// added to in place. map.clear() keeps the key and value storage but resets the hash index
+	// to its initial size, so a repaint regrows the index — measured at ~40 KB a repaint at 400
+	// groups, ~1 MB/s — where a fresh map per frame was ~1 MB a frame.
+	app.gidx.clear()
+	app.ggroups.clear()
+	app.gchg.clear()
 	// The run boundary is row IDENTITY, not a stamp: every row carries the measurement it
 	// was pushed into (TraceRow.run — the base Start, Clear and Load each move, frozen at
 	// push, because the live base remembers only the newest boundary and a group silent
@@ -671,8 +703,11 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
 		// two rows, not one row with a count that quietly adds them together.
 		k := r.gkey()
-		mut g := app.gagg[k] or {
-			GAgg{
+		mut gi := app.gidx[k] or { -1 }
+		if gi < 0 {
+			gi = app.ggroups.len
+			app.gidx[k] = gi
+			app.ggroups << GAgg{
 				key:    k // the map key, not a second gkey() call: the comparator leans on them being one string
 				origin: r.origin
 				ch:     r.ch
@@ -691,36 +726,14 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 				tp:     r.tp
 				wire:   r.wire
 				last:   r
+				chg:    gi
 			}
+			app.gchg << tracecolor.Changes{}
 		}
-		if r.missed {
-			g.missed = true
-		}
-		if r.refused {
-			g.refused = true
-			// the verdict folds in, the METRICS do not: a refused frame was never on the
-			// wire, and counting it into count/cycle showed a bus-off group still cycling
-			// while the header said TX 0 (codex #143 r2). last/prev stay too — the
-			// newest-data cells must show what the wire carried, not what it refused.
-			app.gagg[k] = g
-			continue
-		}
-		if g.count > 0 {
-			g.prev = g.last // slide the previous-frame window forward
-		}
-		// only ACCEPTED frames feed the cycle (the refused ones `continue`d above): a group
-		// whose oldest retained row was refused otherwise carried the whole bus-off interval
-		// in its span, overstating the cycle long after recovery (codex #143 r3)
-		new_run := g.count > 0 && (g.last.run != r.run || g.last.imported != r.imported)
-		g.cyc = cyclerule.step(g.cyc, r.t_ms, new_run)
-		g.count++
-		g.last = r
-		app.gagg[k] = g
+		app.ggroups[gi].take(r, mut app.gchg[gi])
 	}
-	app.ggroups.clear()
-	for _, g in app.gagg {
-		app.ggroups << g
-	}
+	// of the whole capture, not of the rows shown: a filter must not change how old a change is
+	clock := app.trace_clock(app.snap_rows)
 	app.ggroups.sort_with_compare(fn (a &GAgg, b &GAgg) int {
 		if a.id != b.id {
 			return if a.id < b.id { -1 } else { 1 }
@@ -797,11 +810,14 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		}
 		return 0
 	})
-	// gtrace11, not gtrace10: ImGui persists column widths per TABLE ID, so a build that has
-	// run before restores the widths saved under the old one and ignores the new default — the
-	// narrow name column stays narrow for exactly the users who already have the problem
+	// gtrace12, not gtrace11: ImGui persists column widths per TABLE ID, so a build that has
+	// run before restores the widths saved under the old one and ignores the new default — a
+	// widened column stays narrow for exactly the users who already have the narrow one
 	// (codex). A new id starts clean; the old entry is orphaned, not misapplied.
-	if vgui.table_begin('gtrace11', 10) {
+	mut fading := false
+	text := vgui.style_color(.text)
+	dim := vgui.style_color(.text_dim)
+	if vgui.table_begin('gtrace12', 10) {
 		// idx and t lead, as in the chronological view and in every summary view readers come
 		// from; the tree (expand) widget rides on the id/name column, wherever that column is.
 		// (Table id carries the column count: imgui persists per-column widths BY INDEX under
@@ -809,7 +825,7 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		// these 10 columns. A new id starts clean; the old entry is orphaned, not misapplied.)
 		vgui.table_setup_col('idx', 60)
 		vgui.table_setup_col('t (s)', 100)
-		vgui.table_setup_col('ch', 52)
+		vgui.table_setup_col('ch', 66) // its colour and its name
 		vgui.table_setup_col('id / name', 345) // see the flat view's `name`: a J1939 reading is longer
 		vgui.table_setup_col('origin', 64)
 		vgui.table_setup_col('len', 34)
@@ -828,10 +844,11 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 			// transposed pair forks the tree id from the count lookup with no error anywhere.
 			k := r.gkey()
 			vgui.table_row()
+			origin_wash(g.origin)
 			// idx and t are the NEWEST frame's — the same one the data column shows — so the
 			// row reads as one frame plus its history, not as fields from different frames.
 			trace_idx_t_cells(r)
-			vgui.table_cell(g.ch)
+			app.bus_cell(g.ch)
 			vgui.table_next_col()
 			// ### keys the tree id on identity only, so the live label / sort don't reset it.
 			name_now := trace_name_refused(r, g.refused)
@@ -885,12 +902,17 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 			// ones that changed (conventional change highlight). Compared against the actual prior
 			// frame in the trace buffer — not the last-rendered payload — so the delta is correct
 			// regardless of repaint timing (a byte that flips and flips back between repaints still
-			// shows against the real previous frame).
+			// shows against the real previous frame). Over that, a byte that changed in the last
+			// second is in the change colour, fading out (tracecolor).
 			vgui.table_next_col()
 			// payload only: the flags column carries RTR and the FD/BRS kind now, and an RTR
 			// frame has no payload to show
 			if !r.rtr {
 				prev := g.prev.data
+				now := clock.now(r.imported)
+				chg := &app.gchg[g.chg]
+				// a recording's rows fade against a clock that stands still
+				animated := clock.live && !r.imported
 				for i, b in r.data {
 					if i > 0 {
 						vgui.same_line()
@@ -902,11 +924,12 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 						break
 					}
 					tok := hex2[b]
-					if i >= prev.len || prev[i] != b {
-						vgui.text(tok) // changed → normal colour
-					} else {
-						vgui.text_dim(tok) // unchanged → dimmed
+					base := if i >= prev.len || prev[i] != b { text } else { dim }
+					wt := chg.weight(i, now)
+					if wt > 0 && animated {
+						fading = true
 					}
+					vgui.text_in(tracecolor.mix(base, tracecolor.change, wt), tok)
 				}
 				// THE SAME MARKER THE CHRONOLOGICAL VIEW SHOWS, and this is the DEFAULT view:
 				// without it the bytes read as the whole message, and the missing tail is only
@@ -993,5 +1016,9 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 			}
 		}
 		vgui.table_end()
+	}
+	// a highlight fading on the live clock is redrawn as it fades, not at the idle rate
+	if fading {
+		vgui.keep_busy()
 	}
 }
