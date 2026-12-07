@@ -152,24 +152,47 @@ pub fn udp_exchange_many(addr string, tos []net.Addr, out [][]u8, window_ms int)
 	return udp_window_on(mut c, window_ms)
 }
 
+// Window is one listening window's clock. MONOTONIC: a wall-clock deadline moves under NTP or a
+// VM time correction, and either ends the window early or stretches the next read timeout far
+// past it.
+struct Window {
+	start    i64
+	deadline i64
+}
+
+fn window_of(window_ms int) Window {
+	start := time.ticks()
+	return Window{
+		start:    start
+		deadline: start + i64(window_ms)
+	}
+}
+
+// left is the milliseconds the window has still to run, 0 or less once it has ended.
+fn (w Window) left() i64 {
+	return w.deadline - time.ticks()
+}
+
+// stamped is `d` with its time in the window.
+fn (w Window) stamped(d Datagram) Datagram {
+	return Datagram{
+		...d
+		at_ms: time.ticks() - w.start
+	}
+}
+
 // udp_window_on reads from an already-bound socket until the deadline.
 fn udp_window_on(mut c net.UdpConn, window_ms int) []Datagram {
 	mut out := []Datagram{}
-	// MONOTONIC: a wall-clock deadline moves under NTP or a VM time correction, and either ends
-	// the window early or stretches the next read timeout far past it.
-	start := time.ticks()
-	deadline := start + i64(window_ms)
+	w := window_of(window_ms)
 	mut buf := []u8{len: 65535}
 	for {
-		left := deadline - time.ticks()
+		left := w.left()
 		if left <= 0 {
 			break
 		}
 		d := udp_read_into(mut c, int(left), mut buf) or { continue }
-		out << Datagram{
-			...d
-			at_ms: time.ticks() - start
-		}
+		out << w.stamped(d)
 	}
 	return out
 }

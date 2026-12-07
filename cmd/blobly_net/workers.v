@@ -1957,6 +1957,10 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		someip_row_failed(mut a, ci, iface, gen, '${chname}: ${err}')
 		return
 	}
+	// the socket lent to an exchange that must leave from this port (the eth shell, a script's
+	// someip.call / someip.send): it sends from here and hears its answer in this stream
+	mut lend := transport.new_udp_lend(owner, canon, sock)
+	transport.lend_endpoint(canon, port, owner, lend)
 	a.mu.lock()
 	// `a.running` TOO, not only the row and the generation. Stop does not advance `run_gen`, so
 	// a worker that bound just as Stop ran would still pass the ownership check and set
@@ -1966,6 +1970,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	// The result is a green row with no listener behind it, for the life of the run.
 	if !a.running || !a.row_is_mine_locked(ci, iface, gen) {
 		a.mu.unlock() // see above: the predicate also guards the INDEX
+		lend.close()
 		sock.close() or {}
 		return
 	}
@@ -1977,10 +1982,6 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	}
 	a.mu.unlock()
 	vgui.wake()
-	// the socket lent to an exchange that must leave from this port (the eth shell, a script's
-	// someip.call / someip.send): it sends from here and hears its answer in this stream
-	mut lend := transport.new_udp_lend(owner, canon, sock)
-	transport.lend_endpoint(canon, port, owner, lend)
 	// Datagrams that were not SOME/IP to the end — empty, truncated, a bad Length — counted and
 	// narrated when the count changes, once a second at most: a fact about the wire the operator
 	// should see, not a row per fault.
@@ -2083,6 +2084,8 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	}
 	lend.close()
 	sock.close() or {}
+	// the port free at once for an exchange that would otherwise find the loan ended
+	transport.release_endpoint(canon, port, owner)
 	a.mu.lock()
 	// THE LAST COUNT, before anything else. Malformed datagrams make no trace row and are held
 	// nowhere else, so any that arrived inside the one-second throttle before the run stopped

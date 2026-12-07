@@ -209,7 +209,8 @@ pub fn (mut t UdpTap) closed() bool {
 }
 
 // udp_exchange_lent is udp_exchange through a lent socket: each of `out` sent to `to` from it,
-// then everything it reads for `window_ms`. The loan ending inside the window is an error, since
+// then everything it reads for `window_ms` — all the port carries, the listener's multicast group
+// and another exchange's answers included. The loan ending inside the window is an error, since
 // what the window heard is then not all the port carried.
 pub fn udp_exchange_lent(mut l UdpLend, to string, out [][]u8, window_ms int) ![]Datagram {
 	dst := l.resolve(to)!
@@ -221,10 +222,9 @@ pub fn udp_exchange_lent(mut l UdpLend, to string, out [][]u8, window_ms int) ![
 		l.send(dst, d)!
 	}
 	mut got := []Datagram{}
-	start := time.ticks()
-	deadline := start + i64(window_ms)
+	w := window_of(window_ms)
 	for {
-		left := deadline - time.ticks()
+		left := w.left()
 		if left <= 0 {
 			break
 		}
@@ -234,10 +234,7 @@ pub fn udp_exchange_lent(mut l UdpLend, to string, out [][]u8, window_ms int) ![
 			}
 			continue
 		}
-		got << Datagram{
-			...d
-			at_ms: time.ticks() - start
-		}
+		got << w.stamped(d)
 	}
 	return got
 }
