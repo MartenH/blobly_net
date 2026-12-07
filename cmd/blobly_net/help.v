@@ -76,8 +76,9 @@ for it.
 
 - **The colour of a bus** is the square beside its name: in the `ch` column of the trace and
   its **show:** chips, and on its Buses row; in the topology of the System panel it is the bar of
-  the bus. The first three buses of the project have one each; a bus past them, or one the
-  project does not name, has an empty square (and a grey bar).
+  the bus. The first three buses of the project have one each, enabled or not, so ticking a bus
+  moves no colour; a bus past them, or one the project does not name, has an empty square (and a
+  grey bar).
 - **A changed byte** (grouped view) is drawn in amber, fading over a second. A byte that differs
   from the frame before stays bright, one that does not is dim. Paused, stopped or viewing a
   recording, the highlight holds where it was.

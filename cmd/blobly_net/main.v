@@ -472,7 +472,7 @@ fn main() {
 		app.snap_chans << app.chans
 		app.bus_order.clear()
 		for c in app.chans {
-			if c.kind != .doip {
+			if c.kind.traced() {
 				app.bus_order << c.name
 			}
 		}

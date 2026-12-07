@@ -292,8 +292,9 @@ fn idstr(id u32, ext bool) string {
 // How many payload bytes a trace cell shows before it says how many more there are. A frame is
 // at most 64 bytes and is always shown whole; a rejoined J1939 transport-protocol message is up
 // to 1785, and a row that wide is a table nobody can read (and, in the grouped view, 1785 text
-// widgets per repaint for one row). The filter searches the same bytes the cell shows.
-const trace_data_shown = 64
+// widgets per repaint for one row). The filter searches the same bytes the cell shows, and the
+// grouped view highlights a change in any of them (tracecolor.Changes).
+const trace_data_shown = tracecolor.width
 
 // hex_shown is hex() over the first trace_data_shown bytes, saying what it left out.
 fn hex_shown(b []u8) string {
@@ -543,11 +544,11 @@ mut:
 	refused bool
 	last    TraceRow // newest frame of this group in the window
 	prev    TraceRow // the frame before `last` (empty data if only one seen) — for byte-delta dim
-	chg     tracecolor.Changes // when each shown byte last changed — the data column's highlight
+	chg     int      // its change times' place in App.gchg — the data column's highlight
 }
 
-// take adds row `r` to the group.
-fn (mut g GAgg) take(r TraceRow) {
+// take adds row `r` to the group, and the bytes it changed to `chg`.
+fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes) {
 	if r.missed {
 		g.missed = true
 	}
@@ -567,7 +568,7 @@ fn (mut g GAgg) take(r TraceRow) {
 	// in its span, overstating the cycle long after recovery (codex #143 r3)
 	new_run := g.count > 0 && (g.last.run != r.run || g.last.imported != r.imported)
 	g.cyc = cyclerule.step(g.cyc, r.t_ms, new_run)
-	g.chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
+	chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
 	g.count++
 	g.last = r
 }
@@ -686,6 +687,7 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 	// groups, ~1 MB/s — where a fresh map per frame was ~1 MB a frame.
 	app.gidx.clear()
 	app.ggroups.clear()
+	app.gchg.clear()
 	// the newest row on each clock, for the change highlight (TraceClock)
 	mut newest_live := f64(0)
 	mut newest_imported := f64(0)
@@ -734,9 +736,11 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 				tp:     r.tp
 				wire:   r.wire
 				last:   r
+				chg:    gi
 			}
+			app.gchg << tracecolor.Changes{}
 		}
-		app.ggroups[gi].take(r)
+		app.ggroups[gi].take(r, mut app.gchg[gi])
 	}
 	clock := TraceClock{
 		live:            app.running && !app.paused
@@ -920,6 +924,9 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 			if !r.rtr {
 				prev := g.prev.data
 				now := clock.now(r.imported)
+				chg := &app.gchg[g.chg]
+				// a recording's rows fade against a clock that stands still
+				animated := clock.live && !r.imported
 				for i, b in r.data {
 					if i > 0 {
 						vgui.same_line()
@@ -932,8 +939,8 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 					}
 					tok := hex2[b]
 					base := if i >= prev.len || prev[i] != b { text } else { dim }
-					wt := g.chg.weight(i, now)
-					if wt > 0 {
+					wt := chg.weight(i, now)
+					if wt > 0 && animated {
 						fading = true
 					}
 					vgui.text_in(tracecolor.mix(base, tracecolor.change, wt), tok)
@@ -1025,7 +1032,7 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		vgui.table_end()
 	}
 	// a highlight fading on the live clock is redrawn as it fades, not at the idle rate
-	if fading && clock.live {
+	if fading {
 		vgui.keep_busy()
 	}
 }

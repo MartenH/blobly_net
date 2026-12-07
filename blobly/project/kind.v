@@ -52,6 +52,15 @@ pub fn (k RowKind) nodes_have_can_ids() bool {
 	}
 }
 
+// traced is whether the row's traffic is in the trace: a CAN or LIN bus's frames, a SOME/IP
+// listener's datagrams; not a DoIP endpoint's, whose exchanges are the Diagnostics panel's.
+pub fn (k RowKind) traced() bool {
+	return match k {
+		.can, .someip, .lin { true }
+		.doip { false }
+	}
+}
+
 // kind is the row's kind: DoIP when its type or its interface's scheme says so (`type: doip`,
 // `doip`, `doip:<host>[:<port>]`), else SOME/IP by the same test, else CAN. The parser keeps the
 // two in agreement (a type with another scheme's interface is refused); a row built otherwise

@@ -11,7 +11,7 @@ fn (app &App) bus_slot(ch string) ?int {
 	}
 	if ch != '' {
 		for c in app.snap_chans {
-			if c.kind != .doip && (c.iface == ch || c.address == ch) {
+			if c.kind.traced() && (c.iface == ch || c.address == ch) {
 				return tracecolor.slot_of(app.bus_order, c.name)
 			}
 		}

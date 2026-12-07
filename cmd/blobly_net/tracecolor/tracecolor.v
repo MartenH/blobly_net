@@ -21,7 +21,8 @@ pub const change = rgba(0xe5, 0xc0, 0x7b, 255)
 // fade_ms is how long a change stays highlighted, fading out.
 pub const fade_ms = 1000.0
 
-// width is how many bytes of a frame a change is noted for: as many as the trace shows.
+// width is how many bytes of a frame a change is noted for, and how many the trace shows: a frame
+// whole (64 at most), and of a longer rejoined message its start.
 pub const width = 64
 
 // slot_of is `name`'s place among the distinct names of `order`, none when it is not there.

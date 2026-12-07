@@ -26,6 +26,7 @@ import blobly.j1939
 import blobly.cyclic
 import blobly.nm
 import rowrule
+import tracecolor
 import vgui
 import blobly.uds
 
@@ -70,8 +71,9 @@ mut:
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
 	snap_chans []Chan
-	// the trace-carrying rows' names in project order, the order buses take their colours in
-	// (tracecolor), refilled with snap_chans
+	// the names of the rows whose traffic is in the trace (RowKind.traced), in project order and
+	// enabled or not — the order buses take their colours in (tracecolor), so ticking a row moves
+	// no colour; refilled with snap_chans
 	bus_order []string
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
@@ -80,6 +82,7 @@ mut:
 	// (panel_trace.v). GUI thread only.
 	gidx    map[string]int
 	ggroups []GAgg
+	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg: kept out of the group, which is sorted and copied
 	glabels map[string]GLabel
 	// The menu-bar wordmark: GL texture id + width/height ratio, 0 until load_logo ran.
 	logo_tex    u32

@@ -405,8 +405,8 @@ simulation is ours, so those frames are `TX-S`; `REP` keeps meaning "a file on s
 `origin` is searchable: type `rx` in the trace filter to see only what the real ECU put on the
 wire, or `s` (or `sim`, or the full `tx-s`) for only your simulation.
 
-The trace also tints the rows that are ours: a `TX` row more, a `TX-S` row less, so the frames
-the device under test sent are the untinted ones.
+The trace also tints the rows that are ours: a `TX` row more, a `TX-S` row less. `RX` rows are
+not tinted, and neither are the `REP` rows of a recording on screen.
 
 **It is observed, never declared.** The label does not come from your project file. Each emitter
 records what it is about to send, and a received frame is matched against those records —
