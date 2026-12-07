@@ -72,6 +72,18 @@ marked `REP`); the capture pauses while a file is shown, and **resume live** han
 back without clearing anything. The shipped demo lives in `samples/` — the picker has a button
 for it.
 
+## Trace colours
+
+- **The colour of a bus** is the square beside its name: in the `ch` column of the trace and
+  its **show:** chips, and on its Buses row; in the topology of the System panel it is the bar of
+  the bus. The first three buses of the project have one each; a bus past them, or one the
+  project does not name, has an empty square (and a grey bar).
+- **A changed byte** (grouped view) is drawn in amber, fading over a second. A byte that differs
+  from the frame before stays bright, one that does not is dim. Paused, stopped or viewing a
+  recording, the highlight holds where it was.
+- **A row we sent** is tinted: `TX` (the tester) more, `TX-S` (the simulation) less. `RX` and
+  `REP` are not tinted, and the origin of a refused send stays red.
+
 ## Generators
 
 A generator is a reusable send block. Give it a single **key** and set its trigger to

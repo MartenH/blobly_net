@@ -776,6 +776,18 @@ pub fn text_dim(s string) {
 	vgui_text_dim(s.str)
 }
 
+// text_in is `s` in `col`, packed as rgba packs one.
+pub fn text_in(col u32, s string) {
+	vgui_text_in(col, s.str)
+}
+
+// swatch is a small square of `col` at the cursor — filled, or its outline — sized to a line of
+// text, or with `framed` to a framed widget (a button, a checkbox) on its line; the cursor stays
+// on its line.
+pub fn swatch(col u32, filled bool, framed bool) {
+	vgui_swatch(col, filled, framed)
+}
+
 // text_dim_wrapped is text_dim wrapped at the window's right edge.
 pub fn text_dim_wrapped(s string) {
 	vgui_text_dim_wrapped(&char(s.str))
@@ -1077,6 +1089,11 @@ pub fn table_cell(s string) {
 
 pub fn table_end() {
 	vgui_table_end()
+}
+
+// table_row_bg colours the current row's background (over the theme's), after table_row.
+pub fn table_row_bg(col u32) {
+	vgui_table_row_bg(col)
 }
 
 // table_next_col advances to the next column without emitting text (for arbitrary widgets).

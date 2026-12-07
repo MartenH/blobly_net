@@ -161,6 +161,32 @@ fn vgui_text_dim(s &char) {
 	C.igTextDisabled(c'%s', s)
 }
 
+fn vgui_text_in(col u32, s &char) {
+	C.igPushStyleColor_U32(imgui.Col.text, col)
+	C.igTextUnformatted(s, unsafe { nil })
+	C.igPopStyleColor(1)
+}
+
+// vgui_swatch: a square about two thirds of the font's size, centred on the line (a text line,
+// or a framed widget's), half its size before what follows.
+fn vgui_swatch(col u32, filled bool, framed bool) {
+	h := if framed { C.igGetFrameHeight() } else { C.igGetTextLineHeight() }
+	s := C.igImFloor_Float(C.igGetFontSize() * 0.62)
+	p := C.igGetCursorScreenPos()
+	x0 := C.igImFloor_Float(p.x)
+	y0 := C.igImFloor_Float(p.y + (h - s) * 0.5)
+	dl := C.igGetWindowDrawList()
+	if filled {
+		C.ImDrawList_AddRectFilled(dl, imgui.vec2(x0, y0).c(), imgui.vec2(x0 + s, y0 + s).c(),
+			col, 2.0, unsafe { imgui.DrawFlags(0) })
+	} else {
+		C.ImDrawList_AddRect(dl, imgui.vec2(x0 + 0.5, y0 + 0.5).c(), imgui.vec2(x0 + s - 0.5,
+			y0 + s - 0.5).c(), col, 2.0, 1.0, unsafe { imgui.DrawFlags(0) })
+	}
+	C.igDummy(imgui.vec2(s, h).c())
+	C.igSameLine(0, C.igImFloor_Float(s * 0.5))
+}
+
 // coloured text wrapped at the window's right edge.
 fn vgui_text_colored_wrapped(r int, g int, b int, s &char) {
 	C.igPushStyleColor_Vec4(imgui.Col.text, imgui.vec4(f32(r) / 255.0, f32(g) / 255.0,
@@ -493,6 +519,10 @@ fn vgui_table_headers() {
 
 fn vgui_table_row() {
 	C.igTableNextRow(unsafe { imgui.TableRowFlags(0) }, 0.0)
+}
+
+fn vgui_table_row_bg(col u32) {
+	C.igTableSetBgColor(.row_bg1, col, -1)
 }
 
 fn vgui_table_cell(s &char) {

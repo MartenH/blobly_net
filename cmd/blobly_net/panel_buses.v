@@ -314,6 +314,7 @@ fn draw_buses(mut app App, chans []Chan, model_en []bool) {
 			r, g, b, label := chan_state(c, wire)
 			vgui.text_colored(r, g, b, label)
 			vgui.same_line()
+			app.bus_swatch(c.name, true) // the colour the trace draws it in, level with the tick
 			vgui.text('${c.name}  ${c.iface}  [${c.mode}]  RX ${c.rx}')
 			// BUS LOAD, the gauge every CAN tool shows: the last sixty seconds as a strip and
 			// this second as a number. Bits on the wire over the wire's rate

@@ -70,12 +70,15 @@ mut:
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
 	snap_chans []Chan
+	// the trace-carrying rows' names in project order, the order buses take their colours in
+	// (tracecolor), refilled with snap_chans
+	bus_order []string
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
-	// The grouped Trace view's aggregate and its sorted rows, kept between frames so that a
-	// repaint clears and refills them rather than building a map of ~400-byte values and
-	// copying it out, thirty times a second (panel_trace.v). GUI thread only.
-	gagg    map[string]GAgg
+	// The grouped Trace view's groups and each group's place among them by key, kept between
+	// frames so that a repaint clears and refills them rather than allocating them afresh
+	// (panel_trace.v). GUI thread only.
+	gidx    map[string]int
 	ggroups []GAgg
 	glabels map[string]GLabel
 	// The menu-bar wordmark: GL texture id + width/height ratio, 0 until load_logo ran.

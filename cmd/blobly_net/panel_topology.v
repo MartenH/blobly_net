@@ -5,8 +5,6 @@ import vgui
 import panerule
 import toporule
 
-const topo_can = vgui.rgba(222, 160, 70, 255)
-const topo_someip = vgui.rgba(86, 156, 214, 255)
 const topo_err = vgui.rgba(205, 60, 60, 255)
 const topo_min_px = 2 // the smallest text size the topology zooms out to
 const topo_text_px = 6 // below this text size the topology draws its boxes and lines alone
@@ -187,13 +185,15 @@ fn draw_topology(mut app App) {
 	}
 	text := vgui.style_color(.text)
 	dim := vgui.style_color(.text_dim)
+	// each bus in the colour the trace draws its rows in (a row of its name), else neutral
+	hues := app.sys.buses.map(app.bus_hue(it.name) or { dim })
 	size := f32(t.px)
 	labels := t.px >= topo_text_px
 	// the bars, thicker for the selected node's buses and the one under the mouse
 	for i, b in app.sys.buses {
 		y := c.y + l.bus_y[i]
 		bold := i == hover_bus || (sel >= 0 && i in l.drops[sel].dots)
-		vgui.dl_line(c.x + l.bar_x0, y, c.x + l.bar_x1[i], y, bus_color(b), max_f32(if bold {
+		vgui.dl_line(c.x + l.bar_x0, y, c.x + l.bar_x1[i], y, hues[i], max_f32(if bold {
 			3.5 * k
 		} else {
 			2 * k
@@ -219,8 +219,7 @@ fn draw_topology(mut app App) {
 		}
 		vgui.dl_line(c.x + d.x, c.y + y, c.x + d.x, c.y + d.y1, col, thick)
 		for bi in d.dots {
-			vgui.dl_circle_filled(c.x + d.x, c.y + l.bus_y[bi], max_f32(4.5 * k, 1.5),
-				bus_color(app.sys.buses[bi]))
+			vgui.dl_circle_filled(c.x + d.x, c.y + l.bus_y[bi], max_f32(4.5 * k, 1.5), hues[bi])
 		}
 	}
 	// the boxes, over their lines' tops
@@ -322,14 +321,6 @@ fn (mut app App) topo_zoom(from TopoLay, to int, base int, lh f32, sc f32, ax f3
 
 fn max_f32(a f32, b f32) f32 {
 	return if a > b { a } else { b }
-}
-
-fn bus_color(b sysview.SysBus) u32 {
-	return match b.kind {
-		'can' { topo_can }
-		'someip' { topo_someip }
-		else { vgui.style_color(.text_dim) }
-	}
 }
 
 // bus_detail is the line under a bus's name: its carrier and where it runs.
