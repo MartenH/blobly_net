@@ -688,9 +688,6 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 	app.gidx.clear()
 	app.ggroups.clear()
 	app.gchg.clear()
-	// the newest row on each clock, for the change highlight (TraceClock)
-	mut newest_live := f64(0)
-	mut newest_imported := f64(0)
 	// The run boundary is row IDENTITY, not a stamp: every row carries the measurement it
 	// was pushed into (TraceRow.run — the base Start, Clear and Load each move, frozen at
 	// push, because the live base remembers only the newest boundary and a group silent
@@ -702,13 +699,6 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 	for r in rows {
 		if !trace_pass(r, filt) {
 			continue
-		}
-		if r.imported {
-			if r.t_ms > newest_imported {
-				newest_imported = r.t_ms
-			}
-		} else if r.t_ms > newest_live {
-			newest_live = r.t_ms
 		}
 		// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
 		// two rows, not one row with a count that quietly adds them together.
@@ -742,12 +732,8 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		}
 		app.ggroups[gi].take(r, mut app.gchg[gi])
 	}
-	clock := TraceClock{
-		live:            app.running && !app.paused
-		clock_ms:        app.since_ms()
-		newest_live:     newest_live
-		newest_imported: newest_imported
-	}
+	// of the whole capture, not of the rows shown: a filter must not change how old a change is
+	clock := app.trace_clock(app.snap_rows)
 	app.ggroups.sort_with_compare(fn (a &GAgg, b &GAgg) int {
 		if a.id != b.id {
 			return if a.id < b.id { -1 } else { 1 }
