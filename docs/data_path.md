@@ -59,7 +59,9 @@ Two things enter the same trace from somewhere other than a wire:
 - **One RX reader per destination.** Several CAN rows spelling one wire share its single GUI reader
   and its state (health, load, last RX). A SOME/IP row is one reader per row, shares nothing, and is
   refused a second listener **from this process** on its endpoint rather than silently splitting the
-  stream (`transport/udpclaims.v`). Another process — a second blobly_net, any UDP tool — CAN bind
+  stream (`transport/udpclaims.v`). An exchange that must leave from that port — the Shell over
+  Ethernet, a script's `someip.call` or `someip.send` — goes through the row instead: the row lends
+  its socket (`transport/udplend.v`), and the exchange takes its answer from the row's stream. Another process — a second blobly_net, any UDP tool — CAN bind
   the same port, because V forces address reuse, and then each sees part of the stream and neither
   is told. That half is documented, not prevented: *A bound UDP port is not an owned one* in
   [bus_config_dialog.md](bus_config_dialog.md). A DoIP row has

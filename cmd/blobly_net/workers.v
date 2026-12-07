@@ -1732,7 +1732,8 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 // socket binds the manifest peer\'s PORT: the board\'s static source filter
 // accepts only its configured peer endpoint, and the WSL->LAN NAT path
 // preserves a bound source port (the emb#158 bench recipe). Single-flight
-// via the same shell_busy latch as the CAN worker.
+// via the same shell_busy latch as the CAN worker. A SOME/IP row of the run listening on that
+// port carries the call: its socket sends, its stream answers (someip.call).
 fn shell_worker_eth(app &App, line string, target string, sip telem.SomeipIdent, method u16) {
 	mut a := unsafe { app }
 	a.mu.lock()
@@ -1943,8 +1944,12 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		}
 		break
 	}
+	// released once: a successor's claim on this endpoint carries the same owner
+	mut released := false
 	defer {
-		transport.release_endpoint(canon, port, owner)
+		if !released {
+			transport.release_endpoint(canon, port, owner)
+		}
 	}
 	// The bind and the join, with the row told about either failure: a listener that could not
 	// bind must show idle and say why. NOTE a successful bind does not mean sole ownership —
@@ -1956,6 +1961,10 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		someip_row_failed(mut a, ci, iface, gen, '${chname}: ${err}')
 		return
 	}
+	// the socket lent to an exchange that must leave from this port (the eth shell, a script's
+	// someip.call / someip.send): it sends from here and hears its answer in this stream
+	mut lend := transport.new_udp_lend(owner, canon, sock)
+	transport.lend_endpoint(canon, port, owner, lend)
 	a.mu.lock()
 	// `a.running` TOO, not only the row and the generation. Stop does not advance `run_gen`, so
 	// a worker that bound just as Stop ran would still pass the ownership check and set
@@ -1965,6 +1974,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	// The result is a green row with no listener behind it, for the life of the run.
 	if !a.running || !a.row_is_mine_locked(ci, iface, gen) {
 		a.mu.unlock() // see above: the predicate also guards the INDEX
+		lend.close()
 		sock.close() or {}
 		return
 	}
@@ -2003,6 +2013,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		if a.run_gen != gen {
 			break
 		}
+		lend.deliver(d)
 		t_ms := a.since_ms()
 		mut cap := someip.Capture{}
 		cap.ingest(d)
@@ -2075,7 +2086,11 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 			vgui.wake()
 		}
 	}
+	lend.close()
 	sock.close() or {}
+	// the port free at once for an exchange that would otherwise find the loan ended
+	transport.release_endpoint(canon, port, owner)
+	released = true
 	a.mu.lock()
 	// THE LAST COUNT, before anything else. Malformed datagrams make no trace row and are held
 	// nowhere else, so any that arrived inside the one-second throttle before the run stopped

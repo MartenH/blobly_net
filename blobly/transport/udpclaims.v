@@ -61,6 +61,8 @@ struct Claim {
 	// Who this sharer will tolerate: same key, same medium. Empty for an exclusive claim, which
 	// tolerates nobody.
 	share_key string
+mut:
+	lend &UdpLend = unsafe { nil } // the holder's socket on loan (udplend.v), or nil
 }
 
 // ClaimHeld is the refusal, carrying WHO holds the endpoint and what sort they are, so the
@@ -69,6 +71,9 @@ pub struct ClaimHeld {
 pub:
 	owner string
 	kind  ClaimKind
+	// the holder's socket, when it lends it: an exchange that must use this port sends from it
+	// and hears its answers there (udplend.v)
+	lend &UdpLend = unsafe { nil }
 }
 
 pub fn (e ClaimHeld) msg() string {
@@ -231,6 +236,7 @@ pub fn claim_endpoint(host string, port int, owner string, kind ClaimKind, share
 		return ClaimHeld{
 			owner: held.owner
 			kind:  held.kind
+			lend:  held.lend
 		}
 	}
 	return canon

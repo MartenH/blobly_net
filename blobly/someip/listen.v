@@ -160,13 +160,42 @@ pub fn collect(host string, port int, window_ms int, group string) !Capture {
 // exchange sends `datagrams` to `to` from the local `port`, then hears that port for `window_ms`
 // — the active form of collect, for a node that answers only its configured peer endpoint. The
 // endpoint is claimed like collect's, so a running listener on the same port refuses it rather
-// than splitting the answers.
+// than splitting the answers — unless it lends its socket (transport/udplend.v), which then
+// carries the exchange.
 pub fn exchange(host string, port int, to string, datagrams [][]u8, window_ms int) !Capture {
-	canon := transport.claim_endpoint(host, port, 'a script', .tool, '')!
-	defer {
-		transport.release_endpoint(canon, port, 'a script')
+	mut got := []transport.Datagram{}
+	if canon := transport.claim_endpoint(host, port, 'a script', .tool, '') {
+		defer {
+			transport.release_endpoint(canon, port, 'a script')
+		}
+		got = transport.udp_exchange(bind_addr(canon, port), to, datagrams, window_ms)!
+	} else {
+		if err is transport.ClaimHeld {
+			if err.lend != unsafe { nil } {
+				mut l := unsafe { err.lend }
+				// the requests among them await their answers, as a call through the loan does
+				mut keys := []u64{}
+				for d in datagrams {
+					msgs, _ := split(d)
+					for m in msgs {
+						if m.header.msg_type == mt_request {
+							keys << request_key(m.header.service, m.header.method, m.header.client,
+								m.header.session)
+						}
+					}
+				}
+				l.hold(keys)!
+				defer {
+					l.let_go(keys)
+				}
+				got = transport.udp_exchange_lent(mut l, to, datagrams, window_ms)!
+			} else {
+				return err
+			}
+		} else {
+			return err
+		}
 	}
-	got := transport.udp_exchange(bind_addr(canon, port), to, datagrams, window_ms)!
 	mut cap := Capture{}
 	for d in got {
 		cap.ingest(d)
