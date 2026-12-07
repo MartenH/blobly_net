@@ -1944,8 +1944,12 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 		}
 		break
 	}
+	// released once: a successor's claim on this endpoint carries the same owner
+	mut released := false
 	defer {
-		transport.release_endpoint(canon, port, owner)
+		if !released {
+			transport.release_endpoint(canon, port, owner)
+		}
 	}
 	// The bind and the join, with the row told about either failure: a listener that could not
 	// bind must show idle and say why. NOTE a successful bind does not mean sole ownership —
@@ -2086,6 +2090,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	sock.close() or {}
 	// the port free at once for an exchange that would otherwise find the loan ended
 	transport.release_endpoint(canon, port, owner)
+	released = true
 	a.mu.lock()
 	// THE LAST COUNT, before anything else. Malformed datagrams make no trace row and are held
 	// nowhere else, so any that arrived inside the one-second throttle before the run stopped
