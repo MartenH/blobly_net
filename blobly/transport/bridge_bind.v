@@ -21,7 +21,7 @@ struct C.tcp_keepalive {
 	keepaliveinterval u32
 }
 
-fn C.WSAIoctl(s usize, code u32, in_buf voidptr, in_len u32, out_buf voidptr, out_len u32, returned &u32, overlapped voidptr, routine voidptr) i32
+fn C.WSAIoctl(s uint, code u32, in_buf voidptr, in_len u32, out_buf voidptr, out_len u32, returned &u32, overlapped voidptr, routine voidptr) i32
 
 // A bridge's peer that vanishes without closing (its host asleep, its cable pulled) leaves a
 // connection nothing writes to, and a read on it would wait for ever. TCP keepalive probes it:
@@ -44,7 +44,7 @@ fn bridge_keepalive(mut c net.TcpConn) {
 			keepaliveinterval: u32(bridge_keepalive_interval_s * 1000)
 		}
 		mut got := u32(0)
-		C.WSAIoctl(usize(fd), u32(C.SIO_KEEPALIVE_VALS), &ka, sizeof(ka), unsafe { nil }, 0,
+		C.WSAIoctl(uint(fd), u32(C.SIO_KEEPALIVE_VALS), &ka, sizeof(ka), unsafe { nil }, 0,
 			&got, unsafe { nil }, unsafe { nil })
 	} $else {
 		one := i32(1)

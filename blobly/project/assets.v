@@ -1,7 +1,6 @@
 module project
 
 import os
-import blobly.candb
 
 // What a project file SAYS about the files it uses (#440): a database, a telemetry manifest, a
 // replay recording. resolve_asset reads a reference against the project's directory first; these

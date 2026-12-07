@@ -40,7 +40,7 @@ const probe_heap_every_ms = 200.0
 // No header the generated C includes declares it, so the prototype is asked for (gcc 14 refuses
 // an implicit declaration); `GC_word` is pointer-sized.
 @[c_extern]
-fn C.GC_get_gc_no() usize
+fn C.GC_get_gc_no() uint
 
 __global (
 	probe_active        bool

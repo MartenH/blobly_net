@@ -4,7 +4,7 @@
 
     python3 sut/ldf_oracle.py dbc/lin_demo.ldf            # diff; exit 1 on any difference
     python3 sut/ldf_oracle.py dbc/lin_demo.ldf --print    # ldfparser's lines only
-    V=~/v_pin_5f7d4d0/v python3 sut/ldf_oracle.py ...     # the V to run ldf_dump.v with
+    V=~/v_pin_26dcf9e/v python3 sut/ldf_oracle.py ...     # the V to run ldf_dump.v with
 
 An independent implementation is the point (see README.md): it compares nodes and their
 attributes, frames (id, publisher, length, checksum model), signals (width, init, offset in

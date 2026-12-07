@@ -416,7 +416,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 		o.err(note)
 	}
 	r.sys = run_sys
-	for ci, ch in proj.channels {
+	for ch in proj.channels {
 		if ch.kind() != .can {
 			continue
 		}

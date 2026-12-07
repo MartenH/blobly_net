@@ -417,7 +417,7 @@ fn draw_symbols(mut app App) {
 	filt := vgui.buf_str(app.symbol_filter_buf).to_lower()
 	vgui.separator_text('messages / signals')
 	mut seen := map[u64]bool{}
-	for di, db in app.dbs {
+	for db in app.dbs {
 		for m in db.messages {
 			key := (u64(m.id) << 1) | if m.ext { u64(1) } else { u64(0) }
 			if key in seen {

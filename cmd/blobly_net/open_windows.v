@@ -45,7 +45,7 @@ fn launch_detached(argv []string, _ fn (string)) ! {
 fn shell_execute(op &u16, file string, params string) int {
 	p := if params == '' { unsafe { &u16(nil) } } else { params.to_wide() }
 	// SW_SHOWNORMAL = 1. The return is an HINSTANCE in name only: a value above 32 is success.
-	return int(usize(C.ShellExecuteW(unsafe { nil }, op, file.to_wide(), p, unsafe { nil }, 1)))
+	return int(uint(C.ShellExecuteW(unsafe { nil }, op, file.to_wide(), p, unsafe { nil }, 1)))
 }
 
 // quote_arg spells one argument the way CommandLineToArgv reads it back: quoted when it has a
