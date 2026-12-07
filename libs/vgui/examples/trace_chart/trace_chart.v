@@ -5,9 +5,9 @@
 // ImGuiConfigFlags_ViewportsEnable it auto-detaches into its own OS window (drag it to a
 // second monitor). Drag any panel's title bar out for the same effect.
 //
-// Build (Linux/WSL):  libs/vgui/build_deps.sh  then
-//   v -path "@vlib|libs|@vmodules" run libs/vgui/examples/trace_chart/trace_chart.v
-// Build (Windows/mingw): see libs/vgui/README.md — same command with -cc gcc.
+// Build:  make -C vmodules/imgui  then
+//   VMODULES=$PWD/vmodules v -cc gcc -path "@vlib|libs|@vmodules" run libs/vgui/examples/trace_chart/trace_chart.v
+// (Windows: libs/vgui/README.md)
 //
 // Env knobs (headless / CI verification):
 //   VGUI_POLL=1     — 60fps poll loop instead of event-driven (stress / screenshots)

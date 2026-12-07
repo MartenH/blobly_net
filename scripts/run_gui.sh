@@ -1,6 +1,6 @@
 #!/bin/sh
 # run_gui.sh — build + run the GUI app (cmd/blobly_net) on Linux/WSL AND Windows.
-# Dear ImGui + ImPlot + FreeType, via the `vgui` binding in libs/vgui.
+# Dear ImGui + ImPlot through v-imgui (vendored at vmodules/imgui), under the `vgui` facade in libs/vgui.
 #
 # ONE script for both platforms AND the ONE build recipe: .github/workflows/{ci,windows}.yml
 # both call it, so a CI build and a developer's build cannot drift apart.
@@ -13,7 +13,7 @@
 # On Linux/WSL just run it directly.
 #
 #   scripts/run_gui.sh                       # build + run (driver-free sim by default)
-#   DEPS=1 scripts/run_gui.sh                # force a rebuild of libvgui_c.a
+#   DEPS=1 scripts/run_gui.sh                # reinstall v-imgui's native libraries
 #   RUN=0 scripts/run_gui.sh                 # build only -> build/blobly_net[.exe]
 #   RELEASE=1 RUN=0 scripts/run_gui.sh       # the release build: C optimised (-O2), what CI and
 #                                             #   the bundles build; ~110 s against ~30 s
@@ -24,12 +24,14 @@
 #
 # Prereqs (one-time) — these mirror what CI installs on a clean runner; see the README's
 # Dependencies section, and .github/workflows/{ci,windows}.yml as the source of truth:
-#   Linux/WSL : sudo apt install g++ pkg-config libglfw3-dev libfreetype-dev libgl1-mesa-dev
+#   Linux/WSL : sudo apt install g++ make curl pkg-config libglfw3-dev libfreetype-dev libgl1-mesa-dev
 #   Windows   : the dedicated C:\dev\msys64-ct with
-#               pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,pkgconf,glfw,freetype,\
-#                                  harfbuzz,glib2,fribidi,fontconfig}
-#               (UCRT64, not MINGW64: MSYS2 deprecated MINGW64, and the two link different C
-#               runtimes, so the whole build, ImGui archive included, must come from one)
+#               pacman -S --needed git make mingw-w64-ucrt-x86_64-{gcc,pkgconf}
+#               (UCRT64, not MINGW64: the two link different C runtimes, and v-imgui's
+#               Windows libraries, GLFW and FreeType included, are built for UCRT64)
+# The native libraries are v-imgui's prebuilt package of the vendored release, fetched once into
+# vmodules/imgui/build/ (git-ignored); `make -C vmodules/imgui` builds them from source instead
+# where no package fits.
 set -e
 # On Windows run this from Git Bash or a MSYS2 UCRT64 context, so coreutils + gcc are on PATH.
 # Capture the CALLER's directory before moving: a project path given on the command line is
@@ -94,10 +96,9 @@ case "$(uname -s)" in
 		fi
 		# WHICH COMPILER WILL BUILD THIS, not where msys64-ct is: a UCRT64 shell from another MSYS2
 		# is fine, and a MINGW64 gcc first on PATH is not, whichever directory it came from.
-		tc="$(sh libs/vgui/build_deps.sh --toolchain-id)" || exit 1
-		if [ "$tc" != ucrt64 ]; then
-			echo "run_gui.sh: gcc on PATH is MSYS2 $tc, but the Windows build is UCRT64 (CI's). Install it:" >&2
-			echo "  pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,glfw,freetype,harfbuzz,glib2,fribidi,fontconfig}" >&2
+		if ! printf '#include <stdio.h>\n' | gcc -dM -E - 2>/dev/null | grep -q '^#define _UCRT'; then
+			echo "run_gui.sh: gcc on PATH does not build for UCRT, but the Windows build is UCRT64 (CI's). Install it:" >&2
+			echo "  pacman -S --needed make mingw-w64-ucrt-x86_64-{gcc,pkgconf}" >&2
 			echo "  into $ct, or run from an MSYS2 UCRT64 shell" >&2
 			exit 1
 		fi
@@ -119,31 +120,21 @@ case "$(uname -s)" in
 		;;
 esac
 
-# 1. C deps: imgui + ImPlot + GLFW + FreeType -> libs/vgui/libvgui_c.a. Build if missing/DEPS=1.
-if [ "${DEPS:-0}" = "1" ] || [ ! -f libs/vgui/libvgui_c.a ]; then
-	echo "== building libs/vgui/libvgui_c.a (imgui+implot+glfw+freetype) =="
-	sh libs/vgui/build_deps.sh
-fi
+# 1. v-imgui's native libraries (Dear ImGui, ImPlot; GLFW and FreeType too on Windows) into
+#    vmodules/imgui/build/: its prebuilt package when it fits, else built from source. A second run
+#    does nothing. DEPS=1 removes them first.
+[ "${DEPS:-0}" = "1" ] && make -C vmodules/imgui --no-print-directory clean
+make -C vmodules/imgui --no-print-directory V="$V"
 
-# 1.5 the C++ glue is linked as a PREBUILT archive — V won't notice when the .cpp changes, and a
-#     stale archive against a changed call signature is an instant segfault. Rebuild when newer.
-#     CI's gui-deps action checks source content + native toolchain versions before restoring,
-#     then refreshes the archive's mtime so a fresh checkout does not invalidate a valid cache.
-if [ libs/vgui/vgui_glue.cpp -nt libs/vgui/libvgui_c.a ] || [ libs/vgui/vgui.h -nt libs/vgui/libvgui_c.a ]; then
-	echo "vgui_glue.cpp/vgui.h newer than libvgui_c.a — rebuilding the archive"
-	bash libs/vgui/build_deps.sh
-fi
-# 1.6 and when a DIFFERENT toolchain built it: on Windows an archive from MINGW64 (msvcrt) linked by
-#     UCRT64 is a mixed-CRT binary, and nothing about the files' dates says so. An archive with no
-#     stamp predates the stamp, so it is rebuilt once too.
-tc_now="$(sh libs/vgui/build_deps.sh --toolchain-id)"
-if [ "$(cat libs/vgui/libvgui_c.toolchain 2>/dev/null)" != "$tc_now" ]; then
-	echo "libvgui_c.a was not built by this toolchain ($tc_now) — rebuilding the archive"
-	bash libs/vgui/build_deps.sh
-fi
-
-# 2. build (+ run). V's #flags (libs/vgui/vgui.v) carry the whole link line; in-proc bus
-#    needs -enable-globals. DBG=1 adds -g (source-level symbols for gdb).
+# 2. build (+ run). v-imgui's #flags carry the link line; in-proc bus needs -enable-globals.
+#    DBG=1 adds -g (source-level symbols for gdb). imgui is found through VMODULES, as v-imgui's
+#    own Makefile finds it: through -path, V refuses its empty flag enums. VMODULES replaces
+#    ~/.vmodules for this build; the app needs no module from there.
+case "$(uname -s)" in
+	MINGW* | MSYS* | CYGWIN*) VMODULES="$(cygpath -m "$HERE/vmodules")" ;;
+	*) VMODULES="$HERE/vmodules" ;;
+esac
+export VMODULES
 set -- -cc gcc -enable-globals -path "@vlib|libs|@vmodules"
 [ "${DBG:-0}" = "1" ] && set -- "$@" -g
 # The release flavour: gcc -O2 runs the engine 1.2-3x faster (decode, DBC parse, a .log or MF4 read)

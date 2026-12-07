@@ -4,8 +4,8 @@
 // (gui does the same with queue_command). Proves: live frames render, idle CPU stays ~0
 // when there is no traffic, and CPU scales with (not ahead of) the frame rate.
 //
-// Build:  libs/vgui/build_deps.sh  then
-//   v -enable-globals -cc gcc -path "@vlib|libs|@vmodules|." run libs/vgui/examples/live_trace/live_trace.v [iface]
+// Build:  make -C vmodules/imgui  then
+//   VMODULES=$PWD/vmodules v -enable-globals -cc gcc -path "@vlib|libs|@vmodules|." run libs/vgui/examples/live_trace/live_trace.v [iface]
 // The `.` is the repository root, for `blobly.transport`: libs/vgui has its own v.mod.
 // iface defaults to vcan0 (SocketCAN). Feed it:  cansend vcan0 100#DEADBEEF  /  cangen vcan0
 //

@@ -247,15 +247,12 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
 
 ## GUI (Dear ImGui + ImPlot)
 
-- 🟡 **The C++ glue links as a prebuilt archive, and V won't notice when it changes.** After
-  editing `libs/vgui/{vgui.h,vgui_glue.cpp}` you MUST rebuild `libvgui_c.a`
-  (`DEPS=1 scripts/run_gui.sh`), or you link a stale archive against a changed call signature — an
-  instant segfault, not a link error. `run_gui.sh` auto-rebuilds when those sources are newer; a
-  hand-written `v` invocation does not.
-- ⚪ **All translation units must share one imgui config.** `IMGUI_DISABLE_OBSOLETE_FUNCTIONS`
-  changes `sizeof(ImGuiIO)`; mixing it across objects aborts at startup with
-  `Mismatched struct layout!`. `libs/vgui/build_deps.sh` applies one `$CFG` to every file — keep it
-  that way.
+- 🟢 **A stale C++ glue archive, and translation units built with different imgui configs.** Both
+  belonged to the glue file vgui sat on until it moved onto v-imgui: an edited `vgui_glue.cpp`
+  linked against the archive built before it was an instant segfault, and objects disagreeing on
+  `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` aborted with `Mismatched struct layout!`. vgui has no C of its
+  own now, and v-imgui's installer stamps the libraries it puts in `vmodules/imgui/build` with the
+  fingerprint of the native sources they were built from, replacing them when those change.
 
 ## Environment (WSL2 / kernel)
 

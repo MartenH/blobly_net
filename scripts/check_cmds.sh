@@ -14,6 +14,13 @@ set -u
 V="${V:-v}"
 targets="${CHECK_OS:-linux windows macos}"
 cd "$(dirname "$0")/.." || exit 2
+# the GUI imports v-imgui, vendored at vmodules/imgui and found through VMODULES as scripts/run_gui.sh
+# finds it (-check reads only its V files, so its native libraries need not be installed)
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*) VMODULES="$(cygpath -m "$PWD/vmodules")" ;;
+*) VMODULES="$PWD/vmodules" ;;
+esac
+export VMODULES
 fail=0
 n=0
 for d in cmd/*/; do

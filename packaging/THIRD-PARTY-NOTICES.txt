@@ -11,12 +11,16 @@ directory is the notices themselves.
 
 Compiled into the executable
 ----------------------------
+  v-imgui            MIT            https://github.com/MartenH/v-imgui (vendored in vmodules/imgui;
+                                    Dear ImGui and ImPlot for V)
   Dear ImGui 1.92.8  MIT            https://github.com/ocornut/imgui   (docking branch)
   ImPlot             MIT            https://github.com/epezent/implot
   cimgui             MIT            https://github.com/cimgui/cimgui   (C ABI for Dear ImGui)
   cimplot            MIT            https://github.com/cimgui/cimplot  (C ABI for ImPlot)
-  GLFW 3.3.10        zlib/libpng    https://www.glfw.org/              (static on Windows)
-  FreeType           FTL / GPL-2    https://freetype.org/              (imgui_freetype rasterizer)
+  GLFW 3.5.1         zlib           https://www.glfw.org/              (static on Windows; on
+                                    Linux the distribution's shared library)
+  FreeType 2.14.3    FTL            https://freetype.org/              (glyph rasterizer; static on
+                                    Windows; on Linux the distribution's shared library)
   Lua 5.4            MIT            https://www.lua.org/               (vendored in thirdparty/lua)
   vlang/markdown     MIT            https://github.com/vlang/markdown  (Help panel)
   md4c               MIT            https://github.com/mity/md4c       (vendored in libs/markdown)
@@ -26,7 +30,15 @@ Compiled into the executable
   Boehm-Demers-Weiser GC            https://github.com/ivmai/bdwgc   (V's default collector)
                      notice-retention, see licenses/boehm-gc-LICENSE.txt
 
-The exact upstream revisions are pinned in libs/vgui/build_deps.sh.
+The exact upstream revisions are those of the v-imgui commit vendored in
+vmodules/imgui (its VENDORED file names it, its fetch scripts pin the rest).
+licenses/v-imgui-THIRD_PARTY_NOTICES.md lists what Dear ImGui, GLFW and FreeType
+carry inside them (stb, the embedded fonts, the OpenGL loader, zlib).
+
+The Windows executable contains FreeType, whose licence asks for this credit:
+
+  Portions of this software are copyright © 2026 The FreeType Project
+  (https://freetype.org). All rights reserved.
 
 Compiled into canbridge (Windows bundle and wheel)
 --------------------------------------------------
@@ -40,30 +52,16 @@ linked statically, so its libc is compiled into it:
 
 Bundled runtime libraries (the *.dll files next to the executable)
 ------------------------------------------------------------------
-The Windows bundle carries the mingw-w64 DLLs the executable links at runtime.
-They are DYNAMICALLY linked, so the LGPL components remain replaceable by the
-recipient — the build deliberately does NOT pass a bare `-static` for exactly
-that reason (libs/vgui/vgui.v, #318): mingw's FreeType is built with HarfBuzz,
-which pulls in GLib, and absorbing an LGPL-2.1+ library into the executable
-would ask far more of the distributor than shipping it beside one. GLFW and the
-GCC runtime are the exceptions, static by explicit flag and both permissive.
+The Windows bundle carries the mingw-w64 DLLs that blobly.dll (the C library for
+scripting hosts) links at runtime, and any the executable links; GLFW, FreeType
+and the GCC runtime are compiled into the executable, so it usually links none.
 
 The authoritative list is whatever ldd resolves at build time (see
-.github/workflows/windows.yml); the packages installed for that build are:
+.github/workflows/windows.yml); for this build that is the mingw-w64 runtime:
 
-  FreeType           FTL / GPL-2    https://freetype.org/
-  HarfBuzz           MIT            https://harfbuzz.github.io/
-  GLib / GObject     LGPL-2.1+      https://gitlab.gnome.org/GNOME/glib
-  FriBidi            LGPL-2.1+      https://github.com/fribidi/fribidi
-  Fontconfig         MIT-style      https://www.freedesktop.org/wiki/Software/fontconfig/
-  libpng             PNG/zlib       http://www.libpng.org/             (via FreeType)
-  zlib               zlib           https://zlib.net/                  (via FreeType/libpng)
   mingw-w64 runtime  ZPL / MIT-like https://www.mingw-w64.org/         (libgcc/libstdc++/libwinpthread)
 
 The licence text of every bundled DLL is in licenses/<package>/, copied from the
 package that provides it rather than from a list maintained here — so this
-section cannot drift from what actually ships. That is where GLib's and
-FriBidi's LGPL-2.1 text is.
-
-To obtain the source for any LGPL/GPL component bundled here, see the upstream
-project link above, or contact the distributor.
+section cannot drift from what actually ships. The GCC runtime and winpthreads,
+linked statically into the executable, have their texts there too.

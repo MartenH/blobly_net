@@ -1,0 +1,3 @@
+v-imgui 04d84d780cfb2f3799e1a07507e08457af143451
+source https://github.com/MartenH/v-imgui
+The module at that commit, without its tests, examples, generators and CI. Do not edit; re-vendor.

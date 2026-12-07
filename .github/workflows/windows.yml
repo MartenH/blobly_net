@@ -8,8 +8,8 @@ name: windows-build
 # by the wheel too) and publishes. The old vlang/gui app
 # (src/main.v) and its MSVC/vcpkg/pango/vglyph path were retired when the migration landed.
 #
-# Status: VALIDATED ON THE RUNNER. The imgui Windows build (build_deps.sh + the `#flag windows`
-# link line in libs/vgui/vgui.v) is green here and has been for a long run of builds — this job
+# Status: VALIDATED ON THE RUNNER. The imgui Windows build (v-imgui's prebuilt UCRT64 libraries
+# and its `#flag windows` link line, vmodules/imgui) is green here — this job
 # is what the README points people at for a prebuilt bundle, so treat a failure as a release
 # blocker, not as an expected flake. (It was marked best-effort/unvalidated while the imgui
 # migration settled; that is no longer true.)
@@ -17,9 +17,10 @@ name: windows-build
 # install list below.
 #
 # MSYS2 environment: UCRT64. MINGW64 is deprecated by MSYS2, and the two link different C runtimes
-# (UCRT / msvcrt), so the compiler, the ImGui archive and every bundled DLL come from UCRT64 alone;
-# libs/vgui/build_deps.sh stamps which toolchain built the archive and run_gui.sh rebuilds a
-# mismatch. GCC either way: CLANG64 would also change the compiler and the C++ library.
+# (UCRT / msvcrt), so the compiler, v-imgui's libraries and every bundled DLL come from UCRT64
+# alone; run_gui.sh refuses a gcc that does not build for UCRT, and v-imgui's installer takes its
+# prebuilt package only there. GCC either way: CLANG64 would also change the compiler and the C++
+# library.
 #
 # V acquisition: DOWNLOAD the prebuilt V from this repo's "v-toolchain" release (V's makev.bat
 # self-compile hangs on the runner), through .github/actions/setup-v-windows. It is the V3 of
@@ -145,24 +146,18 @@ jobs:
           release: ${{ env.V_RELEASE }}
           asset: ${{ env.V_ASSET }}
 
-      # UCRT64 toolchain + the imgui link deps (mirror the `#flag windows` line in vgui.v):
-      # gcc/g++ (build_deps.sh), glfw (windowing), freetype/harfbuzz/glib2/fribidi/fontconfig
-      # (glyph rasterizer + text stack), git (build_deps clones cimgui/cimplot).
-      - name: Set up MSYS2 (UCRT64 gcc + glfw + freetype)
+      # UCRT64 gcc/g++ and what v-imgui's installer runs (make, curl; git where it builds from
+      # source). GLFW and FreeType come with v-imgui's libraries, linked statically.
+      - name: Set up MSYS2 (UCRT64 gcc + make)
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           install: >-
             git
+            make
+            curl
             mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-glfw
-            mingw-w64-ucrt-x86_64-freetype
-            mingw-w64-ucrt-x86_64-harfbuzz
-            mingw-w64-ucrt-x86_64-glib2
-            mingw-w64-ucrt-x86_64-fribidi
-            mingw-w64-ucrt-x86_64-fontconfig
 
       - name: Build GUI dependencies (cached)
         uses: ./.github/actions/gui-deps
@@ -243,8 +238,8 @@ jobs:
         run: |
           RELEASE=1 RUN=0 NO_PARALLEL=1 V=/c/v-ct/v.exe sh scripts/run_gui.sh
           test -f build/blobly_net.exe && echo "BUILD OK -> build/blobly_net.exe"
-          # Copy the exe's ucrt64 runtime DLLs (freetype/harfbuzz/glib/gcc/…) next to it via
-          # ldd, so the bundled artifact runs outside an MSYS2 shell.
+          # Copy any ucrt64 runtime DLL the exe links next to it via ldd, so the bundled artifact
+          # runs outside an MSYS2 shell (GLFW, FreeType and the GCC runtime are static: often none).
           ldd build/blobly_net.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u \
             | while read -r d; do cp -f "$d" build/; done
           echo "bundled $(ls build/*.dll 2>/dev/null | wc -l) ucrt64 DLLs"
@@ -270,11 +265,10 @@ jobs:
           mkdir -p dist/scripts
           cp scripts/setup_vcan.sh scripts/build_vcan_module.sh scripts/vcan_common.sh \
             scripts/setup_sudoers.sh dist/scripts/
-          # The bare -static is gone (#318), so the freetype chain resolves to DLLs and the ldd
-          # sweep above copies them here. `find` rather than `cp build/*.dll` is still right:
-          # GLFW and the GCC runtime stay static by explicit flag, so the set is small and could
-          # in principle be empty, and a bare glob fails the whole release when it matches
-          # nothing (codex #137 r2, P1).
+          # The DLLs the ldd sweeps above put in build/ (blobly.dll's runtime, and the exe's if
+          # any). `find` rather than `cp build/*.dll`: GLFW, FreeType and the GCC runtime are
+          # static in the exe, so the set is small and could be empty, and a bare glob fails the
+          # whole release when it matches nothing.
           # blobly.dll is copied above, by name, so a library that was not built fails loudly
           find build -maxdepth 1 -name '*.dll' ! -name blobly.dll -exec cp {} dist/ \;
           # THE BUNDLED DLLs' OWN LICENCES, DERIVED FROM WHAT IS ACTUALLY THERE (#318). Every
@@ -290,7 +284,6 @@ jobs:
           # a check that falls back to something plausible is worse than no check.
           shopt -s nullglob
           dlls=(dist/*.dll)
-          [ "${#dlls[@]}" -gt 0 ] || { echo "no DLLs bundled — the freetype chain linked statically after all, see libs/vgui/vgui.v"; exit 1; }
           mkdir -p dist/licenses
           for dll in "${dlls[@]}"; do
             base="$(basename "$dll")"
