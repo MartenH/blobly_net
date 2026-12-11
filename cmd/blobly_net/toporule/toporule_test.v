@@ -17,8 +17,8 @@ fn sample() ([]Bus, []Node) {
 		Node{48, [2, 0]}, // tester
 		Node{48, [1]}, // zone_a
 		Node{56, [1]}, // chassis
-		Node{24, [2]}, // tcu
-		Node{48, [2]}, // ota_gw
+		Node{24, [2]}, // telem
+		Node{48, [2]}, // tcu
 	]
 	return buses, nodes
 }
@@ -31,7 +31,7 @@ fn test_a_nodes_buses_once_each_top_to_bottom_and_only_those_drawn() {
 fn test_a_node_on_one_bus_sits_in_its_band_above_its_bar() {
 	buses, nodes := sample()
 	l := layout(buses, nodes, m)
-	// domain over compute; zone_a then chassis over edge; tcu then ota_gw over tel
+	// domain over compute; zone_a then chassis over edge; telem then tcu over tel
 	for i, bus in [-1, 0, -1, 1, 1, 2, 2] {
 		if bus < 0 {
 			continue

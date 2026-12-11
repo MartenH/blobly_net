@@ -45,7 +45,7 @@ name  = "far"
 buses = ["edge"]
 
 [[node]]
-name     = "tcu"
+name     = "telem"
 buses    = ["tel"]
 endpoint = { address = "192.168.77.51", port = 30490 }
 
@@ -146,21 +146,21 @@ fn test_ear_asks_by_wire_and_kind() {
 	assert e.frame('vcan9', 0x100, false) == none // a wire whose rows name no system bus
 	assert e.frame('nowhere', 0x100, false) == none
 	assert e.known['dom'] && e.known['gw']
-	assert !e.known['tcu'] // no SOME/IP row: its address is not heard
+	assert !e.known['telem'] // no SOME/IP row: its address is not heard
 	assert e.datagram('192.168.77.51:30490') == none
 }
 
 fn test_ear_names_a_datagram_by_its_source_address() {
 	sys := heard_fixture()
 	e := sys.ear([], true)
-	assert e.datagram('192.168.77.51:30490') or { '' } == 'tcu'
-	assert e.datagram('192.168.77.51:40000') or { '' } == 'tcu' // the port is not the node
+	assert e.datagram('192.168.77.51:30490') or { '' } == 'telem'
+	assert e.datagram('192.168.77.51:40000') or { '' } == 'telem' // the port is not the node
 	assert e.datagram('192.168.77.50:30490') or { '' } == 'gw'
 	assert e.datagram('[::ffff:192.168.77.50]:30490') or { '' } == 'gw'
 	// two nodes at one address: neither
 	assert e.datagram('192.168.77.60:30490') == none
 	assert e.datagram('10.0.0.1:30490') == none
-	assert e.known['tcu'] && e.known['gw'] && !e.known['twin_a']
+	assert e.known['telem'] && e.known['gw'] && !e.known['twin_a']
 	// an endpoint speaking no SOME/IP, and an address of a node on no segment: nobody
 	assert e.datagram('192.168.77.52:1') == none && !e.known['quiet']
 	assert e.datagram('192.168.77.53:1') == none && !e.known['offseg']
