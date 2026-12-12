@@ -41,6 +41,27 @@ fn test_an_announcing_node_sends_its_pdu_on_the_cycle() {
 	assert nm_frames_at(mut e, 850).len == 1
 }
 
+// the announcement goes out as the database's message of that frame would: classic where the
+// file says so, whatever the row
+fn test_an_announcement_takes_the_format_its_message_declares() {
+	mut e := nm_engine()
+	e.ecus[0].messages = [
+		SimMessage{
+			msg: candb.Message{
+				name:   'NM_Body'
+				id:     0x511
+				dlc:    8
+				format: .classic
+			}
+		},
+	]
+	f := nm_frames_at(mut e, 0)[0]
+	assert f.format_stated && !f.fd
+	// a message that states none leaves it to the row
+	e.ecus[0].messages[0].msg.format = .unstated
+	assert !nm_frames_at(mut e, 200)[0].format_stated
+}
+
 fn test_a_loop_wakes_for_the_next_announcement_and_not_for_a_released_one() {
 	mut e := nm_engine()
 	assert nm_frames_at(mut e, 0).len == 1

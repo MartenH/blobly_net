@@ -78,9 +78,10 @@ Per bus, the first of these that has one:
    never read as a PN mask. A frame whose sender the file names declares that ECU on it.
 3. **The DBC** loaded for the channel, where it marks its NM messages with Vector's AUTOSAR
    NM attributes ([dbc_attributes.md](dbc_attributes.md#read-not-ours)): every message whose
-   `NmAsrMessage` says yes is an NM frame, exactly those, read whole and as long as the file
-   makes it. Its sender is declared on it, with the node's `NmAsrNodeIdentifier` as its NID
-   where the file states one. The timeout is the network's `NmAsrTimeoutTime`.
+   `NmAsrMessage` says yes is an NM frame, exactly those, read from its first byte to the
+   length the file gives it. Its sender is declared on it, with the node's
+   `NmAsrNodeIdentifier` as its NID where the file states one. The timeout is the network's
+   `NmAsrTimeoutTime`.
 4. **The channel's own setting** in the project, which gives a range and a timeout and no
    names. It comes last, so a system model or a database for the same bus replaces it (the
    header names the source):
@@ -111,7 +112,9 @@ is up, in the GUI and headless alike, so a rest bus keeps an ECU under test awak
 hand-written cyclic frame. The PDU is the node's NID and a control bit vector of 0x00 (the network
 requested, nothing else said), in an 8-byte frame (the one blobly_emb's `comm/nm` sends and the
 shortest it reads), zeros elsewhere; an ARXML NM-PDU sits at its byte, as long as the file says,
-and a DBC's NM message is as long as the file makes it (one byte is the NID alone).
+and a DBC's NM message is as long as the file makes it (one byte is the NID alone). Where the
+node's database has a message on that id, the announcement goes out in the frame format the
+database states for it, as that message would.
 
 - **Its id and NID** come from the cluster's declaration of that node: the system model (a node on
   the bus with an `nm` offset announces on `lo + offset` with the offset as its NID), the ARXML

@@ -6,6 +6,7 @@ module sim
 import sync
 import blobly.candb
 import blobly.nm
+import blobly.project
 import blobly.transport
 
 // NmTx is one node's announcement in the engine: its PDU, when it is next due, and whether the
@@ -51,6 +52,18 @@ fn (ecu SimEcu) announces(id u32, ext bool) bool {
 	return false
 }
 
+// announcement_frame is the announcement as the ECU sends it: in the format its database states
+// for the message of that frame (project.declared_format), as that message would go out.
+fn (ecu SimEcu) announcement_frame(t NmTx) transport.CanFrame {
+	f := t.frame()
+	for m in ecu.messages {
+		if m.msg.id == t.ann.id && m.msg.ext == t.ann.ext {
+			return project.declared_format(m.msg).stamp(f) or { f }
+		}
+	}
+	return f
+}
+
 // announcement_dropped: a drop fault is armed on the ECU's database message of the announced frame,
 // which the announcement goes out in place of, so the announcement is what the drop holds back.
 fn (ecu SimEcu) announcement_dropped(t NmTx) bool {
@@ -77,7 +90,7 @@ fn (mut e Engine) step_nm(now_ms f64, send fn (f transport.CanFrame) bool) {
 				continue
 			}
 			if !e.ecus[i].announcement_dropped(*t) {
-				send(t.frame())
+				send(e.ecus[i].announcement_frame(*t))
 			}
 			t.next_ms += f64(t.ann.cycle_ms)
 			if t.next_ms <= now_ms {

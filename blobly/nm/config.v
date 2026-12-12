@@ -310,9 +310,10 @@ fn from_arxml(dbs []candb.Database) ?Config {
 
 // from_dbc reads the NM cluster the wire's DBCs state through Vector's AUTOSAR NM attributes
 // (candb.DbcNm): each message marked NmAsrMessage is one of the cluster's NM frames — exactly
-// those, as for an ARXML — whole and as long as the file makes it, and it declares its sender
-// with that node's NmAsrNodeIdentifier where the file states one. The cycle and the timeout are
-// those of the first such file that states them; with no timeout stated, the ARXML one.
+// those, as for an ARXML — read from its first byte to the length the file gives it, and it
+// declares its sender with that node's NmAsrNodeIdentifier where the file states one. The cycle
+// and the timeout are those of the first file with NM messages that states them; with no timeout
+// stated, the ARXML one.
 fn from_dbc(dbs []candb.Database) ?Config {
 	mut frames := map[u64]PduAt{}
 	mut decl := []Declared{}
@@ -321,14 +322,22 @@ fn from_dbc(dbs []candb.Database) ?Config {
 	mut cycle := 0
 	mut timeout := 0
 	for db in dbs {
-		mut any := false
+		if !db.messages.any(it.nm) {
+			continue
+		}
+		if cycle == 0 {
+			cycle = db.nm.cycle_ms
+		}
+		if timeout == 0 {
+			timeout = db.nm.timeout_ms
+		}
 		for m in db.messages {
 			k := frame_key(m.id, m.ext)
 			if !m.nm || k in frames {
 				continue
 			}
-			any = true
 			frames[k] = PduAt{
+				len:   m.dlc
 				frame: m.dlc
 			}
 			if m.id < lo {
@@ -346,12 +355,6 @@ fn from_dbc(dbs []candb.Database) ?Config {
 					ext:  m.ext
 				}
 			}
-		}
-		if any && cycle == 0 {
-			cycle = db.nm.cycle_ms
-		}
-		if any && timeout == 0 {
-			timeout = db.nm.timeout_ms
 		}
 	}
 	if frames.len == 0 {

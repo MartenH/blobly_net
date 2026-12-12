@@ -151,6 +151,14 @@ fn test_else_the_nm_messages_a_dbc_marks() {
 	// after an ARXML's frames, before the row's own range
 	a := configure(&sys, [own_row('body')], [arxml_db(), dbc_db()]) or { panic('') }
 	assert a.source == .arxml
+	// a one-byte NM message is read as its one byte, whatever follows it on the wire
+	assert c.pdu_at(0x18FF0010, true).pdu_of([u8(16), 0x08]) == [u8(16)]
+	// a file giving the frames and no timing takes the next file's
+	mut bare := dbc_db()
+	bare.nm.cycle_ms = 0
+	bare.nm.timeout_ms = 0
+	late := configure(&sys, [row('body')], [bare, dbc_db()]) or { panic('') }
+	assert late.cycle_ms == 200 && late.timeout_ms == 5000
 }
 
 fn test_a_dbcs_nodes_announce_their_identifier_in_the_frame_the_file_gives() {
