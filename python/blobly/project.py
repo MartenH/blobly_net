@@ -1034,7 +1034,8 @@ class Signal:
     "if_active", "none" or "other", None where it states none — `send_repeats` whether the send a
     change of it starts is repeated (a ...WithRepetition choice), and `sends_message` whether a
     change of it sends its message in the simulation: the signal says so itself ("on_write",
-    "on_change"), or no signal of an event or mixed message does."""
+    "on_change"), or no signal of an event or mixed message does (then every signal of it,
+    whatever its own send_type)."""
     __slots__ = ("name", "start_bit", "length", "byte_order", "kind", "signed", "factor", "offset",
                  "minimum", "maximum", "unit", "multiplexor", "multiplexed", "mux_value", "labels",
                  "raw_labels", "start_raw", "start", "send_type", "send_repeats", "sends_message")

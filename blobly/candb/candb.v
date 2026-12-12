@@ -48,14 +48,16 @@ pub mut:
 	send_repeats   bool
 }
 
-// SigSend is a signal's GenSigSendType as this model reads it.
+// SigSend is a signal's GenSigSendType as this model reads it: the signal's own word. Whether a
+// change of it sends its message is the message's rule (Message.sent_on), since an event or mixed
+// message none of whose signals says on write or on change is sent on a change of any of them.
 pub enum SigSend {
 	unstated  // the file gives none
-	cyclic    // sent with its message's cycle: a change of it starts no send
+	cyclic    // sent with its message's cycle: by its own word a change of it starts no send
 	on_write  // its message is sent when the signal is written, read as: when it changes
 	on_change // its message is sent when the signal changes
 	if_active // its message is sent while the signal is not at its inactive value: not acted on
-	not_sent  // NoSigSendType: a change of it starts no send
+	not_sent  // NoSigSendType: by its own word a change of it starts no send
 	other     // a choice this reader does not recognise: read as unstated
 }
 

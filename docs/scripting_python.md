@@ -2732,7 +2732,7 @@ A signal of a message (`msg.signals.EngineSpeed`). physical = raw × `factor` + 
 | `sig.start_raw`, `sig.start` | Its `GenSigStartValue` as raw bits and physical; `None` where the database states none. |
 | `sig.send_type` | Its `GenSigSendType`: `"cyclic"`, `"on_write"`, `"on_change"`, `"if_active"`, `"none"`, `"other"`, or `None` where unstated. |
 | `sig.send_repeats` | Whether the send a change of it starts is repeated (a `…WithRepetition` choice). |
-| `sig.sends_message` | Whether a change of it sends its message in the simulation: it says on write or on change, or no signal of an event or mixed message does. |
+| `sig.sends_message` | Whether a change of it sends its message in the simulation: it says on write or on change, or no signal of an event or mixed message does (then every signal of it, whatever its own `send_type`). |
 
 ### `UdsClient`, `NodeClient`
 

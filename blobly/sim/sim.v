@@ -665,7 +665,8 @@ fn (mut m SimMessage) step_change(now_ms f64, mut e Engine, ecu string, send fn 
 		}
 		if moved {
 			m.ev.raws = raws
-			m.ev.left = 1 + if repeat { m.msg.repetitions } else { 0 }
+			// never fewer than a change before it still owes
+			m.ev.left = math.max(m.ev.left, 1 + if repeat { m.msg.repetitions } else { 0 })
 		}
 	}
 	m.ev.set = m.set

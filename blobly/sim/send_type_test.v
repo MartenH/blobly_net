@@ -526,6 +526,7 @@ fn test_a_generator_sends_only_through_a_signal_that_says_so() {
 	}
 	assert frames_by(mut on_info, grid(500, 5)).filter(it[1] == '256').len == 0
 	assert !on_info.ecus[0].messages[0].sends()
+	assert unsent_note(on_info.ecus[0]) == '1 of its 2 messages are never sent, with no cycle to send them on (Ask); a message a signal sends (GenSigSendType) is sent when a generator or a value set changes such a signal'
 	mut on_req := Engine{
 		ecus: [build_configured_ecu(db, 'Body', {
 			'Req': gen_stepmod(0.2, 100, 0)
@@ -534,4 +535,28 @@ fn test_a_generator_sends_only_through_a_signal_that_says_so() {
 	assert frames_by(mut on_req, grid(500, 5)).filter(it[1] == '256').map(it[0]) == ['200.0', '400.0']
 	assert on_req.ecus[0].messages[0].sends()
 	assert unsent_note(on_req.ecus[0]) == ''
+}
+
+const burst_dbc = 'BU_: Body
+BO_ 258 Seat: 2 Body
+ SG_ Pos : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Heat : 8|8@1+ (1,0) [0|255] "" X
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange","OnChangeWithRepetition";
+BA_ "GenMsgNrOfRepetition" BO_ 258 2;
+BA_ "GenMsgCycleTimeFast" BO_ 258 10;
+BA_ "GenSigSendType" SG_ 258 Pos 4;
+BA_ "GenSigSendType" SG_ 258 Heat 3;
+'
+
+fn test_a_change_that_is_not_repeated_leaves_the_repetitions_another_still_owes() {
+	db := candb.parse_dbc(burst_dbc)!
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'Body')]
+	}
+	// Pos changes at 150: a send and two repetitions. Heat changes at 155, inside them
+	sent := sends_after(mut e, grid(300, 5), 258, [
+		SetAt{150, 'Seat', 'Pos', 3},
+		SetAt{155, 'Seat', 'Heat', 7},
+	])
+	assert sent == [['150.0', '[3, 0]'], ['160.0', '[3, 7]'], ['170.0', '[3, 7]']]
 }

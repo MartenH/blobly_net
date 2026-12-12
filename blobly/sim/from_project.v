@@ -124,24 +124,33 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 
 // unsent_note says how many of an ECU's messages it never sends, '' for none: no cycle
 // (Message.cyclic_period), no response rule answering with it, and no generator to change it
-// where its send type sends it on a change (a value a script sets sends it too). An NM message
-// (Message.nm) is the node's announcement, which the NM notes speak for.
+// where it is sent on a change (a value a script sets sends it too; the hint says which signals).
+// An NM message (Message.nm) is the node's announcement, which the NM notes speak for.
 pub fn unsent_note(ecu SimEcu) string {
 	mut names := []string{}
-	mut on_change := false
+	mut by_type := false
+	mut by_signal := false
 	for m in ecu.messages {
 		if m.sends() || m.msg.nm
 			|| ecu.rules.any(it.resp_id == m.msg.id && it.resp_ext == m.msg.ext) {
 			continue
 		}
-		on_change = on_change || m.msg.on_change()
+		rule := m.msg.change_sends()
+		by_signal = by_signal || rule.by_signal
+		by_type = by_type || (rule.by_type && !rule.by_signal)
 		names << m.msg.name
 	}
 	if names.len == 0 {
 		return ''
 	}
 	shown := if names.len > 5 { names[..5].join(', ') + ', …' } else { names.join(', ') }
-	hint := if on_change { '; an event message is sent when a generator or a value set changes one of its signals' } else { '' }
+	mut hint := ''
+	if by_type {
+		hint += '; an event message is sent when a generator or a value set changes one of its signals'
+	}
+	if by_signal {
+		hint += '; a message a signal sends (GenSigSendType) is sent when a generator or a value set changes such a signal'
+	}
 	return '${names.len} of its ${ecu.messages.len} messages are never sent, with no cycle to send them on (${shown})${hint}'
 }
 

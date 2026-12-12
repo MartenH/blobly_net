@@ -169,14 +169,16 @@ enum bb_send_type {
 	BB_SEND_OTHER = 5     /* a choice the reader does not recognise */
 };
 
-/* A signal's GenSigSendType as the database reads it (bb_signal.send_type). */
+/* A signal's GenSigSendType as the database reads it (bb_signal.send_type): the signal's own
+ * word. Whether a change of it sends its message is bb_signal.sends_message, since an event or
+ * mixed message none of whose signals says on write or on change is sent on a change of any. */
 enum bb_sig_send {
 	BB_SIG_SEND_UNSTATED = 0,  /* the file states none */
-	BB_SIG_SEND_CYCLIC = 1,    /* with its message's cycle: a change of it starts no send */
+	BB_SIG_SEND_CYCLIC = 1,    /* with its message's cycle: by its own word no send on a change */
 	BB_SIG_SEND_ON_WRITE = 2,  /* its message is sent when it is written, read as: when it changes */
 	BB_SIG_SEND_ON_CHANGE = 3, /* its message is sent when it changes */
 	BB_SIG_SEND_IF_ACTIVE = 4, /* sent while it is not at its inactive value: not acted on */
-	BB_SIG_SEND_NONE = 5,      /* NoSigSendType: a change of it starts no send */
+	BB_SIG_SEND_NONE = 5,      /* NoSigSendType: by its own word no send on a change */
 	BB_SIG_SEND_OTHER = 6      /* a choice the reader does not recognise */
 };
 
