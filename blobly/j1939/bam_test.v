@@ -69,6 +69,25 @@ fn test_a_pdu1_group_is_broadcast_only_to_the_global_address() {
 	}
 }
 
+// what the sender of a transfer puts on the wire: the BAM to every node, the request and the
+// packets to one — rejoined either way with no answer from the node
+fn test_transfer_frames_are_a_transfers_sender_side() {
+	global := long_msg(compose(6, 0xFF10, addr_global, 0x21), 20)
+	assert transfer_frames(global)! == bam_frames(global)!
+	one := long_msg(compose(6, 0xEF00, 0x05, 0x10), 12)
+	frames := transfer_frames(one)!
+	assert frames.len == 3 && frames.all(tp_shaped(it))
+	assert frames.map(it.id) == [compose(7, pgn_tp_cm, 0x05, 0x10), compose(7, pgn_tp_dt, 0x05, 0x10),
+		compose(7, pgn_tp_dt, 0x05, 0x10)]
+	done, faults := rejoined(frames, 10)
+	assert faults.len == 0
+	assert done.len == 1 && !done[0].bam && done[0].pgn == 0xEF00 && done[0].da == 0x05
+	assert done[0].data == one.data
+	if _ := transfer_frames(long_msg(compose(6, 0xEF00, 0x05, 0x10), 8)) {
+		assert false
+	}
+}
+
 fn test_message_frames_decides_one_frame_or_a_bam() {
 	msg := long_msg(compose(6, 0xFF10, addr_global, 0x21), 20)
 	assert (message_frames(msg, false, false) or { panic(err) }) == [msg] // not declared J1939
@@ -335,4 +354,11 @@ fn test_the_gap_runs_from_when_a_send_returned() {
 	assert next.len == 1 && next[0].tag == 2
 	assert !p.settle(next[0], true, 350)
 	p.abandon(2)
+}
+
+fn test_sent_to_moves_a_destination_only() {
+	assert sent_to(0x18EF2A31, 0xFF) == 0x18EFFF31
+	assert sent_to(0x18EF2A31, 0x10) == 0x18EF1031
+	// a PDU2 group has no destination
+	assert sent_to(0x18FECA21, 0x10) == 0x18FECA21
 }

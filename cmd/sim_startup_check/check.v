@@ -83,7 +83,8 @@ fn main() {
 		for cfg in ch.all_nodes() {
 			engine.ecus << build_node(db, cfg)
 		}
-		engine.attach_track(ch.track)
+		track, _ := ch.track.rejoined(db)
+		engine.attach_track(track)
 		// pump a few rounds of due_frames across a simulated 200ms, and on to the latest first
 		// send a start delay puts past it
 		mut count := 0

@@ -162,7 +162,10 @@ and need extracting again.
    message at the track's occurrences, the span over again, each through its own send path.
    And the extract's ([rest_bus.md](rest_bus.md#written-from-a-recording)): a rest bus created
    with a recording gets, per bus, the frames of the messages that came on no cycle as its
-   track. A transport session rejoined comes next.
+   track. And the transport session: a whole transfer of another node's message that is sent
+   on no cycle is in the track as a transfer of the database's message to the address it went
+   to, rejoined when the row is brought up and sent by the node's own BAM or connection, at
+   its recorded length.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
    recording (a message of another node that follows a change in one of ours at a steady delay, a
    status signal that follows a request signal) are proposed as rules for a person to confirm;

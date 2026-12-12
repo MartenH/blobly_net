@@ -76,6 +76,30 @@ pub fn bam_frames(f transport.CanFrame) ![]transport.CanFrame {
 	return out
 }
 
+// transfer_frames is the frames the sender of a transfer of the message `f` puts on the wire: its
+// BAM (bam_frames) where its group goes to every node, else the RTS of a connection to its node
+// (any number of packets per CTS) and the data packets — a long message as a log holds it, which
+// a Reassembler rejoins.
+pub fn transfer_frames(f transport.CanFrame) ![]transport.CanFrame {
+	if !f.extended || decompose(f.id).da() == addr_global {
+		return bam_frames(f)
+	}
+	n := f.data.len
+	if n < tp_min_size || n > tp_max_size {
+		return error('a transport-protocol message is ${tp_min_size} .. ${tp_max_size} bytes, not ${n}')
+	}
+	id := decompose(f.id)
+	group := id.pgn()
+	packets := packets_for(n)
+	mut out := []transport.CanFrame{cap: packets + 1}
+	out << control_frame(id.sa, id.da(), [cm_rts, u8(n & 0xFF), u8(n >> 8), u8(packets), 0xFF,
+		pgn_byte(group, 0), pgn_byte(group, 1), pgn_byte(group, 2)])
+	for k in 1 .. packets + 1 {
+		out << dt_packet(id.sa, id.da(), f.data, k)
+	}
+	return out
+}
+
 // dt_packet is TP.DT packet `k` (from 1) of `data` from `sa` to `da`: its seven bytes, the last
 // packet padded with 0xFF.
 fn dt_packet(sa u8, da u8, data []u8, k int) transport.CanFrame {

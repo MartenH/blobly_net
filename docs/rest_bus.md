@@ -702,6 +702,25 @@ by hand. Its interface column is not read.
 - **Which frames.** Those whose id is a tracked message's in the bus's databases. Any other
   frame in the file is not sent, and counted in a warning at Start; a tracked message the file
   holds no frame of is named there too.
+- **A message past 8 bytes** on a bus whose databases declare J1939 messages is in the file as
+  a log of the bus holds it: the frames of its transfer, the announcement (a BAM, or the
+  request of a connection) and the data packets after it.
+
+  ```text
+  (2.100000) can1 1CECFF21#20140003FFCAFE00
+  (2.100000) can1 1CEBFF21#0140414243444546
+  (2.100000) can1 1CEBFF21#024748494A4B4C4D
+  (2.100000) can1 1CEBFF21#034E4F50515253FF
+  ```
+
+  The transfer is rejoined and is one occurrence of the message its group and source address
+  name, at the time of the announcement; the node then sends it as it was recorded: every byte
+  of it, whatever length the database gives the message (a database often gives a message 8
+  bytes that is longer only now and then), and to the address it went to — a broadcast as a
+  BAM, one to a node as a connection to that node ([J1939](j1939.md)) — paced as any the node
+  sends. The packets' own times are not kept. A transfer that is not whole (a packet missing,
+  an abort) is not sent, and counted in a warning at Start; the answers of the receiving node
+  need not be in the file.
 - **The payload** is sent at the length the database gives the message. One recorded longer is
   cut, one recorded shorter is completed with the message's start values (on the multiplexor
   page it selects itself), and how many is said once when the simulation starts. Bits no signal covers go out as recorded: a `fill:` does
@@ -775,6 +794,14 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   message learns no values, its payloads being the recorded ones. One recorded under another
   identity than the database's (a J1939 group from another source address) is written under
   the database's.
+  - **A message that came as transfers** (J1939's transport protocol: one past 8 bytes) and
+    that the database gives no cycle is the track's too, whatever its rhythm was: each whole
+    transfer of it is written as a transfer of the database's message to the address it went
+    to, at the time it was announced. So are the transfers of a message on no cycle that came
+    as single frames too. A transfer the recording cuts short, or that was aborted, is not a
+    whole one. Of several source addresses one message came from, the one with the most whole
+    transfers is written. The transfers left out — of a message sent on a cycle, or from
+    another address — are counted in a line of their own.
   - A bus's track takes at most 100000 frames. Where one is full the tracks of every bus end
     there, and the note says how much of the recording they hold
     (`..., the recording's first 612.4 s`). Cycles and values are still learned from all of it.
@@ -782,8 +809,7 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
     it goes out when the recording sent it, asked or not.
 - **Not learned:** the messages of the ECU under test; the counter and checksum of a protected
   window that was populated, which the simulated node stamps live; the frame a node announces
-  network management on; the frames of a J1939 transport session, which carry a message past
-  8 bytes and are not in the track yet ([the plan](rest_bus_design.md#phases)).
+  network management on; the cycle and the values of a message that came only as transfers.
 - **Where the files go.** A folder beside the project named after it (`bench.blobnet`:
   `bench/cabin.yaml`, and `bench/cabin.log` for its track). A bus that learned nothing gets no
   file. A file in the way is refused like the project's own, unless `overwrite=True`

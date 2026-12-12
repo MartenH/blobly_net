@@ -83,6 +83,12 @@ pub fn (i Id) da() u8 {
 	return if i.pdu1() { i.ps } else { addr_global }
 }
 
+// sent_to is `id` with the destination `da`: the PS byte of a PDU1 id. A PDU2 id has no
+// destination and is as it was.
+pub fn sent_to(id u32, da u8) u32 {
+	return if decompose(id).pdu1() { (id & ~u32(0xFF00)) | (u32(da) << 8) } else { id }
+}
+
 // pgn is decompose(id).pgn(), for the callers that want only that — candb's PGN-fallback
 // lookup is one.
 pub fn pgn(id u32) u32 {
