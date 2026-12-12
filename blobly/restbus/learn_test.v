@@ -566,6 +566,18 @@ fn test_a_plan_names_its_recording_a_line_at_a_time() {
 	assert profile_file('bench', 'a/b', []) == 'bench/a_b.yaml'
 	assert profile_file('bench', 'Bus', ['bench/bus.yaml']) == 'bench/Bus_2.yaml'
 	assert profile_file('bench', 'a_b', ['bench/a_b.yaml', 'bench/a_b_2.yaml']) == 'bench/a_b_3.yaml'
+	// every file a create may write, before anything is read
+	three := Plan{
+		buses: [BusPlan{
+			name: 'Bus'
+		}, BusPlan{
+			name: 'bus'
+		}, BusPlan{
+			databases: ['dbs/rear.dbc']
+		}]
+	}
+	assert three.learned_files('out/bench.blobnet') == ['bench/Bus.yaml', 'bench/bus_2.yaml',
+		'bench/rear.yaml']
 }
 
 fn test_the_example_s_learned_file_is_what_its_recording_gives() {

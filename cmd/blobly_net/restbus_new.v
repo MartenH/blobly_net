@@ -64,6 +64,7 @@ mut:
 
 const restbus_rows = 10 // buses shown before the table scrolls
 const restbus_name_cap = 48 // a bus's name, as long as the Configuration panel keeps a row's
+const restbus_recorded_cap = 128 // a recorded bus, as its recording names it
 
 // open_restbus_new opens the dialog, as it was left.
 fn (mut app App) open_restbus_new() {
@@ -114,7 +115,7 @@ fn (mut app App) restbus_add_db(path string) {
 			name_buf: mkbuf(name, restbus_name_cap)
 			addr_buf: mkbuf(default_address(app.restbus_new.adapters[0], name, app.restbus_taken(-1)),
 				cfg_address_cap)
-			rec_buf:  mkbuf('', restbus_name_cap)
+			rec_buf:  mkbuf('', restbus_recorded_cap)
 		}
 	}
 }
@@ -162,17 +163,16 @@ fn (ui RestbusNewUi) plan() restbus.Plan {
 	}
 }
 
-// learning_plan is the plan with the recording: each row's recorded bus where one is typed, and
-// no database as loaded — the job that reads the recording reads the files as they are then.
+// learning_plan is the plan with the recording, and each row's recorded bus where one is typed.
+// Its databases are the ones the dialog loaded and showed, so the job reads no file but the
+// recording.
 fn (ui RestbusNewUi) learning_plan() restbus.Plan {
 	base := ui.plan()
 	mut buses := []restbus.BusPlan{}
 	for k, b in base.buses {
 		buses << restbus.BusPlan{
-			name:      b.name
-			iface:     b.iface
-			databases: b.databases
-			recorded:  vgui.buf_str(ui.rows[k].rec_buf).trim_space()
+			...b
+			recorded: vgui.buf_str(ui.rows[k].rec_buf).trim_space()
 		}
 	}
 	return restbus.Plan{
@@ -296,22 +296,19 @@ fn restbus_job(app &App, plan restbus.Plan, job &RestbusJob) {
 }
 
 // restbus_create_at starts the Create with a recording for the project file `path` (`.blobnet`
-// where it names no project extension). A project there, or learned files where its own go, is
-// refused before the recording is read, unless the dialog says to replace what exists.
+// where it names no project extension). A project there, or a file where a bus's learned values
+// may go, is refused before the recording is read, unless the dialog says to replace what exists.
 fn (mut app App) restbus_create_at(path string) {
 	p := project_file_named(path)
+	plan := app.restbus_new.learning_plan()
 	if !app.restbus_new.replace {
-		folder := os.join_path(os.dir(p), restbus.learned_dir(p))
-		held := if os.exists(p) {
-			'${p} exists'
-		} else if (os.ls(folder) or { []string{} }).any(it.ends_with('.yaml')) {
-			'${folder} holds learned files'
-		} else {
-			''
-		}
-		if held != '' {
-			app.restbus_new.failed = '${held}: name another file, or tick "replace existing files"'
-			return
+		mut outs := [p]
+		outs << plan.learned_files(p).map(os.join_path(os.dir(p), it))
+		for f in outs {
+			if os.exists(f) {
+				app.restbus_new.failed = '${f} exists: name another file, or tick "replace existing files"'
+				return
+			}
 		}
 	}
 	job := &RestbusJob{
@@ -320,7 +317,7 @@ fn (mut app App) restbus_create_at(path string) {
 	}
 	app.restbus_new.failed = ''
 	app.restbus_new.job = job
-	spawn restbus_job(app, app.restbus_new.learning_plan(), job)
+	spawn restbus_job(app, plan, job)
 }
 
 // restbus_job_poll takes the result of the job the dialog waits for, once it is done: a refusal

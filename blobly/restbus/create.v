@@ -166,6 +166,17 @@ fn profile_file(folder string, name string, taken []string) string {
 	return file
 }
 
+// learned_files is every file a create of the plan for the project file `path` may write a
+// bus's profile to, from the project's directory: each bus's, as if every bus learned something.
+pub fn (plan Plan) learned_files(path string) []string {
+	folder := learned_dir(path)
+	mut files := []string{}
+	for bp in plan.buses {
+		files << profile_file(folder, bp.called(), files.map(it.to_lower()))
+	}
+	return files
+}
+
 // counted is `n` of a thing, in the singular for one.
 fn counted(n int, one string, many string) string {
 	return '${n} ${if n == 1 { one } else { many }}'
