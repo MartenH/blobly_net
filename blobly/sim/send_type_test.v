@@ -560,3 +560,32 @@ fn test_a_change_that_is_not_repeated_leaves_the_repetitions_another_still_owes(
 	])
 	assert sent == [['150.0', '[3, 0]'], ['160.0', '[3, 7]'], ['170.0', '[3, 7]']]
 }
+
+const paged_dbc = 'BU_: Body
+BO_ 259 Paged: 2 Body
+ SG_ Page M : 0|8@1+ (1,0) [0|255] "" X
+ SG_ One m1 : 8|8@1+ (1,0) [0|255] "" X
+ SG_ Two m2 : 8|8@1+ (1,0) [0|255] "" X
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange";
+BA_ "GenSigSendType" SG_ 259 One 3;
+BA_ "GenSigSendType" SG_ 259 Two 3;
+'
+
+fn test_a_signal_of_a_page_the_frame_does_not_carry_sends_nothing() {
+	db := candb.parse_dbc(paged_dbc)!
+	// both pages' signals step every 0.2 s; the frame carries page 1
+	mut e := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Page': gen_const(1)
+			'Two':  gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut e, grid(900, 5)).len == 0
+	mut on_page := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Page': gen_const(1)
+			'One':  gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut on_page, grid(500, 5)).map(it[0]) == ['200.0', '400.0']
+}

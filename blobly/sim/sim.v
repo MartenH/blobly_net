@@ -225,13 +225,17 @@ pub fn (m SimMessage) sends() bool {
 // change_raws is the raw value each generator that moves with time (Gen.follows_time) gives its
 // signal at time t (s), for the signals whose change sends the message (Message.sent_on), a value
 // set on the signal standing in for it where the payload takes that value (payload_of): what a
-// change is a change of. Beside each, whether a send it starts is repeated (Message.repeats_on).
+// change is a change of. A multiplexed signal of a page the frame does not carry stays at the
+// value it had when last carried, since nothing of it is on the wire. Beside each, whether a send
+// it starts is repeated (Message.repeats_on).
 fn (m SimMessage) change_raws(t f64, rule candb.ChangeSends) ([]u64, []bool) {
 	mut out := []u64{cap: m.signals.len}
 	mut repeats := []bool{cap: m.signals.len}
 	mut taken := []bool{}
+	mut data := []u8{}
 	if m.set.len > 0 {
-		taken = set_taken(m.msg, m.payload(t, m.set))
+		data = m.payload(t, m.set)
+		taken = set_taken(m.msg, data)
 	}
 	for s in m.signals {
 		if !s.gen.follows_time() {
@@ -242,11 +246,22 @@ fn (m SimMessage) change_raws(t f64, rule candb.ChangeSends) ([]u64, []bool) {
 				continue
 			}
 			if rule.sent_on(sig) {
-				mut v := s.gen.value(t, 0)
-				if taken.len > 0 && taken[i] {
-					v = set_value_of(m.set, s.name) or { v }
+				mut carried := true
+				if sig.is_multiplexed {
+					if data.len == 0 {
+						data = m.payload(t, m.set)
+					}
+					carried = m.msg.carriage(data).carries(sig)
 				}
-				out << sig.raw_from_phys(v)
+				if carried {
+					mut v := s.gen.value(t, 0)
+					if taken.len > 0 && taken[i] {
+						v = set_value_of(m.set, s.name) or { v }
+					}
+					out << sig.raw_from_phys(v)
+				} else {
+					out << if out.len < m.ev.raws.len { m.ev.raws[out.len] } else { u64(0) }
+				}
 				repeats << m.msg.repeats_on(sig)
 			}
 			break
