@@ -412,14 +412,14 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	if proj.under_test.len > 0 {
 		mut derived := []candb.Database{}
 		for ci in 0 .. proj.channels.len {
-			if proj.channels[ci].enabled && proj.derives_rest(ci) {
+			if proj.derives_rest(ci) {
 				db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
 				proj.derive_rest(ci, db)
 				derived << db
 			}
 		}
 		r.proj = proj
-		for w in project.under_test_unknown(proj.under_test, derived) {
+		for w in project.under_test_notes(proj.under_test, derived) {
 			o.err('warning: ${w}')
 		}
 	}

@@ -69,7 +69,7 @@ fn test_the_rest_bus_is_every_sender_but_the_ecu_under_test() {
 	assert rest_nodes(db, []) == []
 }
 
-fn test_the_first_row_with_databases_on_a_wire_takes_the_rest_bus() {
+fn test_the_first_enabled_row_with_databases_on_a_wire_takes_the_rest_bus() {
 	mut p := parse(ut_project)!
 	db := candb.parse_dbc(ut_db)!
 	assert p.derives_rest(0)
@@ -84,6 +84,9 @@ fn test_the_first_row_with_databases_on_a_wire_takes_the_rest_bus() {
 	// the row's own simulate: first, a name in both once
 	assert p.channels[2].all_nodes().map(it.name) == ['Seat', 'Door', 'Gateway']
 	assert p.channels[3].all_nodes().len == 0
+	// Seat is the row's own word, Door the project's alone
+	assert !p.channels[2].rest_only('Seat')
+	assert p.channels[2].rest_only('Door')
 	// what was derived is not written
 	assert !p.to_yaml().contains('Gateway')
 	// with no ECU under test a row keeps to its own list
@@ -93,6 +96,31 @@ fn test_the_first_row_with_databases_on_a_wire_takes_the_rest_bus() {
 	}
 	assert p.channels[0].all_nodes().len == 0
 	assert p.channels[2].all_nodes().map(it.name) == ['Seat']
+}
+
+// A row switched off states nothing about its wire: the next enabled row with databases takes
+// the rest bus. A wire an enabled row only listens on, or replays a recording onto, takes none.
+fn test_a_disabled_listening_or_replaying_row_changes_who_takes_the_rest_bus() {
+	mut p := parse(ut_project)!
+	p.channels[0].enabled = false
+	assert !p.derives_rest(0)
+	assert p.derives_rest(1), 'the enabled row on the wire'
+	p.channels[0].enabled = true
+	p.channels[1].listen_only = true
+	assert !p.derives_rest(0), 'the wire only listens'
+	assert !p.derives_rest(1)
+	p.channels[1].listen_only = false
+	p.channels[1].mode = .replay
+	assert !p.derives_rest(0), 'the wire is replayed onto'
+	p.channels[1].enabled = false
+	assert p.derives_rest(0), 'a replay row switched off'
+	// a row that stops deriving loses what it had
+	db := candb.parse_dbc(ut_db)!
+	p.derive_rest(0, db)
+	assert p.channels[0].rest.len == 3
+	p.channels[0].enabled = false
+	p.derive_rest(0, db)
+	assert p.channels[0].rest.len == 0
 }
 
 fn test_an_ecu_under_test_a_row_simulates_is_said() {
@@ -116,9 +144,19 @@ buses:
 
 fn test_an_ecu_under_test_no_database_names_is_said() {
 	db := candb.parse_dbc(ut_db)!
-	assert under_test_unknown(['Body', 'Bdoy', 'Idle'], [db]) == [
+	assert under_test_notes(['Body', 'Bdoy', 'Idle'], [db]) == [
 		"under_test: Bdoy sends no message of any row's databases, so nothing is left out for it",
 		"under_test: Idle sends no message of any row's databases, so nothing is left out for it",
 	]
-	assert under_test_unknown(['Body'], [db]) == []
+	assert under_test_notes(['Body'], [db]) == []
+}
+
+// A message with several transmitters is sent by each simulated one, so one an ECU under test
+// shares with a simulated node goes out beside the ECU's own: said, per pair of nodes.
+fn test_a_message_shared_with_a_simulated_node_is_said() {
+	db := candb.parse_dbc(ut_db + 'BO_ 260 Also: 2 Gateway\n SG_ Y : 0|8@1+ (1,0) [0|255] "" Body\nBO_TX_BU_ 260 : Gateway,Door;\n')!
+	assert under_test_notes(['Door'], [db]) == [
+		"under_test: Gateway is simulated and sends Shared and 1 more, which Door sends too: sent beside the ECU's own",
+	]
+	assert under_test_notes(['Door', 'Gateway'], [db]) == []
 }

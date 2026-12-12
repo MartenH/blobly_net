@@ -3,6 +3,14 @@
 -- every other node each bus's database gives a message to send is simulated there, with no
 -- `simulate:` on any bus. Brake on `chassis`, Door and Seat on `cabin`; nothing of Body's.
 
+-- reads away what is queued on a channel
+local function drain(channel)
+  local deadline = now_ms() + 500
+  while now_ms() < deadline do
+    if not bus.recv(channel, 10) then return end
+  end
+end
+
 -- every id read on a channel in the next window_ms
 local function ids_heard(channel, window_ms)
   local seen = {}
@@ -37,6 +45,7 @@ test("a derived node is a simulated node: a fault on it takes effect", function(
   local id = dbc.message("cabin", "DoorState").id
   sim.fault("cabin", "Door", "DoorState", "drop")
   sleep_ms(150)
+  drain("cabin")
   local seen = ids_heard("cabin", 400)
   check.truthy(not seen[id], "DoorState dropped")
   sim.clear_fault("cabin", "Door", "DoorState")

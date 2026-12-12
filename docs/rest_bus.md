@@ -148,8 +148,8 @@ buses:
 ```
 
 That is [`projects/restbus-under-test.blobnet`](../projects/restbus-under-test.blobnet). On
-every CAN bus with a database, each node that database gives a message to send is simulated,
-except the ones listed: `Brake` on `chassis`, `Door` and `Seat` on `cabin`, nothing of `Body`'s.
+every enabled CAN bus with a database, each node that database gives a message to send is
+simulated, except the ones listed: `Brake` on `chassis`, `Door` and `Seat` on `cabin`, nothing of `Body`'s.
 A database added to a bus, or a node added to a database, is in the rest bus at the next Start
 with nothing to edit.
 
@@ -164,8 +164,14 @@ with nothing to edit.
   ECU under test all the same simulates it, and the project says so when it is opened.
 - **A name no database has a message for** leaves nothing out; the Log, or the runner's output,
   says so.
-- **Two rows on one wire**: the first row with a database, in file order, carries the rest bus,
-  so the wire is simulated once.
+- **Two rows on one wire**: the first enabled row with a database, in file order, carries the
+  rest bus, so the wire is simulated once.
+- **A wire that only listens** (`listen_only`), or one a row **replays a recording** onto
+  ([below](#from-a-recording-instead)), gets none: nothing may be sent on the first, and the
+  recording is the second's rest bus.
+- **A node is left out, not a message.** A message with several transmitters (`BO_TX_BU_`) is
+  sent by each simulated one, so one the ECU under test shares with a simulated node goes out
+  beside the ECU's own. That is said too.
 - The databases may be DBC or ARXML. DoIP, SOME/IP and LIN rows are not touched.
 
 The key has no field in the Buses tab: type it in **Configuration ▸ File**. A project with it

@@ -1654,7 +1654,7 @@ fn (mut app App) rebuild_from_proj() {
 			}
 		}
 	}
-	for w in project.under_test_unknown(app.proj.under_test, rest_dbs) {
+	for w in project.under_test_notes(app.proj.under_test, rest_dbs) {
 		app.elog('project: ${w}')
 	}
 	for di, db in app.dbs {

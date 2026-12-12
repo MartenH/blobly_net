@@ -34,26 +34,37 @@ pub fn rest_nodes(db candb.Database, under_test []string) []string {
 	return db_senders(db).filter(it !in under_test)
 }
 
-// derives_rest is whether row `i` takes the project's rest bus: a CAN row with databases, the
-// first such on its wire in project order — enabled or not, as a row's own `simulate:` is its
-// own — so two rows reading one wire do not each simulate it.
+// derives_rest is whether row `i` takes the project's rest bus: an enabled CAN row with
+// databases, the first such on its wire in project order, so two rows reading one wire do not
+// each simulate it. A wire an enabled row only listens on (`listen_only`) or replays a recording
+// onto (`mode: replay`) takes none: nothing may be sent there, or the recording is its rest bus.
 pub fn (p Project) derives_rest(i int) bool {
 	if p.under_test.len == 0 || i < 0 || i >= p.channels.len {
 		return false
 	}
 	row := p.channels[i]
-	if row.kind() != .can || row.databases.len == 0 {
+	if !row.enabled || row.kind() != .can || row.databases.len == 0 {
 		return false
 	}
 	wire := transport.destination_key_for(row.adapter, row.iface)
-	for j in 0 .. i {
-		other := p.channels[j]
-		if other.kind() == .can && other.databases.len > 0
-			&& transport.destination_key_for(other.adapter, other.iface) == wire {
+	// every enabled CAN row on the wire: one that silences or replays it, or an earlier one with
+	// databases, takes the rest bus from this row
+	for j, other in p.channels {
+		if !other.enabled || other.kind() != .can
+			|| transport.destination_key_for(other.adapter, other.iface) != wire {
+			continue
+		}
+		if other.listen_only || other.mode == .replay || (j < i && other.databases.len > 0) {
 			return false
 		}
 	}
 	return true
+}
+
+// rest_only is whether `name` is simulated on the row by the project's `under_test:` alone: in
+// its rest bus, and named by neither its `simulate:` nor its `nodes:`.
+pub fn (ch Channel) rest_only(name string) bool {
+	return name in ch.rest && name !in ch.simulate && !ch.nodes.any(it.name == name)
 }
 
 // derive_rest sets row `i`'s rest bus from `db`, the row's databases merged: `rest_nodes` where
@@ -84,18 +95,44 @@ fn under_test_conflicts(p Project) []string {
 	return out
 }
 
-// under_test_unknown names each ECU under test that sends no message of any of `dbs`, the
-// databases of the rows the project's rest bus is derived for: a name nothing is left out for.
-pub fn under_test_unknown(under_test []string, dbs []candb.Database) []string {
+// under_test_notes is what the project's `under_test:` leaves to say once `dbs`, the databases of
+// the rows a rest bus is derived for, are known: each ECU under test that sends no message of any
+// of them, a name nothing is left out for; and each simulated node that sends messages an ECU
+// under test sends too (several transmitters, a DBC's BO_TX_BU_), which go out beside the ECU's
+// own, since a node is left out and not a message.
+pub fn under_test_notes(under_test []string, dbs []candb.Database) []string {
 	mut known := []string{}
+	mut pairs := []string{} // "<simulated node> <ECU under test>", in the order first met
+	mut shared := map[string][]string{} // the messages of each pair
 	for db in dbs {
-		known << db_senders(db)
+		for m in db.messages {
+			senders := m.senders()
+			real := senders.filter(it in under_test)
+			for s in senders {
+				if s !in known {
+					known << s
+				}
+				if real.len > 0 && s !in under_test {
+					pair := '${s} ${real[0]}'
+					if pair !in shared {
+						pairs << pair
+					}
+					shared[pair] << m.name
+				}
+			}
+		}
 	}
 	mut out := []string{}
 	for n in under_test {
 		if n !in known {
 			out << 'under_test: ${n} sends no message of any row\'s databases, so nothing is left out for it'
 		}
+	}
+	for pair in pairs {
+		node, ecu := pair.split_once(' ') or { continue }
+		msgs := shared[pair]
+		more := if msgs.len > 1 { ' and ${msgs.len - 1} more' } else { '' }
+		out << 'under_test: ${node} is simulated and sends ${msgs[0]}${more}, which ${ecu} sends too: sent beside the ECU\'s own'
 	}
 	return out
 }
