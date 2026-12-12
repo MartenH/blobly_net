@@ -409,7 +409,12 @@ pub fn (db Database) messages_from(node string) []Message {
 // a node means.
 pub fn (mut db Database) remove_node(name string) {
 	db.nodes = db.nodes.filter(it != name)
-	db.nm.nids.delete(name)
+	if name in db.nm.nids {
+		// replaced, not written in place: a copy of the database shares the map
+		mut nids := db.nm.nids.clone()
+		nids.delete(name)
+		db.nm.nids = nids.move()
+	}
 	for mut m in db.messages {
 		if m.sender == name {
 			m.sender = ''

@@ -146,14 +146,16 @@ pub fn announced_frame(anns []nm.Announce, node string, msg candb.Message) bool 
 	return anns.any(it.node == node && it.id == msg.id && it.ext == msg.ext)
 }
 
+// announces_on: `msg` is the frame `node` announces NM on, on this row's wire.
+fn (t FaultTarget) announces_on(node string, msg candb.Message) bool {
+	anns, _ := nm.announcements(t.nm, t.nodes)
+	return announced_frame(anns, node, msg)
+}
+
 // announced_refusal refuses a fault `kind` other than drop on `msg`, a frame `node` announces NM
 // on.
 fn (t FaultTarget) announced_refusal(node string, msg candb.Message, kind FaultKind) ! {
-	if kind == .drop {
-		return
-	}
-	anns, _ := nm.announcements(t.nm, t.nodes)
-	if announced_frame(anns, node, msg) {
+	if kind != .drop && t.announces_on(node, msg) {
 		return error('"${msg.name}" is the frame "${node}" announces NM on, sent as its NM PDU — only drop applies to it')
 	}
 }

@@ -797,8 +797,8 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   `apply_injected` every pass (so the GUI's loop and the headless runner both serve it) and written
   over the generators, before protection (`apply_set` in `SimMessage.build` and a response rule's
   build), so the checksum covers it. Refused by ONE rule (`FaultTarget.set_signal` /
-  `clear_signal`): a node not simulated there, a message it does not send, a signal it does not
-  have, the E2E counter or CRC, a signal past the payload, a value the width cannot hold
+  `clear_signal`): a node not simulated there, a message it does not send, the frame it announces
+  NM on (`announces_on`, sent as its NM PDU), a signal it does not have, the E2E counter or CRC, a signal past the payload, a value the width cannot hold
   (`encodable_refusal`; past the declared range is allowed). `clear_all` (a headless start, a project load)
   clears both tables, the GUI's Start the values; `clear_faults` the faults only.
 - **Dialogs do not dock** (`vgui.begin_dialog`, #306; a popup modal is pinned to the main viewport

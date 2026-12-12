@@ -1214,8 +1214,8 @@ the same rule in the engine. [rest_bus.md](rest_bus.md) is the guided path to a 
   the message), which goes out from the project's source again; `net.clear_signals()` lets go of
   every one. A start clears them too; `clear_faults()` leaves them.
 - **A value that could not reach the wire is refused**, with `blobly.SignalRefused` saying why: a
-  DoIP or SOME/IP channel, a node not simulated on that channel, a message the node does not send,
-  a signal the message does not have, the E2E counter or checksum (protection overwrites it), a
+  DoIP or SOME/IP channel, a node not simulated on that channel, a message the node does not send
+  or announces NM in the place of, a signal the message does not have, the E2E counter or checksum (protection overwrites it), a
   signal past the payload, a value past what the signal's width holds. A value past the signal's
   declared range is not refused: a test sends one on purpose. A value that is not a number is a
   `TypeError`; the project must be started (`BloblyError`, code -3, otherwise).

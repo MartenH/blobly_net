@@ -206,7 +206,8 @@ in the project ([nm.md](nm.md#where-the-nm-configuration-comes-from)); otherwise
 On an ARXML's cluster, a DBC's or a row's own range, no cycle stated is no announcements. A script releases the network for the row's simulated nodes
 (Python `ch.nm().release()`, Lua `nm.release(ch)`), which then fall silent, and requests it again.
 A `drop` fault on the DBC message of the announced id drops the announcement; any other fault
-there is refused, since the announcement goes out in that message's place. An ARXML frame keeps
+there is refused, and so is a value set on one of its signals, since the announcement goes out
+in that message's place. An ARXML frame keeps
 its `FRAME-LENGTH`, the PDU placed at its byte.
 [nm.md](nm.md#simulated-nodes-announce) has the rules.
 

@@ -13,13 +13,17 @@ pub mut:
 	// a node's NmAsrNodeIdentifier, where the file states one for it; never the file-wide
 	// default, which every node would share
 	nids map[string]int
+	// that default as the file states it, kept for the writer alone
+	nid_default int
 }
 
 // nm_net_attrs are the network attributes read as a whole number of ms.
 const nm_net_attrs = ['NmAsrCanMsgCycleTime', 'NmAsrTimeoutTime']
 
-// announce_period is the cycle a simulated sender announces NM message `m` on: the cluster's,
-// for a message marked as one whose sender the file gives a node identifier; 0 otherwise.
+// announce_period is the cycle a simulated sender announces NM message `m` on, by this file
+// alone: the cluster's, for a message marked as one whose sender the file gives a node
+// identifier; 0 otherwise. A run's rule is nm.announcements, which also takes what a project
+// adds.
 pub fn (db Database) announce_period(m Message) int {
 	senders := m.senders()
 	if !m.nm || senders.len == 0 || senders[0] !in db.nm.nids {
@@ -32,7 +36,7 @@ pub fn (db Database) announce_period(m Message) int {
 struct NmAttrs {
 mut:
 	lines    []string          // BA_ records of the four attributes, each at its own scope
-	defaults map[string]string // BA_DEF_DEF_ of NmAsrMessage and the two network attributes
+	defaults map[string]string // BA_DEF_DEF_ of the four attributes
 	choices  []string          // NmAsrMessage's ENUM as this file declares it
 }
 
@@ -51,10 +55,11 @@ fn (mut c NmAttrs) take(line string) bool {
 	}
 	name := f[1].trim('"')
 	if f[0] == 'BA_DEF_DEF_' {
-		if name == 'NmAsrMessage' || name in nm_net_attrs {
+		mine := name == 'NmAsrMessage' || name == 'NmAsrNodeIdentifier' || name in nm_net_attrs
+		if mine {
 			c.defaults[name] = f[2..].join(' ')
 		}
-		return name == 'NmAsrMessage' || name == 'NmAsrNodeIdentifier' || name in nm_net_attrs
+		return mine
 	}
 	mine := match name {
 		'NmAsrMessage' { f[2] == 'BO_' && f.len >= 5 }
@@ -119,7 +124,10 @@ fn (c NmAttrs) resolve(mut msgs []MsgBuilder, by_id map[u32]int) (DbcNm, []strin
 		}
 	}
 	for name, value in c.defaults {
-		if name == 'NmAsrMessage' {
+		if name == 'NmAsrNodeIdentifier' {
+			n := attr_count(value) or { 0 }
+			nm.nid_default = if n >= 0 && n <= 255 { n } else { 0 }
+		} else if name == 'NmAsrMessage' {
 			yes := nm_yes(value, c.choices) or {
 				notes << 'BA_DEF_DEF_ NmAsrMessage ${value} ${err.msg()}; not read'
 				continue
@@ -158,9 +166,9 @@ fn nm_records(msgs []Message, nm DbcNm) ([]string, []string, []string) {
 			vals << 'BA_ "${name}" ${ms};'
 		}
 	}
-	if nm.nids.len > 0 {
+	if nm.nids.len > 0 || nm.nid_default > 0 {
 		defs << 'BA_DEF_ BU_ "NmAsrNodeIdentifier" HEX 0 255;'
-		defaults << 'BA_DEF_DEF_ "NmAsrNodeIdentifier" 0;'
+		defaults << 'BA_DEF_DEF_ "NmAsrNodeIdentifier" ${nm.nid_default};'
 		mut nodes := nm.nids.keys()
 		nodes.sort()
 		for n in nodes {

@@ -60,9 +60,12 @@ fn test_a_save_keeps_the_cluster() {
 	assert back.nm.nids == db.nm.nids
 	assert back.nm.cycle_ms == 200 && back.nm.timeout_ms == 5000
 	assert back.read_notes == [] && back.unread == [] && back.to_dbc() == db.to_dbc()
-	// a node deleted in the editor takes its identifier with it
+	// a node deleted in the editor takes its identifier with it, out of this copy alone
+	before := db
 	db.remove_node('Seat')
-	assert 'Seat' !in parse_dbc(db.to_dbc())!.nm.nids
+	assert 'Seat' !in parse_dbc(db.to_dbc())!.nm.nids && 'Seat' in before.nm.nids
+	// the file's default identifier is written back as stated
+	assert parse_dbc(nm_dbc.replace('BA_DEF_DEF_ "NmAsrNodeIdentifier" 0;', 'BA_DEF_DEF_ "NmAsrNodeIdentifier" 50;'))!.to_dbc().contains('BA_DEF_DEF_ "NmAsrNodeIdentifier" 50;')
 	// a database that states no NM writes none of it
 	assert !parse_dbc('BO_ 256 M: 1 A\n SG_ S : 0|8@1+ (1,0) [0|255] "" B\n')!.to_dbc().contains('NmAsr')
 }
