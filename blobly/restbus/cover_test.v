@@ -225,9 +225,9 @@ fn test_declared_protection_is_read_against_the_recorded_frames() {
 	assert guarded.len == 1 && guarded[0].judged == 60 && guarded[0].as_declared()
 	assert guarded[0].profile == 'autosar_p01'
 	mislabelled := stream(b, 'Mislabelled').windows[0]
-	assert mislabelled.bad_crc == 60 && !mislabelled.crc_holds()
+	assert mislabelled.bad_crc == 60 && mislabelled.reading() == .crc_off
 	halved := stream(b, 'Halved').windows[0]
-	assert halved.crc_holds() && !halved.counter_holds()
+	assert halved.reading() == .counter_off
 	assert halved.skipped == 59, 'every frame after the first skips one'
 	loose := stream(b, 'Loose')
 	assert loose.windows.len == 0 && loose.refused.len == 1
@@ -235,7 +235,7 @@ fn test_declared_protection_is_read_against_the_recorded_frames() {
 	assert loose.refused[0].why.contains('neither a counter nor a crc signal')
 	p := b.tally().protection
 	assert p.windows == 3 && p.as_declared == 1 && p.crc_off == 1 && p.counter_off == 1
-	assert p.refused == 1 && p.unjudged == 0
+	assert p.refused == 1 && p.short == 0
 }
 
 fn test_a_frame_too_short_for_its_window_is_not_judged() {
@@ -243,8 +243,8 @@ fn test_a_frame_too_short_for_its_window_is_not_judged() {
 	mut t := Take{}
 	t.every('can0', 768, 20, 5) // four bytes of Guarded's six
 	w := stream(meter_log(t.log(), db), 'Guarded').windows[0]
-	assert w.judged == 0 && w.short == 5 && !w.as_declared()
-	assert meter_log(t.log(), db).tally().protection.unjudged == 1
+	assert w.judged == 0 && w.short == 5 && w.reading() == .short
+	assert meter_log(t.log(), db).tally().protection.short == 1
 }
 
 fn test_the_tally_counts_the_other_nodes_frames_by_fit() {
@@ -278,6 +278,92 @@ fn test_a_message_recorded_as_a_j1939_transfer_was_recorded() {
 	assert b.transfers == 4 && b.streams.len == 0
 	assert 'BodyStatus' !in b.missing.map(it.name)
 	assert 'Body' !in b.silent
+}
+
+fn test_a_transfers_frames_from_its_receiver_are_the_protocols_too() {
+	db := candb.load_dbc_file(os.join_path(repo, 'dbc', 'j1939_demo.dbc')) or { panic(err) }
+	mut m := new_meter(db, ['Tester'])
+	// BodyStatus as a connection from 0x21 to 0x30: RTS, CTS, three packets, the acknowledgement
+	tp := fn (id u32, data []u8) transport.CanFrame {
+		return transport.CanFrame{
+			id:       id
+			extended: true
+			data:     data
+		}
+	}
+	m.add(tp(0x1CEC3021, [u8(0x10), 20, 0, 3, 0xFF, 0x10, 0xFF, 0x00]), 0.00)
+	m.add(tp(0x1CEC2130, [u8(0x11), 3, 1, 0xFF, 0xFF, 0x10, 0xFF, 0x00]), 0.01)
+	for i in 1 .. 4 {
+		m.add(tp(0x1CEB3021, [u8(i), 1, 2, 3, 4, 5, 6, 7]), 0.01 + 0.01 * f64(i))
+	}
+	m.add(tp(0x1CEC2130, [u8(0x13), 20, 0, 3, 0xFF, 0x10, 0xFF, 0x00]), 0.05)
+	b := m.done('can0', '', 'j1939_demo.dbc')
+	assert b.transfers == 6 && b.streams.len == 0
+	assert 'BodyStatus' !in b.missing.map(it.name)
+}
+
+// mixed_dbc: a J1939 database that also holds an ordinary 29-bit message, and one parameter
+// group its node sends in two layouts.
+const mixed_dbc = 'VERSION ""
+BU_: SUT Truck Diag
+BO_ 2564423713 Ordinary: 8 Diag
+ SG_ Whole : 0|8@1+ (1,0) [0|255] "" SUT
+BO_ 2566844672 Variant0: 8 Truck
+ SG_ Wide : 0|16@1+ (1,0) [0|65535] "" SUT
+BO_ 2566844673 Variant1: 8 Truck
+ SG_ Narrow : 0|8@1+ (1,0) [0|255] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_ "VFrameFormat" BO_ 2566844672 3;
+BA_ "VFrameFormat" BO_ 2566844673 3;
+BA_ "GenMsgCycleTime" BO_ 2566844672 100;
+BA_ "GenMsgCycleTime" BO_ 2566844673 10;
+'
+
+fn test_a_parameter_group_names_a_message_only_where_the_database_declares_one_layout() {
+	db := candb.parse_dbc(mixed_dbc) or { panic(err) }
+	mut m := new_meter(db, ['SUT'])
+	// a BAM from 0x21 announcing the group Ordinary's id computes to, which nothing declares
+	m.add(transport.CanFrame{
+		id:       0x1CECFF21
+		extended: true
+		data:     [u8(0x20), 20, 0, 3, 0xFF, 0x00, 0xDA, 0x00]
+	}, 0.0)
+	// the group of the two variants from a third address: Truck's, in a layout nobody can say
+	for i in 0 .. 20 {
+		m.add(transport.CanFrame{
+			id:       0x18FEF102
+			extended: true
+			data:     []u8{len: 8}
+		}, 0.1 + 0.01 * f64(i))
+	}
+	b := m.done('can0', '', 'mixed.dbc')
+	assert 'Ordinary' in b.missing.map(it.name) && 'Diag' in b.silent
+	assert b.streams.len == 1
+	s := b.streams[0]
+	assert s.owner == .others && s.by_pgn && s.senders == ['Truck']
+	assert s.name == '' && s.cycle_ms == 0, 'read against neither variant'
+}
+
+fn test_a_window_is_allowed_one_frame_in_a_hundred_whichever_way() {
+	assert WindowCheck{
+		judged:  100
+		bad_crc: 1
+	}.as_declared()
+	assert WindowCheck{
+		judged:   100
+		bad_crc:  1
+		repeated: 1
+	}.reading() == .crc_off, 'one allowance, not one per kind'
+	assert WindowCheck{
+		judged:   100
+		repeated: 1
+		skipped:  2
+	}.reading() == .counter_off
+	assert WindowCheck{
+		judged: 1
+		short:  99
+	}.reading() == .short, 'the frames too short for the window count'
 }
 
 fn test_a_j1939_bus_is_matched_and_read_by_parameter_group() {
@@ -437,6 +523,12 @@ fn test_a_pin_decides_over_the_ids_and_a_bad_one_is_refused() {
 		pins:    [Pin{'can1', 0}, Pin{'can1', 1}]
 	}) {
 		assert false, 'a bus pinned twice'
+	}
+	if _ := cover_file(path, Options{
+		sources: sources
+		pins:    [Pin{'can1', 2}]
+	}) {
+		assert false, 'a pin naming no database'
 	}
 	// a database nothing is read through is said
 	one := cover_file(path, Options{

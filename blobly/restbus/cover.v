@@ -34,27 +34,38 @@ pub mut:
 	label    string // its signal group, else the message
 	profile  string
 	judged   u64 // frames long enough to hold the window's fields
-	short    u64 // frames too short to judge
+	short    u64 // frames too short to hold them
 	bad_crc  u64 // judged frames whose checksum is not the declaration's
 	repeated u64 // judged frames whose counter repeated the frame before
 	skipped  u64 // judged frames whose counter jumped
 }
 
-// crc_holds is whether the recorded frames carry the checksum the declaration computes: all
-// but one in a hundred, a recording being allowed the odd frame its sender got wrong.
-pub fn (w WindowCheck) crc_holds() bool {
-	return w.judged > 0 && w.bad_crc * 100 <= w.judged
+// Reading is how a window's recorded frames read against its declaration.
+pub enum Reading {
+	as_declared
+	crc_off     // the checksum is not the declaration's
+	counter_off // the checksum is, and the counter does not step as declared
+	short       // the frames are too short to hold the window
 }
 
-// counter_holds is whether the recorded counter steps as the declaration says, by the same
-// allowance. Only frames whose checksum held are compared.
-pub fn (w WindowCheck) counter_holds() bool {
-	return w.judged > 0 && (w.repeated + w.skipped) * 100 <= w.judged
+// reading is as declared where at most one frame in a hundred disagrees with the declaration,
+// whichever way — a recording being allowed the odd frame its sender got wrong — and else the
+// way most of the disagreeing frames do. Only frames whose checksum held have their counter
+// compared.
+pub fn (w WindowCheck) reading() Reading {
+	counter := w.repeated + w.skipped
+	if w.judged > 0 && (w.short + w.bad_crc + counter) * 100 <= w.judged + w.short {
+		return .as_declared
+	}
+	if w.judged == 0 || (w.short > w.bad_crc && w.short > counter) {
+		return .short
+	}
+	return if w.bad_crc >= counter { .crc_off } else { .counter_off }
 }
 
 // as_declared is whether the recording reads as the declaration says.
 pub fn (w WindowCheck) as_declared() bool {
-	return w.crc_holds() && w.counter_holds()
+	return w.reading() == .as_declared
 }
 
 // Refused is an E2E declaration that cannot be applied (sim.declared_set): its message is sent
@@ -154,6 +165,7 @@ fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
 pub struct Meter {
 	db         candb.Database
 	under_test []string
+	j1939      bool // the database declares J1939: the transport protocol's ids are its own
 mut:
 	walker    player.Walker
 	index     map[u64]int // a wire identity's place in `tracks`
@@ -171,12 +183,19 @@ pub fn new_meter(db candb.Database, under_test []string) Meter {
 	return Meter{
 		db:         db
 		under_test: under_test
+		j1939:      db.j1939_declared()
 		walker:     player.new_walker(db, under_test, true)
 	}
 }
 
 fn wire_key(id u32, ext bool) u64 {
 	return (u64(id) << 1) | u64(if ext { 1 } else { 0 })
+}
+
+// is_transport is whether a 29-bit id is the J1939 transport protocol's own (TP.CM, TP.DT), from
+// either end of a transfer: no message's.
+fn is_transport(id u32) bool {
+	return j1939.pgn(id) in [j1939.pgn_tp_cm, j1939.pgn_tp_dt]
 }
 
 // add takes the next frame of the bus, recorded at `t_s`.
@@ -192,10 +211,10 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 		m.remote++
 		return
 	}
-	if dec.tp {
+	if dec.tp || (m.j1939 && f.extended && is_transport(f.id)) {
 		m.transfers++
 		// the message a transfer carries was recorded, though its frames are not judged
-		if j1939.announces_session(f) {
+		if dec.tp && j1939.announces_session(f) {
 			if cm := j1939.parse_cm_of(f) {
 				if msg := m.message_at(cm.pgn, u8(f.id & 0xFF)) {
 					m.recorded[wire_key(msg.id, msg.ext)] = true
@@ -227,10 +246,15 @@ fn (m &Meter) message_of(f transport.CanFrame, dec player.Decision) ?candb.Messa
 	return m.message_at(j1939.pgn(f.id), u8(f.id & 0xFF))
 }
 
-// message_at is the database's message of a parameter group from a source address: the one it
-// spells at that address, else one of the group.
+// message_at is the database's message of a parameter group from a source address
+// (candb.pgn_message_in: none where its definitions disagree about the layout), a declared
+// J1939 one, as the attribution by parameter group is.
 fn (m &Meter) message_at(pgn u32, sa u8) ?candb.Message {
-	return m.db.lookup_pgn_sa(pgn, sa) or { m.db.lookup_pgn(pgn)? }
+	pm := candb.pgn_message_in([m.db], pgn, sa)
+	if !pm.found || !pm.msg.j1939 {
+		return none
+	}
+	return pm.msg
 }
 
 // track_of opens the track of a wire identity at its first frame.

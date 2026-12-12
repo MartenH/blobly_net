@@ -16,7 +16,7 @@ const bucket_count = 168
 // Intervals is the gaps between successive frames of one message.
 pub struct Intervals {
 mut:
-	count [bucket_count]u32
+	count [bucket_count]u64
 	sum   [bucket_count]f64
 	n     u64
 }
@@ -29,9 +29,10 @@ fn bucket_of(gap_s f64) int {
 	return if b >= bucket_count { bucket_count - 1 } else { b }
 }
 
-// add files one gap, in seconds. A gap below zero is a clock that ran backwards, not a gap.
+// add files one gap, in seconds. A gap below zero is a clock that ran backwards, and one that
+// is no number a timestamp that was none: neither is a gap.
 pub fn (mut iv Intervals) add(gap_s f64) {
-	if gap_s < 0 {
+	if !(gap_s >= 0) || math.is_inf(gap_s, 1) {
 		return
 	}
 	b := bucket_of(gap_s)
@@ -73,6 +74,9 @@ pub:
 	period_ms f64 // the typical gap: the mean of the gaps around the median
 	low_ms    f64 // a tenth of the gaps are shorter than this
 	high_ms   f64 // a tenth of the gaps are longer than this
+	// the long gaps lie past the last bucket, which holds every length from there on: their
+	// spread is not measured
+	open bool
 }
 
 // timing reads the gaps filed so far.
@@ -88,6 +92,7 @@ pub fn (iv &Intervals) timing() Timing {
 		period_ms: iv.mean_ms(mid - 1, mid + 1)
 		low_ms:    iv.mean_ms(lo, lo)
 		high_ms:   iv.mean_ms(hi, hi)
+		open:      hi == bucket_count - 1
 	}
 }
 
@@ -95,10 +100,11 @@ pub fn (iv &Intervals) timing() Timing {
 pub const steady_gaps = 4
 
 // steady is whether the message came on a period: eight gaps in ten within a quarter of the
-// typical one. A message sent on its period only while something is active still reads steady,
-// its pauses being the few long gaps.
+// typical one, which is above zero and measured. A message sent on its period only while
+// something is active still reads steady, its pauses being the few long gaps.
 pub fn (t Timing) steady() bool {
-	return t.gaps >= steady_gaps && t.low_ms >= 0.75 * t.period_ms && t.high_ms <= 1.25 * t.period_ms
+	return t.gaps >= steady_gaps && t.period_ms > 0 && !t.open && t.low_ms >= 0.75 * t.period_ms
+		&& t.high_ms <= 1.25 * t.period_ms
 }
 
 // Fit is how what the simulation sends of a message, from the database alone, compares with

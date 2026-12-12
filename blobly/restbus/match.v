@@ -58,11 +58,10 @@ fn (d Definer) count(ids map[u64]bool) (int, int) {
 			continue
 		}
 		if d.j1939 && k & 1 != 0 {
-			pgn := j1939.pgn(u32(k >> 1))
-			if pgn in [j1939.pgn_tp_cm, j1939.pgn_tp_dt] {
+			if is_transport(u32(k >> 1)) {
 				continue
 			}
-			if pgn in d.pgns {
+			if j1939.pgn(u32(k >> 1)) in d.pgns {
 				defined++
 			}
 		}

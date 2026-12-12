@@ -20,7 +20,7 @@ pub mut:
 	as_declared int // of them, the recording reads as declared
 	crc_off     int // the recorded checksum is not the declaration's
 	counter_off int // the checksum is, and the counter does not step as declared
-	unjudged    int // no recorded frame long enough to judge by
+	short       int // the recorded frames are too short to hold the window
 	refused     int // declarations that cannot be applied: the message goes out unprotected
 	reasons     map[string]int // why they cannot, by reason
 }
@@ -28,14 +28,11 @@ pub mut:
 fn (mut p Protection) take(s Stream) {
 	for w in s.windows {
 		p.windows++
-		if w.judged == 0 {
-			p.unjudged++
-		} else if !w.crc_holds() {
-			p.crc_off++
-		} else if !w.counter_holds() {
-			p.counter_off++
-		} else {
-			p.as_declared++
+		match w.reading() {
+			.as_declared { p.as_declared++ }
+			.crc_off { p.crc_off++ }
+			.counter_off { p.counter_off++ }
+			.short { p.short++ }
 		}
 	}
 	for r in s.refused {
@@ -157,8 +154,8 @@ fn (t Tally) lines(pad string) []string {
 			out << '${row(pad, 'stamped, and the recording reads otherwise', p.crc_off +
 				p.counter_off)}  (checksum ${p.crc_off}, counter ${p.counter_off})'
 		}
-		if p.unjudged > 0 {
-			out << row(pad, 'stamped, with no recorded frame to judge by', p.unjudged)
+		if p.short > 0 {
+			out << row(pad, 'stamped, and the recorded frames are too short for it', p.short)
 		}
 		if p.refused > 0 {
 			out << row(pad, 'not stamped: the declaration cannot be applied', p.refused)
@@ -239,9 +236,10 @@ fn (b BusReport) detail(pad string) []string {
 	for s in b.streams {
 		whose := if s.owner == .ours { ', the ECU under test\'s' } else { '' }
 		for w in s.windows {
-			if w.judged > 0 && !w.as_declared() {
-				windows << '${pad}  ${s.who()} [${w.label}, ${w.profile}${whose}]: of ${w.judged} frames, ${w.bad_crc} checksums off, ${
-					w.repeated + w.skipped} counter steps off'
+			if !w.as_declared() {
+				short := if w.short > 0 { '${w.short} too short for it, ' } else { '' }
+				windows << '${pad}  ${s.who()} [${w.label}, ${w.profile}${whose}]: of ${w.judged +
+					w.short} frames, ${short}${w.bad_crc} checksums off, ${w.repeated + w.skipped} counter steps off'
 			}
 		}
 		for r in s.refused {

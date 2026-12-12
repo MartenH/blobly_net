@@ -52,12 +52,27 @@ fn test_gaps_all_over_are_not_a_period() {
 fn test_a_gap_below_zero_and_one_past_either_end_of_the_scale() {
 	mut iv := Intervals{}
 	iv.add(-0.5)
+	iv.add(math.nan())
+	iv.add(math.inf(1))
 	assert iv.timing().gaps == 0
 	iv.add(0.000001)
 	iv.add(5000.0)
 	t := iv.timing()
 	assert t.gaps == 2
 	assert t.high_ms == 5000000.0, 'the last bucket still answers with what it holds'
+}
+
+fn test_a_period_is_above_zero_and_inside_the_scale() {
+	mut burst := Intervals{}
+	for _ in 0 .. 10 {
+		burst.add(0.0)
+	}
+	assert !burst.timing().steady(), 'frames of one timestamp have no period'
+	mut slow := Intervals{}
+	for i in 0 .. 10 {
+		slow.add(if i % 2 == 0 { 200.0 } else { 2000.0 })
+	}
+	assert !slow.timing().steady(), 'the last bucket holds every longer gap alike'
 }
 
 fn test_fit_compares_the_cycle_sent_with_the_one_recorded() {

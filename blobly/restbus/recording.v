@@ -163,11 +163,14 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 }
 
 // plan_of is the database each recorded bus is read through: its pin, else the match of its
-// identities. A pin naming no recorded bus, or a bus pinned twice, is refused.
+// identities. A pin naming no recorded bus or no database, or a bus pinned twice, is refused.
 fn plan_of(carried []BusIds, buses []mf4.BusInfo, o Options) ![]Match {
 	mut plan := match_buses(carried, o.sources)
 	mut pinned := map[string]bool{}
 	for p in o.pins {
+		if p.source < 0 || p.source >= o.sources.len {
+			return error('bus ${p.bus} is pinned to database ${p.source} of ${o.sources.len}')
+		}
 		label := replay.resolve_bus(buses, p.bus)!
 		if label in pinned {
 			return error('recorded bus ${label} is given two databases')
