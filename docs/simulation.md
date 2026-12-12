@@ -124,11 +124,11 @@ project:
   under_test: [BodyController]
 ```
 
-The nodes this adds to a bus are ordinary simulated nodes, beside the bus's own `simulate:` and
-`nodes:`; where two rows read one wire, the first enabled row with a database carries them, and a
-wire that only listens (`listen_only`) or is replayed onto gets none. A bus that
-lists an ECU under test all the same simulates it, which is said when the project is opened, and
-so is a listed name no database has a message for. A project with the key declares `version: 15`
+The nodes this adds to a bus are ordinary simulated nodes, beside the bus's own `nodes:`. A bus
+with a `simulate:` list of its own keeps to that list. Where two rows read one wire, the first
+enabled row with a database carries them, and a wire that only listens (`listen_only`) or is
+replayed onto gets none. A bus that names an ECU under test all the same simulates it, which is
+said when the project is opened, and so is a listed name no database has a message for. A project with the key declares `version: 15`
 ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)).
 
 Each named node transmits every **cyclic** message the DBC says it sends, at the DBC's cycle

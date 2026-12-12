@@ -160,12 +160,15 @@ with nothing to edit.
   Simulation panel lists it, and a fault or a value set from a script names it as any other. To
   give one of them generators or responses, write its `nodes:` entry on the bus
   ([below](#making-it-behave)); the entry is used in place of the plain node.
-- **A bus's own `simulate:` and `nodes:` still count**, and are added to. A bus that lists an
-  ECU under test all the same simulates it, and the project says so when it is opened.
+- **A bus with its own `simulate:` list keeps to it.** The list is that bus's whole rest bus
+  and nothing is added, so one bus can differ from the rest of the project. A `nodes:` entry
+  counts beside the derived nodes. A bus that names an ECU under test in either simulates it,
+  and the project says so when it is opened.
 - **A name no database has a message for** leaves nothing out; the Log, or the runner's output,
   says so.
 - **Two rows on one wire**: the first enabled row with a database, in file order, carries the
-  rest bus, so the wire is simulated once.
+  rest bus, so the wire is simulated once; a node the other row configures in its `nodes:` is
+  that row's.
 - **A wire that only listens** (`listen_only`), or one a row **replays a recording** onto
   ([below](#from-a-recording-instead)), gets none: nothing may be sent on the first, and the
   recording is the second's rest bus.

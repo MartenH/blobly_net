@@ -408,20 +408,20 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	// ask, and a row a generator targets need not be one the loop loaded
 	mut row_dbs := map[int]candb.Database{}
 	// the rest bus the project's `under_test:` gives each row, from the row's databases, before
-	// anything asks a row for its nodes
-	if proj.under_test.len > 0 {
-		mut derived := []candb.Database{}
-		for ci in 0 .. proj.channels.len {
-			if proj.derives_rest(ci) {
-				db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
-				proj.derive_rest(ci, db)
-				derived << db
-			}
+	// anything asks a row for its nodes; a row that takes none has none
+	mut derived := []candb.Database{}
+	for ci in 0 .. proj.channels.len {
+		if proj.derives_rest(ci) {
+			db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
+			proj.derive_rest(ci, db)
+			derived << db
+		} else {
+			proj.derive_rest(ci, candb.Database{})
 		}
-		r.proj = proj
-		for w in project.under_test_notes(proj.under_test, derived) {
-			o.err('warning: ${w}')
-		}
+	}
+	r.proj = proj
+	for w in project.under_test_notes(proj.under_test, derived) {
+		o.err('warning: ${w}')
 	}
 	run_t0 := time.sys_mono_now() // the ONE epoch every generator's time-based source runs from
 	// the description the simulated diagnostic servers answer by (sim.describe): the system.toml

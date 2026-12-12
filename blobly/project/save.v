@@ -398,8 +398,9 @@ fn yaml_scalar(s string) string {
 	indicators := '[]{},#&*!|>\'"%@?:- '
 	// ANY `#`, not only ` #`: vlib's yaml reads `net.arxml#Body` as `net.arxml` and a comment,
 	// which the YAML spec does not (docs/known_issues.md)
+	// a name spelled like YAML's null reads back as no value
 	needs := s[0] in indicators.bytes() || s.contains(': ') || s.contains('#')
-		|| s.contains('\n') || s[s.len - 1] == ` `
+		|| s.contains('\n') || s[s.len - 1] == ` ` || s.to_lower() == 'null' || s == '~'
 	if !needs {
 		return s
 	}

@@ -31,10 +31,16 @@ buses:
     adapter: virtual
     address: UT2
     databases: [chassis.dbc]
-    simulate: [Seat]
+    simulation:
+      - name: Seat
   - name: bare
     adapter: virtual
     address: UT3
+  - name: listed
+    adapter: virtual
+    address: UT4
+    databases: [cabin.dbc]
+    simulate: [Seat]
 '
 
 fn test_under_test_round_trips_and_declares_v15() {
@@ -48,6 +54,10 @@ fn test_under_test_round_trips_and_declares_v15() {
 	// one name needs no brackets
 	one := parse('project:\n  name: t\n  under_test: Body\nbuses:\n  - name: a\n    adapter: virtual\n    address: X\n')!
 	assert one.under_test == ['Body']
+	// a name spelled like YAML's null stays a name
+	odd := parse('project:\n  name: t\n  under_test: ["NULL", Body]\nbuses:\n  - name: a\n    adapter: virtual\n    address: X\n')!
+	assert odd.under_test == ['NULL', 'Body']
+	assert parse(odd.to_yaml())!.under_test == ['NULL', 'Body']
 	// a project naming none says nothing of it
 	plain := parse('project:\n  name: t\nbuses:\n  - name: a\n    adapter: virtual\n    address: X\n')!
 	assert plain.under_test == []
@@ -76,14 +86,17 @@ fn test_the_first_enabled_row_with_databases_on_a_wire_takes_the_rest_bus() {
 	assert !p.derives_rest(1), 'a second row on the wire'
 	assert p.derives_rest(2)
 	assert !p.derives_rest(3), 'no databases'
+	assert !p.derives_rest(4), 'a simulate: list of its own'
 	for i in 0 .. p.channels.len {
 		p.derive_rest(i, db)
 	}
 	assert p.channels[0].all_nodes().map(it.name) == ['Door', 'Seat', 'Gateway']
 	assert p.channels[1].all_nodes().len == 0
-	// the row's own simulate: first, a name in both once
+	// the node the row configures first, a name in both once
 	assert p.channels[2].all_nodes().map(it.name) == ['Seat', 'Door', 'Gateway']
 	assert p.channels[3].all_nodes().len == 0
+	// a simulate: list is the wire's whole rest bus
+	assert p.channels[4].all_nodes().map(it.name) == ['Seat']
 	// Seat is the row's own word, Door the project's alone
 	assert !p.channels[2].rest_only('Seat')
 	assert p.channels[2].rest_only('Door')
@@ -96,11 +109,13 @@ fn test_the_first_enabled_row_with_databases_on_a_wire_takes_the_rest_bus() {
 	}
 	assert p.channels[0].all_nodes().len == 0
 	assert p.channels[2].all_nodes().map(it.name) == ['Seat']
+	assert p.channels[4].all_nodes().map(it.name) == ['Seat']
 }
 
 // A row switched off states nothing about its wire: the next enabled row with databases takes
-// the rest bus. A wire an enabled row only listens on, or replays a recording onto, takes none.
-fn test_a_disabled_listening_or_replaying_row_changes_who_takes_the_rest_bus() {
+// the rest bus. A wire an enabled row only listens on, replays a recording onto or lists its own
+// `simulate:` for takes none, and a node another row of the wire configures is that row's.
+fn test_the_other_rows_of_a_wire_change_who_takes_the_rest_bus() {
 	mut p := parse(ut_project)!
 	p.channels[0].enabled = false
 	assert !p.derives_rest(0)
@@ -114,8 +129,19 @@ fn test_a_disabled_listening_or_replaying_row_changes_who_takes_the_rest_bus() {
 	assert !p.derives_rest(0), 'the wire is replayed onto'
 	p.channels[1].enabled = false
 	assert p.derives_rest(0), 'a replay row switched off'
-	// a row that stops deriving loses what it had
+	p.channels[1].enabled = true
+	p.channels[1].mode = .normal
+	p.channels[1].simulate = ['Door']
+	assert !p.derives_rest(0), 'the wire has a list of its own'
+	p.channels[1].simulate = []
 	db := candb.parse_dbc(ut_db)!
+	p.channels[1].nodes = [NodeCfg{
+		name: 'Door'
+	}]
+	p.derive_rest(0, db)
+	assert p.channels[0].rest == ['Seat', 'Gateway'], 'Door is the other row\'s'
+	// a row that stops deriving loses what it had
+	p.channels[1].nodes = []
 	p.derive_rest(0, db)
 	assert p.channels[0].rest.len == 3
 	p.channels[0].enabled = false

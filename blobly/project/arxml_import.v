@@ -29,15 +29,7 @@ pub mut:
 
 // arxml_senders lists the ECUs that send on a cluster, in the order the file first names them.
 pub fn arxml_senders(c candb.ArxmlCluster) []string {
-	mut out := []string{}
-	for m in c.db.messages {
-		for s in m.senders() {
-			if s !in out {
-				out << s
-			}
-		}
-	}
-	return out
+	return db_senders(c.db)
 }
 
 // arxml_ecus lists the ECUs a cluster names — its senders, then the rest of its nodes — which is

@@ -1,7 +1,8 @@
 // The ECU under test, named once for the whole project (`project: under_test: [...]`, v15): every
 // other node a CAN row's databases give a message to send is simulated on that row, with nothing
 // listed per row. What a row adds this way is its `rest`, which `all_nodes` merges after the row's
-// own `nodes:` and `simulate:`.
+// own `nodes:`. A `simulate:` list is a wire's own word for its rest bus, and nothing is added to
+// it.
 //
 // A row's `rest` needs its databases, which reading a project file does not open, so it is set by
 // whoever loads them (the headless run, the GUI's rebuild, sim_startup_check) through
@@ -34,10 +35,24 @@ pub fn rest_nodes(db candb.Database, under_test []string) []string {
 	return db_senders(db).filter(it !in under_test)
 }
 
+// wire_rows is the enabled CAN rows on row `i`'s wire, itself included, by index.
+fn (p Project) wire_rows(i int) []int {
+	wire := transport.destination_key_for(p.channels[i].adapter, p.channels[i].iface)
+	mut out := []int{}
+	for j, other in p.channels {
+		if other.enabled && other.kind() == .can
+			&& transport.destination_key_for(other.adapter, other.iface) == wire {
+			out << j
+		}
+	}
+	return out
+}
+
 // derives_rest is whether row `i` takes the project's rest bus: an enabled CAN row with
 // databases, the first such on its wire in project order, so two rows reading one wire do not
-// each simulate it. A wire an enabled row only listens on (`listen_only`) or replays a recording
-// onto (`mode: replay`) takes none: nothing may be sent there, or the recording is its rest bus.
+// each simulate it. A wire takes none where an enabled row of it only listens (`listen_only`),
+// replays a recording onto it (`mode: replay`), or states a `simulate:` list: nothing may be sent
+// there, the recording is its rest bus, or the list is.
 pub fn (p Project) derives_rest(i int) bool {
 	if p.under_test.len == 0 || i < 0 || i >= p.channels.len {
 		return false
@@ -46,15 +61,10 @@ pub fn (p Project) derives_rest(i int) bool {
 	if !row.enabled || row.kind() != .can || row.databases.len == 0 {
 		return false
 	}
-	wire := transport.destination_key_for(row.adapter, row.iface)
-	// every enabled CAN row on the wire: one that silences or replays it, or an earlier one with
-	// databases, takes the rest bus from this row
-	for j, other in p.channels {
-		if !other.enabled || other.kind() != .can
-			|| transport.destination_key_for(other.adapter, other.iface) != wire {
-			continue
-		}
-		if other.listen_only || other.mode == .replay || (j < i && other.databases.len > 0) {
+	for j in p.wire_rows(i) {
+		other := p.channels[j]
+		if other.listen_only || other.mode == .replay || other.simulate.len > 0
+			|| (j < i && other.databases.len > 0) {
 			return false
 		}
 	}
@@ -62,18 +72,29 @@ pub fn (p Project) derives_rest(i int) bool {
 }
 
 // rest_only is whether `name` is simulated on the row by the project's `under_test:` alone: in
-// its rest bus, and named by neither its `simulate:` nor its `nodes:`.
+// its rest bus, and not configured by its `nodes:`.
 pub fn (ch Channel) rest_only(name string) bool {
-	return name in ch.rest && name !in ch.simulate && !ch.nodes.any(it.name == name)
+	return name in ch.rest && !ch.nodes.any(it.name == name)
 }
 
 // derive_rest sets row `i`'s rest bus from `db`, the row's databases merged: `rest_nodes` where
-// the row takes the project's rest bus (derives_rest), none otherwise.
+// the row takes the project's rest bus (derives_rest), less the nodes another row of its wire
+// configures itself (`nodes:`), which that row simulates; none otherwise.
 pub fn (mut p Project) derive_rest(i int, db candb.Database) {
 	if i < 0 || i >= p.channels.len {
 		return
 	}
-	p.channels[i].rest = if p.derives_rest(i) { rest_nodes(db, p.under_test) } else { []string{} }
+	if !p.derives_rest(i) {
+		p.channels[i].rest = []
+		return
+	}
+	mut theirs := []string{}
+	for j in p.wire_rows(i) {
+		if j != i {
+			theirs << p.channels[j].nodes.map(it.name)
+		}
+	}
+	p.channels[i].rest = rest_nodes(db, p.under_test).filter(it !in theirs)
 }
 
 // under_test_conflicts names each ECU under test a row simulates all the same, by its own
