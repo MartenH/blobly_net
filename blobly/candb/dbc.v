@@ -41,6 +41,8 @@ pub mut:
 	// the NM cluster a DBC states through Vector's AUTOSAR NM attributes (dbc_nm.v); its frames
 	// are the messages marked Message.nm. The file's own: a merge (merge_dbs) carries none
 	nm DbcNm
+	// what a DBC states about its bus: its rates and bus type (dbc_bus.v). The file's own, as `nm`
+	bus DbcBus
 	// every other record the reader does not take, by kind with its count (`SIG_VALTYPE_ × 3`,
 	// `attribute "GenSigTimeoutTime" × 40`), in file order; said by open_database and save_drops
 	unread []string
@@ -514,6 +516,7 @@ pub fn parse_dbc(text string) !Database {
 	mut places := E2ePlaces{}
 	mut send := SendAttrs{} // the send attributes and start values, resolved after the loop
 	mut nm_attrs := NmAttrs{} // the NM attributes, likewise
+	mut bus_attrs := BusAttrs{} // the bus's rates and type
 	mut e2e_unread := []string{}
 	mut unread := Unread{}
 
@@ -542,7 +545,7 @@ pub fn parse_dbc(text string) !Database {
 		} else if line.starts_with('BU_:') {
 			// BU_: NodeA NodeB …  — the declared ECU nodes
 			nodes = line[4..].fields()
-		} else if send.take(line) || nm_attrs.take(line) {
+		} else if send.take(line) || nm_attrs.take(line) || bus_attrs.take(line) {
 			// read below, once every message, signal and enum is known
 		} else if line.starts_with('BA_ "GenMsgCycleTime"') {
 			apply_cycle_time(mut msgs, by_id, line)
@@ -623,6 +626,8 @@ pub fn parse_dbc(text string) !Database {
 	mut read_notes := send.resolve(mut msgs, by_id)
 	nm, nm_notes := nm_attrs.resolve(mut msgs, by_id)
 	read_notes << nm_notes
+	bus, bus_notes := bus_attrs.resolve()
+	read_notes << bus_notes
 
 	// emit immutable model
 	mut out := []Message{cap: msgs.len}
@@ -687,6 +692,7 @@ pub fn parse_dbc(text string) !Database {
 		e2e_unread: e2e_unread
 		e2e_placed: places.placed
 		nm:         nm
+		bus:        bus
 		unread:     unread.lines()
 	}
 }

@@ -60,6 +60,37 @@ pub fn arxml_cluster_rates(c candb.ArxmlCluster) ClusterRates {
 	return arxml_bus_rates(c.bus_facts(''))
 }
 
+// database_rates is how a row reading `dbs` is opened, by what the files state about their bus:
+// an ARXML cluster's statement, a DBC's `Baudrate`, `BaudrateCANFD` and `BusType`
+// (candb.DbcBus) — the first file stating a rate gives it — and CAN-FD where any of them says so
+// or declares a message CAN-FD. arxml_bus_rates over the sum, so the defaults are one rule.
+pub fn database_rates(dbs []candb.Database) ClusterRates {
+	mut baud := 0
+	mut fd_baud := 0
+	mut fd := false
+	for db in dbs {
+		from_arxml := db.arxml.name != ''
+		b := if from_arxml { db.arxml.baudrate } else { db.bus.baudrate }
+		d := if from_arxml { db.arxml.fd_baudrate } else { db.bus.fd_baudrate }
+		if baud == 0 {
+			baud = b
+		}
+		if fd_baud == 0 {
+			fd_baud = d
+		}
+		fd = fd || if from_arxml {
+			db.arxml.fd
+		} else {
+			db.bus.fd() || db.messages.any(it.format in [.fd, .fd_brs])
+		}
+	}
+	return arxml_bus_rates(candb.ArxmlBus{
+		baudrate:    baud
+		fd_baudrate: fd_baud
+		fd:          fd
+	})
+}
+
 // arxml_bus_rates reads a cluster's statement about its bus — FD decided by the frames
 // (candb.ArxmlCluster.carries_fd), an unstated nominal rate the default, an unstated FD data rate
 // none (it runs at the arbitration rate).
@@ -92,7 +123,7 @@ fn import_address(pl ClusterPlan) !string {
 // import_wire is a wire's identity for the one-cluster-per-wire rule: without the rate where the
 // adapter carries one (two rates on one channel are still one wire), and the whole name
 // elsewhere — `@` is a literal in a software bus's name, and `bench@A` is not `bench@B`.
-fn import_wire(adapter string, iface string) string {
+pub fn import_wire(adapter string, iface string) string {
 	if transport.adapter_configures_bitrate(adapter) {
 		return transport.wire_key_for(adapter, iface)
 	}
