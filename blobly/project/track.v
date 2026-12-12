@@ -25,9 +25,9 @@ pub:
 	frames  []TrackFrame
 }
 
-// track_of is the occurrences candump text `text` holds within `span_s`, in time order, and how
-// many of its frames lie at or past the span's end and are left out. Remote frames carry no
-// payload to send and are left out too.
+// track_of is the occurrences candump text `text` holds within `span_s`, in time order — frames
+// of one time in the file's —, and how many of its frames lie at or past the span's end and are
+// left out. Remote frames carry no payload to send and are left out too.
 pub fn track_of(text string, span_s f64) (Track, int) {
 	mut frames := []TrackFrame{}
 	mut past := 0
@@ -46,10 +46,17 @@ pub fn track_of(text string, span_s f64) (Track, int) {
 			data:  e.frame.data
 		}
 	}
-	frames.sort(a.at_ms < b.at_ms)
+	// a log is in time order as a rule; one that is not is ordered by time, then by line
+	mut order := []int{len: frames.len, init: index}
+	order.sort_with_compare(fn [frames] (a &int, b &int) int {
+		if frames[*a].at_ms != frames[*b].at_ms {
+			return if frames[*a].at_ms < frames[*b].at_ms { -1 } else { 1 }
+		}
+		return *a - *b
+	})
 	return Track{
 		span_ms: span_s * 1000.0
-		frames:  frames
+		frames:  order.map(frames[it])
 	}, past
 }
 

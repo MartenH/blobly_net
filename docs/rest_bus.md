@@ -655,9 +655,10 @@ Everything is by **name**, so the file follows a signal the database moves or re
   where those are: `file`, a candump `.log` beside the learned file holding the frames of the
   tracked messages at their times from the recording's start, and `span_s`, how long the
   recording ran. Each occurrence goes out as a frame the node builds, not as a replayed one:
-  the recorded payload, a value a script sets written over it, a fault injected into it, and
-  its declared counter and checksum stamped live. Such a message is sent on no cycle and on no
-  change, so a value set shows at its next occurrence, and the entry states no `cycle_ms`.
+  the recorded payload, with a generator the project gives one of its signals and a value a
+  script sets written over it, a fault injected into it, and its declared counter and checksum
+  stamped live. Such a message is sent on no cycle and on no change, so a value set shows at
+  its next occurrence, and the entry states no `cycle_ms`.
   [More below](#a-track).
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
   decodes through the databases as they are. The frame a node announces network management on is
@@ -695,16 +696,18 @@ by hand. Its interface column is not read.
 
 - **Time** runs from 0 to `span_s`, and the track begins again when the span is over: the
   pause between its last frame and its first is the recording's own. A frame at or past the
-  span is not sent, and said when the project is opened. A node switched on while the
-  simulation runs starts its track from the top then.
+  span is not sent, and said when the project is opened. The bus has one clock for its track:
+  frames of several messages go out in the file's order, and a node switched on while the
+  simulation runs joins the track where it stands.
 - **Which frames.** Those whose id is a tracked message's in the bus's databases. Any other
   frame in the file is not sent, and counted in a warning at Start; a tracked message the file
   holds no frame of is named there too.
 - **The payload** is sent at the length the database gives the message. One recorded longer is
   cut, one recorded shorter is completed with the message's start values, and how many is said
   once when the simulation starts.
-- **Falling behind.** A simulation held up for more than 200 ms (a debugger, a sleeping
-  laptop) goes on in the track from where it is: what it missed is not sent in a burst.
+- **Falling behind.** For a simulation held up for more than 200 ms (a debugger, a sleeping
+  laptop) the track's clock stood still: what was due follows at its recorded spacing, every
+  message alike, and not in a burst.
 - A track file that cannot be read is said when the project is opened; its messages are then
   not sent, and the rest of the learned file still applies.
 

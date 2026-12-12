@@ -66,6 +66,9 @@ fn test_a_track_is_its_frames_in_time_order_within_its_span() {
 	assert t.frames.map(it.id) == [u32(0x101), 0x101, 0x100, 0x101]
 	assert t.of(0x101, false).map(it.data) == [[u8(0)], [u8(1)], [u8(1)]]
 	assert t.of(0x101, true).len == 0
+	// frames of one time keep the file's order
+	same, _ := track_of('(0.2) b 101#02\n(0.1) b 101#01\n(0.1) b 100#00\n(0.1) b 101#03\n', 1)
+	assert same.frames.map(it.data[0]) == [u8(1), 0, 3, 2]
 	assert track_path('/a/bench/body.yaml', 'body.log') == '/a/bench/body.log'
 	assert track_path('/a/bench/body.yaml', '/tmp/t.log') == '/tmp/t.log'
 }

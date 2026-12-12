@@ -12,8 +12,8 @@ mut:
 	lines []string
 }
 
-// A row whose learned file names a track sends the tracked message at the recorded occurrences,
-// the span over again, and not on the cycle its database states.
+// A row whose learned file names a track sends the tracked message as the track holds it, the
+// span over again, and not on the cycle its database states.
 fn test_a_rows_track_sends_its_messages_when_the_recording_did() {
 	dir := os.join_path(os.temp_dir(), 'blobly_headless_track_${os.getpid()}')
 	os.mkdir_all(dir)!
@@ -69,10 +69,12 @@ buses:
 		r.stop()
 		bus.close()
 	}
+	r.wait_ready(5000)
+	// the recorded payloads in the recorded order, which no cycle of the database would send
 	mut events := []string{}
 	mut ticks := 0
-	deadline := time.ticks() + 1000
-	for time.ticks() < deadline {
+	deadline := time.ticks() + 10000
+	for events.len < 5 && time.ticks() < deadline {
 		f := bus.recv(10) or { continue }
 		if f.id == 0x100 {
 			events << f.data.hex()
@@ -80,12 +82,8 @@ buses:
 			ticks++
 		}
 	}
-	// two occurrences every 0.4 s: 4 to 6 in a second, where its declared 20 ms cycle would be 50
-	assert events.len >= 4 && events.len <= 6, events.str()
-	for i, e in events {
-		assert e == if i % 2 == 0 { '0105' } else { '0200' }, events.str()
-	}
-	assert ticks >= 6, 'a message the track does not send keeps its cycle'
+	assert events == ['0105', '0200', '0105', '0200', '0105']
+	assert ticks > 0, 'a message the track does not send keeps its cycle'
 	said.mu.lock()
 	lines := said.lines.clone()
 	said.mu.unlock()

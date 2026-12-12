@@ -122,12 +122,9 @@ pub mut:
 	last_set  []SetValue // the values set when that frame was built
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
 	ev       ChangeState // sending on a change (Message.on_change)
-	// sent by the row's track (candb.Message.by_track, track.v): its occurrences, the span they
-	// loop over, where it stands in them, and the payload of the one being sent
-	track         []TrackPoint
-	track_loop_ms f64
-	tr            TrackState
-	rec           []u8
+	// sent by the row's track (candb.Message.by_track, track.v): the payload of the occurrence
+	// being sent
+	rec []u8
 	chg      ChangeRule  // the message's rule for that, read once (change_rule)
 }
 
@@ -336,7 +333,7 @@ fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 // the checksum covers the values set and the fill. A message sent by its row's track starts
 // from the payload of the occurrence being sent (recorded, track.v).
 pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
-	mut data := if m.msg.by_track && m.rec.len > 0 { m.recorded() } else { m.payload(t, m.set) }
+	mut data := if m.msg.by_track && m.rec.len > 0 { m.recorded(t) } else { m.payload(t, m.set) }
 	// An out-of-range value goes in BEFORE protection, so the frame arrives with a valid
 	// checksum and the receiver reaches its range handling instead of rejecting a CRC error.
 	m.fault.apply_pre(m.msg, mut data)
@@ -397,6 +394,15 @@ pub mut:
 	// why a message is never sent, said once per message (take_notes), and which were said
 	notes []string
 	said  map[string]bool
+	// the row's track (track.v): the occurrences its nodes send, in time order, the span they
+	// loop over, the track's clock, and the next occurrence with the pass over the span it is
+	// in, placed from the clock at the first step
+	track        []TrackPoint
+	track_span   f64
+	trk          TrackClock
+	track_i      int
+	track_pass   int
+	track_placed bool
 mut:
 	tp_sent map[int]LastSent
 	tp_next int
@@ -447,7 +453,7 @@ pub struct Carry {
 pub mut:
 	counters map[string]int
 	changes  map[string]ChangeState
-	tracks   map[string]TrackState // where each message sent by a track stands in it
+	track    TrackClock // the track's clock, so a rebuilt engine goes on where the track stands
 }
 
 // save_state / restore_state carry alive counters and change-send state across an engine
@@ -468,12 +474,9 @@ pub fn (e Engine) save_state(mut c Carry) {
 	// change-send state only of the ECUs in this engine: a node switched off and on again starts
 	// from its values then, not from a burst it was in when it left
 	c.changes = map[string]ChangeState{}
-	c.tracks = map[string]TrackState{}
+	c.track = e.trk
 	for ecu in e.ecus {
 		for m in ecu.messages {
-			if m.track.len > 0 {
-				c.tracks['${ecu.name}|${m.msg.name}'] = m.tr
-			}
 			c.counters['${ecu.name}|${m.msg.name}'] = m.send_n
 			c.counters['e2e|${ecu.name}|${m.msg.name}'] = m.e2e_n
 			c.counters['e2elast|${ecu.name}|${m.msg.name}'] = if m.has_tx { m.last_e2e } else { -1 }
@@ -489,15 +492,11 @@ pub fn (e Engine) save_state(mut c Carry) {
 
 pub fn (mut e Engine) restore_state(c Carry) {
 	from := c.counters
+	e.trk = c.track
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			if ev := c.changes['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
 				e.ecus[i].messages[j].ev = ev
-			}
-			if tr := c.tracks['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
-				if tr.i < e.ecus[i].messages[j].track.len {
-					e.ecus[i].messages[j].tr = tr
-				}
 			}
 			if n := from['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
 				e.ecus[i].messages[j].send_n = n
@@ -555,8 +554,8 @@ mut:
 	frames []transport.CanFrame
 }
 
-// step advances every cyclic message whose period has elapsed by now_ms — and every message sent
-// by its row's track whose next occurrence is due (step_track) —, handing each frame due to
+// step advances every cyclic message whose period has elapsed by now_ms — and sends the
+// occurrences of the row's track that are due (step_track) —, handing each frame due to
 // `send`, which says whether the transport took it (a message on the id its node announces NM on
 // is that announcement's, nm_tx.v, and is not sent besides it): only a frame taken — for a BAM, its
 // every frame — is the message's LAST SENT (`last_t`/`last_n`/`last_set`/`last_data`, what a
@@ -565,6 +564,7 @@ mut:
 pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 	e.now_ms = now_ms
 	e.carry_local(send)
+	e.step_track(now_ms, send)
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			mut m := &e.ecus[i].messages[j]
@@ -572,7 +572,6 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 				continue
 			}
 			if m.msg.by_track {
-				m.step_track(now_ms, mut e, e.ecus[i].name, send)
 				continue
 			}
 			if m.period_ms > 0 && now_ms + 1e-6 >= m.next_ms && now_ms + 1e-6 >= m.ev.hold_ms {
@@ -747,15 +746,15 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 			any = true
 		}
 	}
+	if due := e.track_due() {
+		if !any || due < next {
+			next = due
+			any = true
+		}
+	}
 	for ecu in e.ecus {
 		for m in ecu.messages {
 			if m.msg.by_track {
-				if due := m.track_due() {
-					if !any || due < next {
-						next = due
-						any = true
-					}
-				}
 				continue
 			}
 			// a send is held back to its delay after the one before (ChangeState.hold_ms)

@@ -17,7 +17,7 @@ pub fn sut_ecu(db candb.Database) SimEcu {
 	for m in db.messages_from('SUT') {
 		mut sm := SimMessage{
 			msg:       db.filled(m)
-			period_ms: m.cyclic_period()
+			period_ms: if m.by_track { 0 } else { m.cyclic_period() }
 			next_ms:   f64(m.start_delay_ms)
 		}
 		match m.name {

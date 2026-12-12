@@ -75,6 +75,7 @@ fn test_a_tracked_message_is_sent_at_its_occurrences_and_the_span_over_again() {
 	assert ecu_from_dbc(db, 'Body').messages[0].period_ms == 50
 	mut e := tracked_engine(two_events)
 	assert e.ecus[0].messages[0].period_ms == 0
+	assert e.track.len == 2
 	mut frames := []string{}
 	for t in every(10, 2500) {
 		for f in e.due_frames(t) {
@@ -119,10 +120,11 @@ fn test_a_recorded_payload_is_protected_afresh_and_takes_a_value_set() {
 		crc := p01_crc_bytes(d, 0, 68, '', d[1] & 0x0F) or { panic(err) }
 		assert d[0] == crc, 'send ${n}'
 	}
-	// a value a script holds is written over the recorded payload
+	// a generator of the node, and then a value a script holds, are written over the recorded payload
 	mut s := tracked_engine(two_events)
+	s.ecus[0].messages[0].signals = [SimSignal{'Kind', gen_const(7)}, SimSignal{'Arg', gen_const(8)}]
 	s.ecus[0].messages[0].set = [SetValue{'Arg', 9}]
-	assert sent_of(mut s, 0x100, every(10, 400)) == ['100 0109', '400 0209']
+	assert sent_of(mut s, 0x100, every(10, 400)) == ['100 0709', '400 0709']
 }
 
 fn test_a_stalled_loop_goes_on_from_where_it_is_and_sends_no_burst() {
@@ -131,6 +133,18 @@ fn test_a_stalled_loop_goes_on_from_where_it_is_and_sends_no_burst() {
 	// 4.9 s late: the occurrence it finds is sent once, and the track goes on from there
 	assert sent_of(mut e, 0x100, [5000.0]) == ['5000 0105']
 	assert sent_of(mut e, 0x100, [5290.0, 5300, 5990, 6000]) == ['5300 0200', '6000 0105']
+	// every message moves on by the same time, so two messages keep their order and spacing
+	mut two := tracked_engine('(0.100000) b 100#0105\n(0.150000) b 101#AB0F3412\n')
+	two.due_frames(0)
+	mut order := []string{}
+	for t in [400.0, 440, 450, 1390, 1400, 1450] {
+		for f in two.due_frames(t) {
+			if f.id != 0x102 {
+				order << '${int(t)} ${f.id:x}'
+			}
+		}
+	}
+	assert order == ['400 100', '450 101', '1400 100', '1450 101']
 	// within the tolerance an occurrence keeps its place: 150 ms late, the next still at 400
 	mut k := tracked_engine(two_events)
 	assert sent_of(mut k, 0x100, [0.0, 250, 390, 400]) == ['250 0105', '400 0200']
@@ -154,11 +168,14 @@ fn test_a_rebuilt_engine_goes_on_in_its_track() {
 	mut b := tracked_engine(two_events)
 	b.restore_state(c)
 	assert sent_of(mut b, 0x100, [260.0, 400, 1100]) == ['400 0200', '1100 0105']
-	// a track that no longer holds that many occurrences starts from its top, as a message new to
-	// a running engine does: at the first step that reaches it
-	mut short := tracked_engine('(0.100000) b 100#0105\n')
-	short.restore_state(c)
-	assert sent_of(mut short, 0x100, [260.0, 350, 360]) == ['360 0105']
+	// the clock is the row's, whatever the engine holds: one that joins with other occurrences
+	// goes on where the track stands, in the pass it is in
+	mut other := tracked_engine('(0.100000) b 100#0105\n(0.300000) b 100#0300\n')
+	other.restore_state(c)
+	assert sent_of(mut other, 0x100, [260.0, 300, 1100]) == ['300 0300', '1100 0105']
+	// with nothing carried the track starts at the first step
+	mut fresh := tracked_engine(two_events)
+	assert sent_of(mut fresh, 0x100, [260.0, 350, 360]) == ['360 0105']
 }
 
 fn test_a_payload_recorded_at_another_length_is_sent_at_the_databases() {

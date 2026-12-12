@@ -94,6 +94,9 @@ fn main() {
 		for t in times {
 			count += engine.due_frames(t).len
 		}
+		for note in engine.take_notes() {
+			eprintln('  warning: ${ch.name}: ${note}')
+		}
 		total_msgs += count
 		// Two distinct failures, and the earlier rounds each caught only one of them.
 		//
