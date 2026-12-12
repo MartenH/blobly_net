@@ -231,16 +231,15 @@ fn (mut app App) restbus_preview() {
 	app.restbus_new.notes = c.notes
 }
 
-// restbus_new_confirm replaces the project with the rest bus, unsaved, made from the files as
-// they are now: each is read once more. On a refusal the dialog stays open with the reason and
-// the open project is kept. Where the files give other facts or notes than the dialog showed,
-// it shows those, and nothing is made until Create is pressed on them.
-fn (mut app App) restbus_new_confirm() bool {
+// restbus_as_shown is the rest bus made from the files as they are now, each read once more —
+// or none, the dialog saying why: a refusal, or facts or notes other than it showed, which it
+// then shows, so that nothing is made until Create is pressed on them.
+fn (mut app App) restbus_as_shown() ?restbus.Created {
 	mut changed := false
 	for k, r in app.restbus_new.rows {
 		now := restbus.bus_facts([r.ref]) or {
 			app.restbus_new.err = err.msg()
-			return false
+			return none
 		}
 		changed = changed || now.rates != r.facts.rates || now.messages != r.facts.messages
 			|| now.ecus != r.facts.ecus
@@ -248,13 +247,20 @@ fn (mut app App) restbus_new_confirm() bool {
 	}
 	c := app.restbus_new.created() or {
 		app.restbus_new.err = err.msg()
-		return false
+		return none
 	}
 	if changed || c.notes != app.restbus_new.notes {
 		app.restbus_new.seen = ''
 		app.restbus_new.picked = 'a database changed since it was added: this is what Create makes of it now'
-		return false
+		return none
 	}
+	return c
+}
+
+// restbus_new_confirm replaces the project with the rest bus, unsaved (restbus_as_shown). On a
+// refusal the dialog stays open with the reason and the open project is kept.
+fn (mut app App) restbus_new_confirm() bool {
+	c := app.restbus_as_shown() or { return false }
 	p := c.project
 	app.new_project_named(p.name, 'new rest bus: ${p.channels.len} bus${if p.channels.len == 1 {
 		''
@@ -290,16 +296,23 @@ fn restbus_job(app &App, plan restbus.Plan, job &RestbusJob) {
 }
 
 // restbus_create_at starts the Create with a recording for the project file `path` (`.blobnet`
-// where it names no project extension). A file there is refused before the recording is read,
-// unless the dialog says to replace what exists.
+// where it names no project extension). A project there, or learned files where its own go, is
+// refused before the recording is read, unless the dialog says to replace what exists.
 fn (mut app App) restbus_create_at(path string) {
-	mut p := path
-	if !p.ends_with('.blobnet') && !p.ends_with('.yml') && !p.ends_with('.yaml') {
-		p += '.blobnet'
-	}
-	if os.exists(p) && !app.restbus_new.replace {
-		app.restbus_new.failed = '${p} exists: name another file, or tick "replace existing files"'
-		return
+	p := project_file_named(path)
+	if !app.restbus_new.replace {
+		folder := os.join_path(os.dir(p), restbus.learned_dir(p))
+		held := if os.exists(p) {
+			'${p} exists'
+		} else if (os.ls(folder) or { []string{} }).any(it.ends_with('.yaml')) {
+			'${folder} holds learned files'
+		} else {
+			''
+		}
+		if held != '' {
+			app.restbus_new.failed = '${held}: name another file, or tick "replace existing files"'
+			return
+		}
 	}
 	job := &RestbusJob{
 		path:    p
@@ -363,6 +376,9 @@ fn draw_restbus_new(mut app App) {
 	}
 	vgui.text('A rest bus simulates every node of each bus but the ECU under test.')
 	vgui.text_dim('Add the databases, one bus each. A bus runs at what its database states; the project reads the files where they are.')
+	// the plan is as Create... took it while the project's file is asked for and the recording read
+	reading := !isnil(app.restbus_new.job)
+	vgui.begin_disabled(reading || (app.fb_open && app.fb_target == 'restbus_save'))
 	vgui.text('project')
 	vgui.same_line()
 	vgui.set_next_item_width(260 * sc)
@@ -499,14 +515,16 @@ fn draw_restbus_new(mut app App) {
 	if ui.failed != '' {
 		vgui.text_colored_wrapped(230, 110, 90, ui.failed)
 	}
+	vgui.end_disabled()
 	vgui.separator()
-	reading := !isnil(ui.job)
 	if reading {
 		vgui.text('reading ${os.file_name(ui.rec)} ...')
 	} else if learns {
-		if vgui.button('Create...') && ui.err == '' && ui.rows.len > 0 {
+		if vgui.button('Create...') && ui.rows.len > 0 {
 			app.restbus_new.failed = ''
-			app.open_browser('restbus_save')
+			if _ := app.restbus_as_shown() {
+				app.open_browser('restbus_save')
+			}
 		}
 		vgui.set_item_tooltip('Asks where the project goes, writes it and what each bus learned beside it, and opens it in place of the open project')
 		vgui.same_line()

@@ -430,15 +430,21 @@ pub fn create(plan Plan, dir string) !Created {
 	}
 }
 
+// learned_dir is the folder beside the project file `path` its buses' learned files go in: named
+// as the file is, without its extension.
+pub fn learned_dir(path string) string {
+	file := os.file_name(path)
+	// a project file with no extension is not its own folder
+	return if file.contains('.') { file.all_before_last('.') } else { '${file}_learned' }
+}
+
 // create_at is create for a rest bus whose project file will be `path`: the database references
 // from its directory, and the profiles in a folder beside it named as the file is, without its
 // extension. Nothing is written.
 pub fn create_at(path string, plan Plan) !Created {
 	mut named := plan
 	if named.profiles_dir.trim_space() == '' {
-		file := os.file_name(path)
-		// a project file with no extension is not its own folder
-		named.profiles_dir = if file.contains('.') { file.all_before_last('.') } else { '${file}_learned' }
+		named.profiles_dir = learned_dir(path)
 	}
 	// the directory as named: asset_ref resolves it through its links, which abs_path's
 	// collapsing of `..` on paper would get wrong

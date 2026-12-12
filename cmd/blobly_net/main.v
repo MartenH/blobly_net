@@ -367,8 +367,10 @@ fn main() {
 		if os.getenv('BLOBLY_NEW_RESTBUS_GO') != '' {
 			app.restbus_preview() // Create makes what the dialog shows
 			if app.restbus_new.rec != '' {
-				app.restbus_new.replace = true
-				app.restbus_create_at(os.getenv('BLOBLY_NEW_RESTBUS_OUT'))
+				if out := os.getenv_opt('BLOBLY_NEW_RESTBUS_OUT') {
+					app.restbus_new.replace = true
+					app.restbus_create_at(out)
+				}
 			} else if app.restbus_new_confirm() {
 				app.restbus_new = RestbusNewUi{}
 			}

@@ -361,6 +361,15 @@ pub fn separator() {
 	vgui_separator()
 }
 
+// begin_disabled greys the widgets up to end_disabled and takes no input for them, when `off`.
+pub fn begin_disabled(off bool) {
+	C.igBeginDisabled(off)
+}
+
+pub fn end_disabled() {
+	C.igEndDisabled()
+}
+
 // quit requests the main window to close (ends the run loop).
 pub fn quit() {
 	vgui_quit()
