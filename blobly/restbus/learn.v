@@ -97,7 +97,17 @@ fn (h &Held) typical(s candb.Signal) ?u64 {
 	return none
 }
 
-// Learnt counts what a bus's profile holds, and what of the recording it leaves to the track.
+// Tracked is a message the bus's track sends (project.Track): the identity its frames were
+// recorded under, and the database's, which the track holds them under.
+pub struct Tracked {
+pub:
+	id     u32
+	ext    bool
+	as_id  u32
+	as_ext bool
+}
+
+// Learnt counts what a bus's profile holds, and names what of the recording its track holds.
 pub struct Learnt {
 pub:
 	messages []project.LearnedMsg
@@ -105,7 +115,7 @@ pub:
 	changed  int // cycles of messages the simulation would send on another
 	values   int // signal values
 	windows  int // protected windows their senders do not populate
-	unsent   int // messages of other nodes that came on no cycle: not sent by a profile
+	tracked  []Tracked // messages of other nodes that came on no cycle: sent by the track
 }
 
 // follows is which of a message's signals a learning meter follows: each that carries a number
@@ -144,11 +154,12 @@ fn cycle_of(ms f64) int {
 // messages. Per message another node sent: its cycle (cycle_of), where it came on one
 // (Timing.periodic) and the simulation sends it on none, or on another (Fit.differs); each
 // followed signal's typical value where the database starts it elsewhere; and each protected
-// window its sender does not populate (Reading.unpopulated). Left out: a message that came on no
-// cycle and has none (counted as `unsent`: nothing would send it), and the frame a node
-// announces network management on, sent as its NM PDU. A message recorded under several
-// identities — a J1939 group from several source addresses — is read from the one with the most
-// frames. A profile is by name: of several messages of one name the first is learned, of several
+// window its sender does not populate (Reading.unpopulated). A message that came on no cycle
+// and has none is the track's (`track: true`, named in `tracked`): its payloads are the
+// recorded ones, so it learns no values. Left out: the frame a node announces network
+// management on, sent as its NM PDU. A message recorded under several identities — a J1939
+// group from several source addresses — is read from the one with the most frames, and its
+// track holds that one's. A profile is by name: of several messages of one name the first is learned, of several
 // signals of one name in a message the first, and of an id defined twice the definition its
 // frames were read through.
 pub fn (m &Meter) learnt() Learnt {
@@ -169,7 +180,7 @@ pub fn (m &Meter) learnt() Learnt {
 	mut changed := 0
 	mut values := 0
 	mut windows := 0
-	mut unsent := 0
+	mut tracked := []Tracked{}
 	mut named := map[string]bool{}
 	for msg in m.db.messages {
 		i := of[wire_key(msg.id, msg.ext)] or { continue }
@@ -190,9 +201,9 @@ pub fn (m &Meter) learnt() Learnt {
 				changed++
 			}
 		}
-		if t.s.cycle_ms == 0 && cycle == 0 {
-			unsent++
-			continue
+		by_track := t.s.cycle_ms == 0 && cycle == 0
+		if by_track {
+			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext}
 		}
 		// a window whose counter and checksum never changed is one its sender does not populate:
 		// named, and its fields learned as the signals they then are; any other window's are
@@ -210,7 +221,7 @@ pub fn (m &Meter) learnt() Learnt {
 		}
 		mut vals := []project.LearnedValue{}
 		for k, s in t.msg.signals {
-			if !t.follow[k] || s.name in stamped || vals.any(it.signal == s.name) {
+			if by_track || !t.follow[k] || s.name in stamped || vals.any(it.signal == s.name) {
 				continue
 			}
 			raw := t.held[k].typical(s) or { continue }
@@ -229,12 +240,13 @@ pub fn (m &Meter) learnt() Learnt {
 		}
 		values += vals.len
 		windows += still.len
-		if cycle > 0 || vals.len > 0 || still.len > 0 {
+		if by_track || cycle > 0 || vals.len > 0 || still.len > 0 {
 			out << project.LearnedMsg{
 				message:     msg.name
 				cycle_ms:    cycle
 				values:      vals
 				unpopulated: still
+				track:       by_track
 			}
 		}
 	}
@@ -244,6 +256,6 @@ pub fn (m &Meter) learnt() Learnt {
 		changed:  changed
 		values:   values
 		windows:  windows
-		unsent:   unsent
+		tracked:  tracked
 	}
 }

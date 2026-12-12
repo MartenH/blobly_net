@@ -735,7 +735,7 @@ print("\n".join(notes))
 
 ```text
 cabin on inproc:cabin (500000): simulates Camera, Door; Body left out
-cabin: learned from recorded bus can1 (3.9 s, 200 frames): 1 cycle its databases do not state, 6 signal values, 1 protected window its sender does not populate, in bench/cabin.yaml
+cabin: learned from recorded bus can1 (3.9 s, 205 frames): 1 cycle its databases do not state, 6 signal values, 1 protected window its sender does not populate, 1 message that came on no cycle (5 frames in bench/cabin.log), in bench/cabin.yaml
 cabin: its databases state no baudrate; set to 500000
 ```
 
@@ -768,23 +768,32 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   the checksum is not the one the declaration gives. The file names the window under
   `unpopulated:` and gives its counter and checksum the values they held, so the simulated node
   sends the window as it was recorded.
+- **A message on no cycle**, one the database gives none and that came on none, is the bus's
+  [track](#a-track)'s: the file marks it `track: true`, and the recorded frames of it are
+  written to a track beside the file, each at its time from the recording's first frame. All
+  buses' tracks begin there and span the same time, so they begin again together. Such a
+  message learns no values, its payloads being the recorded ones. One recorded under another
+  identity than the database's (a J1939 group from another source address) is written under
+  the database's.
+  - A bus's track takes at most 100000 frames. Where one is full the tracks of every bus end
+    there, and the note says how much of the recording they hold
+    (`..., the recording's first 612.4 s`). Cycles and values are still learned from all of it.
+  - A frame that answered something the ECU under test asked is in the track like any other:
+    it goes out when the recording sent it, asked or not.
 - **Not learned:** the messages of the ECU under test; the counter and checksum of a protected
   window that was populated, which the simulated node stamps live; the frame a node announces
-  network management on. A message
-  that came on no cycle is not sent by the result, and the note counts those
-  (`...; 5 messages of other nodes came on no cycle and are not sent`): a [track](#a-track)
-  sends such a message, and writing one from the recording is the next step of
-  [the plan](rest_bus_design.md#phases). Until then it is written by hand, or the messages are
-  a [replay row](#from-a-recording-instead)'s.
+  network management on; the frames of a J1939 transport session, which carry a message past
+  8 bytes and are not in the track yet ([the plan](rest_bus_design.md#phases)).
 - **Where the files go.** A folder beside the project named after it (`bench.blobnet`:
-  `bench/cabin.yaml`). A bus that learned nothing gets no file. A file in the way is refused like
-  the project's own, unless `overwrite=True` (`--force`).
+  `bench/cabin.yaml`, and `bench/cabin.log` for its track). A bus that learned nothing gets no
+  file. A file in the way is refused like the project's own, unless `overwrite=True`
+  (`--force`).
 - **The recording is not kept.** The project does not name it and a run never opens it; the file
   records its name and the recorded bus as a remark. Read the file, edit it, keep it in version
   control: it is the rest bus's own from then on.
 
-The example's `restbus-learned/cabin.yaml` is what that command wrote from the four-second
-recording beside it. The coverage report above measures the databases alone: the notes of a
+The example's `restbus-learned/cabin.yaml` and `cabin.log` are what that command wrote from the
+four-second recording beside them. The coverage report above measures the databases alone: the notes of a
 create are what say how much a recording added.
 
 ## Running it

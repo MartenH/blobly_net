@@ -66,12 +66,16 @@ pub mut:
 	profiles_dir string
 }
 
-// Profile is one bus's profile as a recording taught it.
+// Profile is one bus's profile as a recording taught it, and the track it names.
 pub struct Profile {
 pub:
 	row     int    // the bus, by its place in the project
 	file    string // where it goes, as the row's `learned:` names it from the project
 	learned project.Learned
+	// the track's file beside it, from the project, and its text (candump); '' for a bus
+	// with no message on no cycle
+	track_file string
+	track      string
 }
 
 // Created is the project and what there is to say about it: what each bus simulates and leaves
@@ -166,13 +170,32 @@ fn profile_file(folder string, name string, taken []string) string {
 	return file
 }
 
-// learned_files is every file a create of the plan for the project file `path` may write a
-// bus's profile to, from the project's directory: each bus's, as if every bus learned something.
+// tracked_words says a bus's track in its note: how many messages came on no cycle, how many
+// frames of them the track `file` holds, and, where the tracks hold only the recording's
+// first `first_s` seconds (Report.tracks_s), that.
+fn tracked_words(messages int, frames int, file string, first_s f64) string {
+	of := if first_s > 0 { ', the recording\'s first ${first_s:.1f} s' } else { '' }
+	return '${counted(messages, 'message that came on no cycle', 'messages that came on no cycle')} (${counted(frames,
+		'frame', 'frames')} in ${file}${of})'
+}
+
+// track_file is the file the track of the profile at `profile` goes in: beside it, named as it is.
+fn track_file(profile string) string {
+	return profile.all_before_last('.') + '.log'
+}
+
+// learned_files is every file a create of the plan for the project file `path` may write for
+// a bus, from the project's directory: each bus's profile and its track, as if every bus
+// learned something and left messages to a track.
 pub fn (plan Plan) learned_files(path string) []string {
 	folder := learned_dir(path)
-	mut files := []string{}
+	mut profiles := []string{}
 	for bp in plan.buses {
-		files << profile_file(folder, bp.called(), files.map(it.to_lower()))
+		profiles << profile_file(folder, bp.called(), profiles.map(it.to_lower()))
+	}
+	mut files := []string{}
+	for f in profiles {
+		files << [f, track_file(f)]
 	}
 	return files
 }
@@ -187,7 +210,8 @@ fn counted(n int, one string, many string) string {
 // recorded bus it learned from and what it learned; the recorded buses read through no
 // database; and what cover_file says of the whole. A bus is learned from the recorded bus its
 // plan names, else the one whose ids its databases define — of several, the one with the most
-// frames, the rest said. A bus that learns nothing gets no file.
+// frames, the rest said. A bus that learns nothing gets no file; one with messages that came
+// on no cycle gets their frames as its track, in a file beside its profile.
 fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder string) !([]Profile, []string) {
 	recording := plan.recording.trim_space()
 	mut pins := []Pin{}
@@ -216,6 +240,9 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 	mut notes := []string{}
 	mut files := []string{}
 	for i, row in p.channels {
+		// every row takes its name, learned or not, so a file is named as learned_files says
+		file := profile_file(folder, row.name, files)
+		files << file.to_lower()
 		read := rep.buses.filter(it.database == row.name)
 		if read.len == 0 {
 			continue // cover_file's own note says no recorded bus is read through it
@@ -241,28 +268,37 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			what << counted(l.windows, 'protected window its sender does not populate',
 				'protected windows their senders do not populate')
 		}
+		if l.tracked.len > 0 {
+			what << tracked_words(l.tracked.len, b.track.frames.len, track_file(file), rep.tracks_s)
+		}
 		mut line := '${row.name}: learned from recorded bus ${b.bus} (${b.span_s:.1f} s, ${b.frames} frames): '
 		if l.messages.len == 0 {
 			line += 'nothing its databases do not state'
 		} else {
-			file := profile_file(folder, row.name, files)
-			files << file.to_lower()
+			// the track as its file gives it back, so the project made is the project read
+			tracks := l.tracked.len > 0
+			text := if tracks { b.track.to_log(b.bus) } else { '' }
+			span_s := b.track.span_ms / 1000.0
 			profile := project.Learned{
-				recording: os.file_name(recording)
-				bus:       b.bus
-				messages:  l.messages
+				recording:  os.file_name(recording)
+				bus:        b.bus
+				messages:   l.messages
+				track_file: if tracks { os.file_name(track_file(file)) } else { '' }
+				track_s:    if tracks { span_s } else { 0.0 }
 			}
 			p.channels[i].learned = file
 			p.channels[i].profile = profile
+			if tracks {
+				p.channels[i].track, _ = project.track_of(text, span_s)
+			}
 			profiles << Profile{
-				row:     i
-				file:    file
-				learned: profile
+				row:        i
+				file:       file
+				learned:    profile
+				track_file: if tracks { track_file(file) } else { '' }
+				track:      text
 			}
 			line += '${what.join(', ')}, in ${file}'
-		}
-		if l.unsent > 0 {
-			line += '; ${counted(l.unsent, 'message of other nodes came on no cycle and is', 'messages of other nodes came on no cycle and are')} not sent'
 		}
 		notes << line
 		rest := read.filter(it.bus != b.bus).map(it.bus)
@@ -466,8 +502,9 @@ pub fn create_at(path string, plan Plan) !Created {
 	return create(named, os.dir(path))
 }
 
-// write writes what create_at made for `path`: each bus's profile, then the project. Refused,
-// with nothing written, where the project file or a profile's exists unless `overwrite`.
+// write writes what create_at made for `path`: each bus's profile and its track, then the
+// project. Refused, with nothing written, where the project file, a profile's or a track's
+// exists unless `overwrite`.
 pub fn (c Created) write(path string, overwrite bool) ! {
 	dir := os.dir(path)
 	if !overwrite {
@@ -475,8 +512,10 @@ pub fn (c Created) write(path string, overwrite bool) ! {
 			return error('${path} exists; name another file, or say to overwrite it')
 		}
 		for pr in c.profiles {
-			if os.exists(os.join_path(dir, pr.file)) {
-				return error('${os.join_path(dir, pr.file)} exists; name another project file, or say to overwrite it')
+			for f in [pr.file, pr.track_file] {
+				if f != '' && os.exists(os.join_path(dir, f)) {
+					return error('${os.join_path(dir, f)} exists; name another project file, or say to overwrite it')
+				}
 			}
 		}
 	}
@@ -484,6 +523,9 @@ pub fn (c Created) write(path string, overwrite bool) ! {
 		file := os.join_path(dir, pr.file)
 		os.mkdir_all(os.dir(file))!
 		os.write_file(file, pr.learned.to_yaml())!
+		if pr.track_file != '' {
+			os.write_file(os.join_path(dir, pr.track_file), pr.track)!
+		}
 	}
 	c.project.save(path)!
 }

@@ -160,7 +160,9 @@ and need extracting again.
    *Built:* the engine's half ([rest_bus.md](rest_bus.md#a-track)): a learned file's `track:`
    and a message's `track: true`, read with the project; the simulated node sends such a
    message at the track's occurrences, the span over again, each through its own send path.
-   Writing the track from a recording comes next.
+   And the extract's ([rest_bus.md](rest_bus.md#written-from-a-recording)): a rest bus created
+   with a recording gets, per bus, the frames of the messages that came on no cycle as its
+   track. A transport session rejoined comes next.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
    recording (a message of another node that follows a change in one of ours at a steady delay, a
    status signal that follows a request signal) are proposed as rules for a person to confirm;

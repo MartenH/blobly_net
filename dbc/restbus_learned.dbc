@@ -22,6 +22,10 @@ BO_ 515 SeatHeat: 4 Door
  SG_ HeatCrc : 16|8@1+ (1,0) [0|255] "" Body
  SG_ HeatCounter : 24|4@1+ (1,0) [0|15] "" Body
 
+BO_ 516 DoorEvent: 2 Door
+ SG_ Pressed : 0|1@1+ (1,0) [0|1] "" Body
+ SG_ Handle : 8|2@1+ (1,0) [0|3] "" Body
+
 BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
 BA_DEF_ BO_ "E2ECounterSignal" STRING;
 BA_DEF_ BO_ "E2ECrcSignal" STRING;

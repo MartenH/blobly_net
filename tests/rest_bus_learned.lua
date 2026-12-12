@@ -1,8 +1,9 @@
 -- @project ../projects/restbus-learned.blobnet
 -- A rest bus with a `learned:` file: what a recording showed that the database does not state.
 -- The database gives LaneHeader no cycle; the file gives it 50 ms and its signals' values,
--- DoorState, sent on the database's own cycle, takes one signal's value from the file, and
--- SeatHeat's protected window, never populated on the recorded bus, is sent as recorded.
+-- DoorState, sent on the database's own cycle, takes one signal's value from the file,
+-- SeatHeat's protected window, never populated on the recorded bus, is sent as recorded, and
+-- DoorEvent, which came on no cycle, is sent when the recording sent it, from the bus's track.
 
 local function id_of(name) return dbc.message("cabin", name).id end
 
@@ -62,6 +63,20 @@ test("a protected window the recording never populated is sent as recorded", fun
     check.equal(s.HeatCounter, 15, "the counter does not step")
     check.equal(f.e2e, nil, "and the row holds no frame to a protection it does not send")
   end
+end)
+
+test("a message that came on no cycle is sent when the recording sent it", function()
+  -- five frames in the track's four seconds, the longest pause between two under two seconds
+  local recorded = { ["01 00"] = true, ["00 00"] = true, ["01 01"] = true, ["00 01"] = true }
+  local id = id_of("DoorEvent")
+  for _ = 1, 2 do
+    local f = expect("cabin", id, 2500)
+    local hex = tohex(f.data)
+    check.truthy(recorded[hex], "DoorEvent came as " .. hex .. ", which the track does not hold")
+  end
+  -- and on no cycle: the database gives it none, so nothing sends it between the track's frames
+  local n = count("cabin", id, 300)
+  check.truthy(n <= 2, "DoorEvent came " .. n .. " times in 300 ms")
 end)
 
 test("nothing of the ECU under test is sent", function()

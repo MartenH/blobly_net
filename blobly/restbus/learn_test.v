@@ -230,6 +230,11 @@ fn test_a_bus_teaches_the_cycles_and_values_its_database_does_not_state() {
 			cycle_ms: 20
 			values:   [project.LearnedValue{'Speed', 52.09}]
 		},
+		// on no cycle anywhere: the track's, its payloads the recorded ones
+		project.LearnedMsg{
+			message: 'Burst'
+			track:   true
+		},
 		project.LearnedMsg{
 			message: 'Guarded'
 			values:  [project.LearnedValue{'GuardedValue', 0x1234}]
@@ -240,12 +245,15 @@ fn test_a_bus_teaches_the_cycles_and_values_its_database_does_not_state() {
 				project.LearnedValue{'OnOne', 22}]
 		},
 	]
-	assert got.cycles == 1 && got.changed == 1 && got.values == 8 && got.unsent == 1
+	assert got.cycles == 1 && got.changed == 1 && got.values == 8
+	assert got.tracked == [Tracked{515, false, 515, false}]
 	// what was learned is a profile the project reads back, and puts onto the database
 	profile := project.Learned{
-		recording: 'drive.log'
-		bus:       'can0'
-		messages:  got.messages
+		recording:  'drive.log'
+		bus:        'can0'
+		messages:   got.messages
+		track_file: 'can0.log'
+		track_s:    2
 	}
 	back, said := project.parse_learned(profile.to_yaml()) or { panic(err) }
 	assert said == [] && back == profile
@@ -368,7 +376,7 @@ fn test_an_unpopulated_window_lets_no_overlapping_declaration_in() {
 	assert named('TorqueGroup') == whole
 }
 
-fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
+fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle_and_is_the_tracks() {
 	mut frames := [][]f64{}
 	// Wheel on its cycle for ten seconds: the length of the bus's recording
 	for i in 0 .. 100 {
@@ -385,7 +393,11 @@ fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 		}
 	}
 	got := learnt_of(mut frames)
-	assert got.messages == [] && got.cycles == 0 && got.changed == 0 && got.unsent == 1
+	assert got.messages == [project.LearnedMsg{
+		message: 'LaneHeader'
+		track:   true
+	}]
+	assert got.cycles == 0 && got.changed == 0 && got.tracked.len == 1
 }
 
 // Two messages of one name, as two files of one bus may give, and a message with no signal.
@@ -457,7 +469,7 @@ fn test_a_message_with_no_signal_learns_its_cycle_and_a_name_is_learned_once() {
 			values:  [project.LearnedValue{'Inside', 3}]
 		},
 	]
-	assert got.cycles == 2 && got.values == 3 && got.unsent == 0
+	assert got.cycles == 2 && got.values == 3 && got.tracked.len == 0
 }
 
 fn test_a_meter_that_does_not_learn_holds_no_values() {
@@ -690,11 +702,11 @@ fn test_a_plan_names_its_recording_a_line_at_a_time() {
 			databases: ['dbs/rear.dbc']
 		}]
 	}
-	assert three.learned_files('out/bench.blobnet') == ['bench/Bus.yaml', 'bench/bus_2.yaml',
-		'bench/rear.yaml']
+	assert three.learned_files('out/bench.blobnet') == ['bench/Bus.yaml', 'bench/Bus.log',
+		'bench/bus_2.yaml', 'bench/bus_2.log', 'bench/rear.yaml', 'bench/rear.log']
 }
 
-fn test_the_example_s_learned_file_is_what_its_recording_gives() {
+fn test_the_example_s_learned_file_and_track_are_what_its_recording_gives() {
 	root := os.join_path(os.dir(@FILE), '..', '..')
 	c := create(Plan{
 		under_test: ['Body']
@@ -710,4 +722,6 @@ fn test_the_example_s_learned_file_is_what_its_recording_gives() {
 	assert c.profiles.len == 1
 	committed := os.read_file(os.join_path(root, 'projects', 'restbus-learned', 'cabin.yaml'))!
 	assert c.profiles[0].learned.to_yaml() == committed.replace('\r\n', '\n')
+	track := os.read_file(os.join_path(root, 'projects', 'restbus-learned', 'cabin.log'))!
+	assert c.profiles[0].track == track.replace('\r\n', '\n')
 }

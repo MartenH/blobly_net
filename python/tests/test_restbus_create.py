@@ -77,11 +77,16 @@ def test_a_recording_teaches_each_bus_what_its_database_does_not_state(tmp_path)
     path = tmp_path / "bench.blobnet"
     notes = blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
                                   recorded={"cabin": "can1"})
-    assert ("cabin: learned from recorded bus can1 (3.9 s, 200 frames): 1 cycle its databases "
+    assert ("cabin: learned from recorded bus can1 (3.9 s, 205 frames): 1 cycle its databases "
             "do not state, 6 signal values, 1 protected window its sender does not populate, "
+            "1 message that came on no cycle (5 frames in bench/cabin.log), "
             "in bench/cabin.yaml") in notes
     learned = (tmp_path / "bench" / "cabin.yaml").read_text()
     assert "cycle_ms: 50" in learned and "Quality: 87.5" in learned
+    # DoorEvent came on no cycle: the file marks it, and its recorded frames are the track
+    assert 'file: "cabin.log"' in learned and "track: true" in learned
+    track = (tmp_path / "bench" / "cabin.log").read_text().splitlines()
+    assert len(track) == 5 and track[0] == "(0.401800) can1 204#0100"
     assert "learned: bench/cabin.yaml" in path.read_text()
     with blobly.Project(path) as net:
         assert net.notes == []
@@ -91,6 +96,9 @@ def test_a_recording_teaches_each_bus_what_its_database_does_not_state(tmp_path)
         frame = cabin.expect(cabin.messages.LaneHeader, 1000)
         assert cabin.decode(frame) == {"LaneCount": 2, "Quality": 87.5}
         assert cabin.decode(cabin.expect(cabin.messages.DoorState, 1000))["Angle"] == 35
+        # and DoorEvent goes out when the recording sent it, as one of the frames it held
+        event = cabin.expect(cabin.messages.DoorEvent, 2500)
+        assert event.data.hex() in ("0100", "0000", "0101", "0001")
 
 
 def test_a_recording_that_cannot_teach_is_refused_and_nothing_written(tmp_path):

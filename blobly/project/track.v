@@ -2,7 +2,9 @@ module project
 
 import blobly.candb
 import blobly.canlog
+import blobly.transport
 import os
+import strings
 
 // track.v — the occurrences of a bus's messages that came on no cycle (docs/rest_bus_design.md):
 // a candump log beside the row's learned file, named by its `track:`, each line a frame at its
@@ -58,6 +60,26 @@ pub fn track_of(text string, span_s f64) (Track, int) {
 		span_ms: span_s * 1000.0
 		frames:  order.map(frames[it])
 	}, past
+}
+
+// to_log is the track as candump text, a line per frame at its time in the span, under the
+// interface name `bus` (a remark: track_of does not read it). A payload past 8 bytes is written
+// as a CAN-FD frame's, the form that holds it; the format it is sent in is its message's.
+pub fn (t Track) to_log(bus string) string {
+	mut b := strings.new_builder(t.frames.len * 44)
+	for f in t.frames {
+		b.writeln(canlog.format_line(canlog.LogEntry{
+			t_s:   f.at_ms / 1000.0
+			iface: bus
+			frame: transport.CanFrame{
+				id:       f.id
+				extended: f.ext
+				fd:       f.data.len > 8
+				data:     f.data
+			}
+		}))
+	}
+	return b.str()
 }
 
 // of is the occurrences of the frame `id` of that kind, in time order.

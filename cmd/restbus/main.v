@@ -40,7 +40,8 @@
 // AND WHAT A RECORDING TEACHES IT — with --source, each bus is read from the recorded bus its
 // databases define the ids of (or the one --recorded <bus>=<recorded bus> names), and what the
 // databases do not state — a cycle, a signal's usual value — is written beside the project, a
-// file per bus the row names as `learned:`:
+// file per bus the row names as `learned:`, with the frames of its messages that came on no
+// cycle as a track beside it:
 //
 //   restbus --create bench.blobnet --exclude SUT_ECU --dbc com/CAN01.dbc --source capture.mf4
 //
