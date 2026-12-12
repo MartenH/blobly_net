@@ -404,6 +404,11 @@ fn test_a_window_is_allowed_one_frame_in_a_hundred_whichever_way() {
 		repeated: 99
 	}.reading() == .counter_off, 'a checksum that holds is computed: its counter stands still'
 	assert WindowCheck{
+		judged:  2
+		short:   500
+		bad_crc: 2
+	}.reading() == .short, 'two frames long enough say little beside five hundred too short'
+	assert WindowCheck{
 		judged: 1
 		short:  99
 	}.reading() == .short, 'the frames too short for the window count'

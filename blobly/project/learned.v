@@ -188,7 +188,7 @@ fn takes(m candb.Message, s candb.Signal) bool {
 // group's, else the message's — what a simulation calls it too (sim.E2e.label).
 fn window_called(m candb.Message, d candb.E2eDecl) string {
 	w := m.e2e_window(d) or { return '' }
-	return if w.name != '' { w.name } else { m.name }
+	return m.window_name(w.name)
 }
 
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type

@@ -54,18 +54,19 @@ pub enum Reading {
 // whichever way — a recording being allowed the odd frame its sender got wrong; unpopulated
 // where, over two frames or more, neither the counter nor the checksum ever changes and the
 // checksum is not the declaration's (a sender that computes it and holds its counter still
-// reads counter_off); and else the way most of the disagreeing frames do. Only frames whose checksum held have their counter
+// reads counter_off), unless most frames are too short to say; and else the way most of the
+// disagreeing frames do. Only frames whose checksum held have their counter
 // compared.
 pub fn (w WindowCheck) reading() Reading {
 	counter := w.repeated + w.skipped
 	if w.judged > 0 && (w.short + w.bad_crc + counter) * 100 <= w.judged + w.short {
 		return .as_declared
 	}
-	if w.judged >= 2 && w.moved == 0 && w.bad_crc > 0 {
-		return .unpopulated
-	}
 	if w.judged == 0 || (w.short > w.bad_crc && w.short > counter) {
 		return .short
+	}
+	if w.judged >= 2 && w.moved == 0 && w.bad_crc > 0 {
+		return .unpopulated
 	}
 	return if w.bad_crc >= counter { .crc_off } else { .counter_off }
 }

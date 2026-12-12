@@ -294,6 +294,57 @@ fn test_a_window_never_populated_is_named_and_its_fields_are_learned() {
 	assert learnt_of(mut once).windows == 0
 }
 
+const groups_dbc = 'BU_: Ecu SUT
+BO_ 291 EngineData: 8 Ecu
+ SG_ Speed_CRC : 0|8@1+ (1,0) [0|255] "" SUT
+ SG_ Speed_Counter : 8|4@1+ (1,0) [0|15] "" SUT
+ SG_ Speed : 16|16@1+ (1,0) [0|65535] "" SUT
+ SG_ Torque_CRC : 32|8@1+ (1,0) [0|255] "" SUT
+ SG_ Torque_Counter : 40|4@1+ (1,0) [0|15] "" SUT
+ SG_ Torque : 48|16@1+ (1,0) [0|65535] "" SUT
+BA_ "E2ECrcSignal" SG_ 291 Speed_CRC "Speed_CRC";
+BA_ "E2ECounterSignal" SG_ 291 Speed_CRC "Speed_Counter";
+BA_ "E2EProfile" SG_ 291 Speed_CRC "P01";
+BA_ "E2EDataId" SG_ 291 Speed_CRC 68;
+BA_ "E2ECrcSignal" SG_ 291 Torque_CRC "Torque_CRC";
+BA_ "E2ECounterSignal" SG_ 291 Torque_CRC "Torque_Counter";
+BA_ "E2EProfile" SG_ 291 Torque_CRC "P01";
+BA_ "E2EDataId" SG_ 291 Torque_CRC 69;
+SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;
+SIG_GROUP_ 291 TorqueGroup 1 : Torque_CRC Torque_Counter Torque;
+'
+
+// Of two protected signal groups in one message, the one the recording never populated is named
+// by its group, and the other stays the simulation's to stamp.
+fn test_a_signal_group_never_populated_is_named_by_its_group() {
+	db := candb.parse_dbc(groups_dbc) or { panic(err) }
+	engine := db.messages[0]
+	mut st := sim.E2eStamper{}
+	mut m := new_learning_meter(db, ['SUT'])
+	for i in 0 .. 40 {
+		mut data := engine.template()
+		st.stamp(engine, mut data) or { panic(err) }
+		// the torque group as its sender leaves it: one checksum and one counter throughout
+		data[4] = 0xFF
+		data[5] = 0x0F
+		m.add(transport.CanFrame{
+			id:   291
+			data: data
+		}, f64(i) * 0.02)
+	}
+	got := m.done('can0', '', 'groups.dbc').learnt
+	assert got.windows == 1 && got.messages.len == 1
+	assert got.messages[0].unpopulated == ['TorqueGroup']
+	assert got.messages[0].values == [project.LearnedValue{'Torque_CRC', 255},
+		project.LearnedValue{'Torque_Counter', 15}]
+	profile := project.Learned{
+		messages: got.messages
+	}
+	assert profile.unapplied(db) == []
+	left := sim.declared_e2e(profile.apply(db).messages[0])
+	assert left.len == 1 && left[0].group == 'SpeedGroup'
+}
+
 fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 	mut frames := [][]f64{}
 	// Wheel on its cycle for ten seconds: the length of the bus's recording

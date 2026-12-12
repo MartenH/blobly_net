@@ -643,9 +643,10 @@ Everything is by **name**, so the file follows a signal the database moves or re
   held to the nearest they can.
 - **`unpopulated`** names the protected windows of the message that its sender does not
   populate: each by its signal group's name, or by the message's where the window is the whole
-  payload. Nothing stamps such a window. Its counter and checksum are signals like the rest,
-  sent at the values the file gives them, and a script reading the bus gets no E2E verdict for
-  it. The message's other windows are stamped as declared.
+  payload. The database's declaration no longer stamps such a window. Its counter and checksum
+  are signals like the rest, sent at the values the file gives them, and a script reading the
+  bus gets no E2E verdict for it. The message's other windows are stamped as declared, and a
+  node's own `protect:` entry for the message still applies: that is the project's word.
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
   decodes through the databases as they are. The frame a node announces network management on is
   its NM PDU on the cluster's cycle, and the file changes nothing of it.

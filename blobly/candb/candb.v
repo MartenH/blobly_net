@@ -382,6 +382,12 @@ pub:
 	length int
 }
 
+// window_name is what a protected window of the message is called, by its signal group's name
+// (E2eWindow.name): that name, else the message's for the whole payload.
+pub fn (m Message) window_name(group string) string {
+	return if group != '' { group } else { m.name }
+}
+
 // e2e_declared: the file declares E2E for this message in any window.
 pub fn (m Message) e2e_declared() bool {
 	return m.e2e.any(it.declared())

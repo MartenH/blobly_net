@@ -110,7 +110,7 @@ pub mut:
 
 // label is the window's name as a script reads it: its group's, else the message's.
 pub fn (e E2e) label(m candb.Message) string {
-	return if e.group != '' { e.group } else { m.name }
+	return m.window_name(e.group)
 }
 
 // bytes is the first byte of the window and the one past its last, within the message's payload.
