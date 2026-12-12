@@ -12,8 +12,8 @@ DBC = """VERSION ""
 BU_: Body Gw
 BO_ 256 Door: 8 Body
  SG_ Speed : 0|32@1- (1,0) [0|0] "" Gw
-BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite";
-BA_ "GenSigSendType" SG_ 256 Speed 1;
+BA_DEF_ SG_ "GenSigTimeoutTime" INT 0 65535;
+BA_ "GenSigTimeoutTime" SG_ 256 Speed 250;
 SIG_VALTYPE_ 256 Speed : 1;
 """
 
@@ -38,7 +38,7 @@ def test_notes_list_what_the_load_did_not_use(tmp_path):
     net = blobly.Project(write(tmp_path, "p.blobnet", project(key="bitrat"))).load()
     assert net.notes[0].startswith('unknown key `bitrat` in channel "CAN1" (known: ')
     assert net.notes[1].startswith('unknown key `cycle_msec` in channel "CAN1" / generator "G"')
-    assert net.notes[2] == 'u.dbc: not read: attribute "GenSigSendType" × 1, SIG_VALTYPE_ × 1'
+    assert net.notes[2] == 'u.dbc: not read: attribute "GenSigTimeoutTime" × 1, SIG_VALTYPE_ × 1'
     assert len(net.notes) == 3
 
 
@@ -56,7 +56,7 @@ def test_strict_refuses_listing_every_line(tmp_path):
     text = str(e.value)
     assert "a strict load refuses what this build does not read" in text
     for want in ("unknown key `bitrat`", "unknown key `cycle_msec`",
-                 'u.dbc: not read: attribute "GenSigSendType" × 1, SIG_VALTYPE_ × 1'):
+                 'u.dbc: not read: attribute "GenSigTimeoutTime" × 1, SIG_VALTYPE_ × 1'):
         assert want in text
     # the refused load's lines are its notes
     assert len(net.notes) == 3 and all(n in text for n in net.notes)

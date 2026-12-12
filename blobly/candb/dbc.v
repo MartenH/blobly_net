@@ -42,7 +42,7 @@ pub mut:
 	// are the messages marked Message.nm. The file's own: a merge (merge_dbs) carries none
 	nm DbcNm
 	// every other record the reader does not take, by kind with its count (`SIG_VALTYPE_ × 3`,
-	// `attribute "GenSigSendType" × 40`), in file order; said by open_database and save_drops
+	// `attribute "GenSigTimeoutTime" × 40`), in file order; said by open_database and save_drops
 	unread []string
 }
 
@@ -453,6 +453,7 @@ mut:
 	multiplexor_value int
 	start_raw         u64
 	has_start         bool
+	send_type_name    string
 }
 
 struct MsgBuilder {
@@ -628,6 +629,7 @@ pub fn parse_dbc(text string) !Database {
 	for mb in msgs {
 		mut sigs := []Signal{cap: mb.sigs.len}
 		for sb in mb.sigs {
+			sig_send, sig_repeats := sig_send_of(sb.send_type_name)
 			sigs << Signal{
 				name:              sb.name
 				start_bit:         sb.start_bit
@@ -647,6 +649,9 @@ pub fn parse_dbc(text string) !Database {
 				multiplexor_value: sb.multiplexor_value
 				start_raw:         sb.start_raw
 				has_start:         sb.has_start
+				send_type_name:    sb.send_type_name
+				send_type:         sig_send
+				send_repeats:      sig_repeats
 			}
 		}
 		out << Message{
@@ -914,9 +919,22 @@ const canfd_brs_enum = 'ENUM "0","1"'
 fn frame_format_choices(line string) []string {
 	i := line.index('ENUM') or { return [] }
 	mut out := []string{}
-	for part in line[i + 4..].replace(';', '').split(',') {
-		out << part.trim_space().trim('"')
+	mut cur := []u8{}
+	mut quoted := false
+	// a comma outside quotes ends a choice; inside them it is part of the name
+	for c in line[i + 4..].bytes() {
+		if c == `"` {
+			quoted = !quoted
+		} else if quoted {
+			cur << c
+		} else if c == `,` {
+			out << cur.bytestr()
+			cur.clear()
+		} else if c !in [`;`, ` `, `\t`, `\r`] {
+			cur << c
+		}
 	}
+	out << cur.bytestr()
 	return out
 }
 

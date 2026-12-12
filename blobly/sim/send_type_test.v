@@ -430,3 +430,162 @@ fn test_an_arxml_event_frame_is_sent_on_a_change_with_its_repetitions() {
 	}
 	assert frames_by(mut quiet, grid(500, 5)).len == 0
 }
+
+// Ask has no send type of its own: Req says a write of it sends the message, Info says nothing
+// does. Lamp is cyclic, and a change of Mode sends it besides, repeated; Level goes with the cycle.
+const sig_send_dbc = 'BU_: Body
+BO_ 256 Ask: 2 Body
+ SG_ Req : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Info : 8|8@1+ (1,0) [0|255] "" X
+BO_ 257 Lamp: 2 Body
+ SG_ Mode : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Level : 8|8@1+ (1,0) [0|255] "" X
+BA_DEF_ BO_ "GenMsgSendType" ENUM "Cyclic","NoMsgSendType";
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange","OnChangeWithRepetition","IfActive","IfActiveWithRepetition","NoSigSendType";
+BA_DEF_DEF_ "GenMsgSendType" "Cyclic";
+BA_DEF_DEF_ "GenSigSendType" "Cyclic";
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgSendType" BO_ 256 1;
+BA_ "GenMsgCycleTime" BO_ 257 100;
+BA_ "GenMsgNrOfRepetition" BO_ 256 2;
+BA_ "GenMsgNrOfRepetition" BO_ 257 2;
+BA_ "GenMsgCycleTimeFast" BO_ 257 10;
+BA_ "GenSigSendType" SG_ 256 Req 1;
+BA_ "GenSigSendType" SG_ 256 Info 7;
+BA_ "GenSigSendType" SG_ 257 Mode 4;
+'
+
+struct SetAt {
+	ms     int
+	msg    string
+	signal string
+	value  f64
+}
+
+// sends_after is every frame of `id` `e` hands out over `times`, as (ms, data), each of `sets`
+// put in the table at its time and stamped before that step.
+fn sends_after(mut e Engine, times []f64, id u32, sets []SetAt) [][]string {
+	iface := 'test:sig-send'
+	mut out := [][]string{}
+	for t in times {
+		for s in sets {
+			if s.ms == int(t) {
+				set_value(iface, 'Body', s.msg, s.signal, s.value)
+			}
+		}
+		apply_injected(iface, mut e)
+		for f in e.due_frames(t) {
+			if f.id == id {
+				out << ['${t}', '${f.data}']
+			}
+		}
+	}
+	for s in sets {
+		clear_value(iface, 'Body', s.msg, '')
+	}
+	return out
+}
+
+fn test_a_message_with_no_type_of_its_own_is_sent_as_its_signals_say() {
+	db := candb.parse_dbc(sig_send_dbc)!
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'Body')]
+	}
+	// a write of Req sends it, once: the repetitions are for a signal that asks for them. A
+	// write of Info sends nothing, and goes out with the next send
+	sent := sends_after(mut e, grid(400, 5), 256, [
+		SetAt{100, 'Ask', 'Req', 5},
+		SetAt{200, 'Ask', 'Info', 9},
+		SetAt{300, 'Ask', 'Req', 6},
+	])
+	assert sent == [['100.0', '[5, 0]'], ['300.0', '[6, 9]']]
+}
+
+fn test_a_cyclic_message_is_sent_besides_on_a_change_of_a_signal_that_says_so() {
+	db := candb.parse_dbc(sig_send_dbc)!
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'Body')]
+	}
+	// Mode changes at 150: one send and its two repetitions, a fast cycle apart. Level changes
+	// at 250: nothing until the cycle's next send
+	sent := sends_after(mut e, grid(300, 5), 257, [
+		SetAt{150, 'Lamp', 'Mode', 3},
+		SetAt{250, 'Lamp', 'Level', 7},
+	])
+	assert sent.map(it[0]) == ['0.0', '100.0', '150.0', '160.0', '170.0', '200.0', '300.0']
+	assert sent.last()[1] == '[3, 7]'
+}
+
+fn test_a_generator_sends_only_through_a_signal_that_says_so() {
+	db := candb.parse_dbc(sig_send_dbc)!
+	// a staircase stepping every 0.2 s on each signal of Ask
+	mut on_info := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Info': gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut on_info, grid(500, 5)).filter(it[1] == '256').len == 0
+	assert !on_info.ecus[0].messages[0].sends()
+	assert unsent_note(on_info.ecus[0]) == '1 of its 2 messages are never sent, with no cycle to send them on (Ask); a message a signal sends (GenSigSendType) is sent when a generator or a value set changes such a signal'
+	mut on_req := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Req': gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut on_req, grid(500, 5)).filter(it[1] == '256').map(it[0]) == ['200.0', '400.0']
+	assert on_req.ecus[0].messages[0].sends()
+	assert unsent_note(on_req.ecus[0]) == ''
+}
+
+const burst_dbc = 'BU_: Body
+BO_ 258 Seat: 2 Body
+ SG_ Pos : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Heat : 8|8@1+ (1,0) [0|255] "" X
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange","OnChangeWithRepetition";
+BA_ "GenMsgNrOfRepetition" BO_ 258 2;
+BA_ "GenMsgCycleTimeFast" BO_ 258 10;
+BA_ "GenSigSendType" SG_ 258 Pos 4;
+BA_ "GenSigSendType" SG_ 258 Heat 3;
+'
+
+fn test_a_change_that_is_not_repeated_leaves_the_repetitions_another_still_owes() {
+	db := candb.parse_dbc(burst_dbc)!
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'Body')]
+	}
+	// Pos changes at 150: a send and two repetitions. Heat changes at 155, inside them
+	sent := sends_after(mut e, grid(300, 5), 258, [
+		SetAt{150, 'Seat', 'Pos', 3},
+		SetAt{155, 'Seat', 'Heat', 7},
+	])
+	assert sent == [['150.0', '[3, 0]'], ['160.0', '[3, 7]'], ['170.0', '[3, 7]']]
+}
+
+const paged_dbc = 'BU_: Body
+BO_ 259 Paged: 2 Body
+ SG_ Page M : 0|8@1+ (1,0) [0|255] "" X
+ SG_ One m1 : 8|8@1+ (1,0) [0|255] "" X
+ SG_ Two m2 : 8|8@1+ (1,0) [0|255] "" X
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange";
+BA_ "GenSigSendType" SG_ 259 One 3;
+BA_ "GenSigSendType" SG_ 259 Two 3;
+'
+
+fn test_a_signal_of_a_page_the_frame_does_not_carry_sends_nothing() {
+	db := candb.parse_dbc(paged_dbc)!
+	// both pages' signals step every 0.2 s; the frame carries page 1
+	mut e := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Page': gen_const(1)
+			'Two':  gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut e, grid(900, 5)).len == 0
+	mut on_page := Engine{
+		ecus: [build_configured_ecu(db, 'Body', {
+			'Page': gen_const(1)
+			'One':  gen_stepmod(0.2, 100, 0)
+		}, [])]
+	}
+	assert frames_by(mut on_page, grid(500, 5)).map(it[0]) == ['200.0', '400.0']
+}

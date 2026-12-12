@@ -40,6 +40,65 @@ pub mut:
 	// where the file states none (0 is a start value)
 	start_raw u64
 	has_start bool
+	// what a write or change of the signal does to its message (DBC GenSigSendType, else its
+	// BA_DEF_DEF_): the choice as the file spells it ('' for none), how it is read, and whether
+	// the send it starts is repeated (…WithRepetition)
+	send_type_name string
+	send_type      SigSend
+	send_repeats   bool
+}
+
+// SigSend is a signal's GenSigSendType as this model reads it: the signal's own word. Whether a
+// change of it sends its message is the message's rule (Message.sent_on), since an event or mixed
+// message none of whose signals says on write or on change is sent on a change of any of them.
+pub enum SigSend {
+	unstated  // the file gives none
+	cyclic    // sent with its message's cycle: by its own word a change of it starts no send
+	on_write  // its message is sent when the signal is written, read as: when it changes
+	on_change // its message is sent when the signal changes
+	if_active // its message is sent while the signal is not at its inactive value: not acted on
+	not_sent  // NoSigSendType: by its own word a change of it starts no send
+	other     // a choice this reader does not recognise: read as unstated
+}
+
+// sig_send_of reads a GenSigSendType choice, as the file spells it, into a SigSend and whether
+// it repeats.
+pub fn sig_send_of(choice string) (SigSend, bool) {
+	c := choice.to_lower()
+	repeats := c.contains('withrepetition')
+	return if c == '' {
+		SigSend.unstated
+	} else if c.contains('onwrite') {
+		SigSend.on_write
+	} else if c.contains('onchange') {
+		SigSend.on_change
+	} else if c.contains('ifactive') {
+		SigSend.if_active
+	} else if c.contains('cyclic') {
+		SigSend.cyclic
+	} else if c in ['nosigsendtype', 'none'] {
+		SigSend.not_sent
+	} else {
+		SigSend.other
+	}, repeats
+}
+
+// name is the word a script reads for it: '' for unstated.
+pub fn (t SigSend) name() string {
+	return match t {
+		.unstated { '' }
+		.cyclic { 'cyclic' }
+		.on_write { 'on_write' }
+		.on_change { 'on_change' }
+		.if_active { 'if_active' }
+		.not_sent { 'none' }
+		.other { 'other' }
+	}
+}
+
+// sends_on_change is whether a change of the signal sends its message by the signal's own word.
+pub fn (s Signal) sends_on_change() bool {
+	return s.send_type in [.on_write, .on_change]
 }
 
 // start is the signal's start value in physical units, none where the file states none.
@@ -153,10 +212,58 @@ pub fn (m Message) cyclic_period() int {
 	return m.cycle_ms
 }
 
-// on_change is whether the message is also sent when a signal of it changes (GenMsgSendType
-// event or mixed).
+// ChangeSends is a message's rule for being sent on a change, read from it once: for a caller
+// that asks per signal, or on every pass of a loop.
+pub struct ChangeSends {
+pub:
+	by_signal bool // a signal of it says a write or change of it sends the message
+	by_type   bool // its GenMsgSendType is event or mixed
+}
+
+// change_sends reads the message's rule for being sent on a change.
+pub fn (m Message) change_sends() ChangeSends {
+	mut by_signal := false
+	for i in 0 .. m.signals.len {
+		if m.signals[i].sends_on_change() {
+			by_signal = true
+			break
+		}
+	}
+	return ChangeSends{
+		by_signal: by_signal
+		by_type:   m.send_type in [.event, .mixed]
+	}
+}
+
+// any is whether the message is sent on a change at all.
+pub fn (c ChangeSends) any() bool {
+	return c.by_signal || c.by_type
+}
+
+// sent_on is whether a change of signal `s` of the message starts a send of it: where a signal
+// of the message says a write or change of it does, only such a signal; otherwise every signal
+// of an event or mixed message.
+pub fn (c ChangeSends) sent_on(s Signal) bool {
+	return if c.by_signal { s.sends_on_change() } else { c.by_type }
+}
+
+// on_change is whether the message is also sent when a signal of it changes: its GenMsgSendType
+// is event or mixed, or a signal of it says a write or change of it sends its message
+// (GenSigSendType), whatever the message's own type.
 pub fn (m Message) on_change() bool {
-	return m.send_type in [.event, .mixed]
+	return m.change_sends().any()
+}
+
+// sent_on is whether a change of signal `s` of this message starts a send of it
+// (ChangeSends.sent_on).
+pub fn (m Message) sent_on(s Signal) bool {
+	return m.change_sends().sent_on(s)
+}
+
+// repeats_on is whether the send a change of signal `s` starts is repeated (GenMsgNrOfRepetition
+// more times): the signal's own word where it has one, else the message's.
+pub fn (m Message) repeats_on(s Signal) bool {
+	return s.send_repeats || !s.sends_on_change()
 }
 
 // SendType is a message's GenMsgSendType as this model reads it.

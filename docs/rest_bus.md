@@ -85,6 +85,10 @@ What each named node then sends, all read from the DBC:
   script sets or clears: once plus `GenMsgNrOfRepetition` repetitions, `GenMsgCycleTimeFast` apart
   (10 ms where the file states neither that nor a delay), never closer than `GenMsgDelayTime`.
   A mixed message keeps its cycle as well;
+- a message **one of whose signals says it sends it** (`GenSigSendType` on write or on change)
+  when the raw value of such a signal changes, whatever the message's own send type: a cyclic
+  message besides its cycle, a message with no send type of its own by this alone. A change of
+  its other signals sends nothing, and the repetitions follow only a `…WithRepetition` signal;
 - a **multiplexed** message with its multiplexor first and only the selected page's signals;
 - a message in the **format** its database states for it (classic, CAN-FD, BRS), else the row's.
 
@@ -93,7 +97,8 @@ What it does not send:
 - an event-only message nothing changes. A start value is not a change, and neither is a `const`
   or a `counter` generator, so such a message stays silent until a time-moving generator or a
   script changes one of its signals;
-- a message with neither a cycle time nor an event send type, such as `Tester`'s `Request`;
+- a message with neither a cycle time, an event send type nor a signal that sends it, such as
+  `Tester`'s `Request`;
 - anything, if the node owns no message in the DBC. That is reported, since a node listed only in
   `BU_` transmits nothing.
 
@@ -509,7 +514,8 @@ attached.
   test sends; closed-loop behaviour belongs in a script.
 - **An event-only message is silent** until a time-moving generator (`sine`, `sawtooth`,
   `stepmod`) changes one of its signals or a script sets one; `const` and `counter` never trigger
-  it. A message with neither a cycle time nor an event send type is never sent.
+  it. A message with neither a cycle time, an event send type nor a signal that sends it
+  (`GenSigSendType`) is never sent.
 - **No GUI field sets a simulated signal.** Use a generator in the project or a script (the Script
   panel runs Lua).
 - **A recording cannot answer**, and its counters and checksums are the recorded ones.

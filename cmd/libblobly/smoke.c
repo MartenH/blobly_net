@@ -315,7 +315,8 @@ static int dbc_steps(int row) {
 	char unit[16];
 	CHECK(bb_signal_info_p(row, pt, es, &si) == 0 && si.start_bit == 0 && si.length == 16 && si.factor == 0.25
 		&& !si.big_endian && !si.is_signed && si.labels == 0 && si.maximum == 16383.75 && !si.has_start
-		&& si.start_raw == 0, "EngineSpeed's info");
+		&& si.start_raw == 0 && si.send_type == BB_SIG_SEND_UNSTATED && !si.send_repeats && !si.sends_message,
+		"EngineSpeed's info");
 	CHECK(bb_signal_unit_p(row, pt, es, unit, sizeof unit) == 3 && strcmp(unit, "rpm") == 0, "EngineSpeed's unit: %s", unit);
 	CHECK(bb_signal_info_p(row, pt, gear, &si) == 0 && si.labels == 7, "Gear's value table: %d labels", si.labels);
 	char label[32];

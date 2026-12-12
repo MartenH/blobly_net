@@ -70,6 +70,9 @@ fn catalog_db() candb.Database {
 						start_bit:      0
 						length:         8
 						is_multiplexor: true
+						send_type_name: 'OnChangeWithRepetition'
+						send_type:      .on_change
+						send_repeats:   true
 					},
 					candb.Signal{
 						name:              'PageOne'
@@ -170,9 +173,20 @@ fn test_the_catalog_lists_messages_and_describes_signals() {
 			check.equal(t.start, 9)
 			check.equal(dbc.signal("CAN1", "Powertrain", "Gear").start, nil)
 		end)
+		test("which signal sends its message", function()
+			local p = dbc.signal("CAN1", "Muxed", "Page")
+			check.equal(p.send_type, "on_change")
+			check.equal(p.send_repeats, true)
+			check.equal(p.sends_message, true)
+			local one = dbc.signal("CAN1", "Muxed", "PageOne")
+			check.equal(one.send_type, nil)
+			check.equal(one.send_repeats, false)
+			check.equal(one.sends_message, false)
+			check.equal(dbc.signal("CAN1", "Powertrain", "Temp").sends_message, false)
+		end)
 	')!
-	assert env.total() == 6
-	assert env.passed() == 6, '${env.results}'
+	assert env.total() == 7
+	assert env.passed() == 7, '${env.results}'
 }
 
 fn test_decode_reports_raw_values_and_labels_for_what_a_frame_carries() {

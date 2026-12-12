@@ -1,5 +1,5 @@
 // dbc_unread — the DBC records parse_dbc does not take, counted by kind, so a load can say what
-// of a file it did not use (`SIG_VALTYPE_ × 3`, `attribute "GenSigSendType" × 40`). What reaches
+// of a file it did not use (`SIG_VALTYPE_ × 3`, `attribute "GenSigTimeoutTime" × 40`). What reaches
 // `see` is every line no reader took; what is not a record of the file's content is left out:
 // the VERSION label, the NS_ symbol list and the BS_ line, an attribute's definition (BA_DEF_,
 // BA_DEF_REL_ — it states nothing about an object), every comment (CM_ — on the network, a

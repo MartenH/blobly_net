@@ -133,6 +133,9 @@ pub mut:
 	start_raw   u64
 	start       f64
 	has_start   u8
+	send_type   u8
+	send_repeats  u8
+	sends_message u8
 }
 
 // bb.h's interface and Vector rows (ifaces.v)
@@ -1345,6 +1348,7 @@ pub fn bb_signal_info(row i32, m i32, s i32, out &C.bb_signal) i32 {
 		return fail(bb_err, 'signal_info: nowhere to put it')
 	}
 	sig := signal(row, m, s) or { return refused(err) }
+	msg := message(row, m) or { return refused(err) }
 	unsafe {
 		out.start_bit = i32(sig.start_bit)
 		out.length = i32(sig.length)
@@ -1362,8 +1366,24 @@ pub fn bb_signal_info(row i32, m i32, s i32, out &C.bb_signal) i32 {
 		out.start_raw = sig.start_raw
 		out.start = sig.start() or { 0 }
 		out.has_start = u8(sig.has_start)
+		out.send_type = sig_send_code(sig.send_type)
+		out.send_repeats = u8(sig.send_repeats)
+		out.sends_message = u8(msg.sent_on(sig))
 	}
 	return ok()
+}
+
+// sig_send_code is bb.h's enum bb_sig_send for a signal's send type, by variant.
+fn sig_send_code(t candb.SigSend) u8 {
+	return u8(match t {
+		.unstated { C.BB_SIG_SEND_UNSTATED }
+		.cyclic { C.BB_SIG_SEND_CYCLIC }
+		.on_write { C.BB_SIG_SEND_ON_WRITE }
+		.on_change { C.BB_SIG_SEND_ON_CHANGE }
+		.if_active { C.BB_SIG_SEND_IF_ACTIVE }
+		.not_sent { C.BB_SIG_SEND_NONE }
+		.other { C.BB_SIG_SEND_OTHER }
+	})
 }
 
 // signal_kind is a signal's enum bb_signal_kind.

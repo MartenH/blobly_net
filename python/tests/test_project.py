@@ -86,6 +86,8 @@ BA_ "GenMsgDelayTime" BO_ 514 20;
 BA_ "GenMsgNrOfRepetition" BO_ 514 2;
 BA_ "GenSigStartValue" SG_ 2147484160 Level -3;
 BA_ "GenSigStartValue" SG_ 513 One 7;
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange","OnChangeWithRepetition","IfActive","IfActiveWithRepetition","NoSigSendType";
+BA_ "GenSigSendType" SG_ 513 One 4;
 """
 
 MUX = """project:
@@ -740,6 +742,17 @@ class TestDatabases:
             assert m.messages.Words.signals.Big.start_raw is None
             assert m.messages.Words.signals.Big.start is None
             assert one.encode().data[0] == 0, "encode starts every signal at raw 0"
+
+    def test_which_signal_sends_its_message(self, mux):
+        with blobly.Project(mux) as net:
+            m = net.channels.M
+            one, two = [x for x in m.messages if x.name == "Twice"]
+            sig = one.signals.One  # a cyclic message's signal that says a change sends it
+            assert (sig.send_type, sig.send_repeats, sig.sends_message) == ("on_change", True, True)
+            sig = two.signals.Two  # an event message none of whose signals says so: every signal
+            assert (sig.send_type, sig.send_repeats, sig.sends_message) == (None, False, True)
+            level = m.messages.Wide.signals.Level
+            assert (level.send_type, level.sends_message) == (None, False)
 
     def test_awkward_definitions(self, mux):
         with blobly.Project(mux) as net:

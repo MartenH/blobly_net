@@ -1,6 +1,7 @@
 // dbc_send — the DBC attributes that say when and with what a node sends a message: a message's
 // GenMsgSendType, GenMsgCycleTimeFast, GenMsgNrOfRepetition, GenMsgDelayTime,
-// GenMsgStartDelayTime and the BA_DEF_DEF_ of GenMsgCycleTime, and a signal's GenSigStartValue.
+// GenMsgStartDelayTime and the BA_DEF_DEF_ of GenMsgCycleTime, and a signal's GenSigStartValue
+// and GenSigSendType.
 // Read after the whole file, because a DBC does not promise its records' order and an ENUM's
 // index means nothing until its BA_DEF_ is known.
 module candb
@@ -17,6 +18,10 @@ const send_type_choices = ['cyclic', 'spontaneous', 'cyclicIfActive', 'spontaneo
 	'cyclicAndSpontaneous', 'cyclicAndSpontaneousWithDelay', 'spontaneousWithRepetition',
 	'cyclicIfActiveAndSpontaneousWD', 'cyclicIfActiveFast', 'cyclicWithRepeatOnDemand', 'none']
 
+// sig_send_choices is the GenSigSendType enum the writer declares (Vector's), likewise.
+const sig_send_choices = ['Cyclic', 'OnWrite', 'OnWriteWithRepetition', 'OnChange',
+	'OnChangeWithRepetition', 'IfActive', 'IfActiveWithRepetition', 'NoSigSendType']
+
 // SendAttrs collects the records while the file is read.
 struct SendAttrs {
 mut:
@@ -25,6 +30,9 @@ mut:
 	choices       []string          // GenMsgSendType's ENUM as this file declares it
 	start_lines   []string          // BA_ "GenSigStartValue" SG_ records
 	start_default string            // its BA_DEF_DEF_ value
+	sig_lines     []string          // BA_ "GenSigSendType" SG_ records
+	sig_default   string            // its BA_DEF_DEF_ value
+	sig_choices   []string          // its ENUM as this file declares it
 }
 
 // attr_record is an attribute record (BA_, BA_DEF_, BA_DEF_DEF_) with every run of blanks outside
@@ -65,6 +73,10 @@ fn (mut c SendAttrs) take(line string) bool {
 			c.start_default = value
 			return true
 		}
+		if name == 'GenSigSendType' {
+			c.sig_default = value
+			return true
+		}
 		if name == 'GenMsgCycleTime' || name == 'GenMsgSendType' || name in send_int_attrs {
 			c.defaults[name] = value
 			return true
@@ -75,8 +87,16 @@ fn (mut c SendAttrs) take(line string) bool {
 		c.choices = frame_format_choices(line)
 		return true
 	}
+	if line.starts_with('BA_DEF_ SG_ "GenSigSendType"') {
+		c.sig_choices = frame_format_choices(line)
+		return true
+	}
 	if line.starts_with('BA_ "GenSigStartValue"') {
 		c.start_lines << line
+		return true
+	}
+	if line.starts_with('BA_ "GenSigSendType" SG_ ') {
+		c.sig_lines << line
 		return true
 	}
 	if line.starts_with('BA_ "GenMsgSendType"') {
@@ -162,7 +182,81 @@ fn (c SendAttrs) resolve(mut msgs []MsgBuilder, by_id map[u32]int) []string {
 			notes << 'BA_DEF_DEF_ GenSigStartValue ${c.start_default} does not fit ${misfits} signal(s) that state none; they start at raw 0'
 		}
 	}
+	notes << c.resolve_sig_send(mut msgs, by_id)
 	return notes
+}
+
+// resolve_sig_send sets each signal's GenSigSendType choice, its own record first and the
+// BA_DEF_DEF_ for the rest, and returns a note per value that is not a choice.
+fn (c SendAttrs) resolve_sig_send(mut msgs []MsgBuilder, by_id map[u32]int) []string {
+	mut notes := []string{}
+	mut stated := map[string]bool{} // '<message index> <signal index>'
+	for line in c.sig_lines {
+		f := line.trim_right(';').fields()
+		// f: BA_ "GenSigSendType" SG_ <id> <signal> <value>
+		if f.len < 6 {
+			continue
+		}
+		mi := by_id[u32(f[3].u64())] or { continue }
+		si := signal_index(msgs[mi], f[4]) or { continue }
+		value := f[5..].join(' ')
+		stated['${mi} ${si}'] = true
+		msgs[mi].sigs[si].send_type_name = enum_choice(value, c.sig_choices) or {
+			notes << '${msgs[mi].name}.${f[4]}: GenSigSendType ${value} ${err.msg()}; not read, and a Save drops it'
+			''
+		}
+	}
+	if c.sig_default != '' {
+		choice := enum_choice(c.sig_default, c.sig_choices) or {
+			notes << 'BA_DEF_DEF_ GenSigSendType ${c.sig_default} ${err.msg()}; not read'
+			return notes
+		}
+		for mi, mut mb in msgs {
+			for si, mut sb in mb.sigs {
+				if '${mi} ${si}' !in stated {
+					sb.send_type_name = choice
+				}
+			}
+		}
+	}
+	return notes
+}
+
+// sig_send_attr is GenSigSendType as the writer declares it, none where no signal names a
+// choice. A signal naming the default choice, or none, is left to the default.
+fn sig_send_attr(msgs []Message) ?DbcAttr {
+	mut used := []string{}
+	for m in msgs {
+		for s in m.signals {
+			if s.send_type_name != '' && s.send_type_name !in used {
+				used << s.send_type_name
+			}
+		}
+	}
+	if used.len == 0 {
+		return none
+	}
+	mut choices := sig_send_choices.clone()
+	used.sort()
+	for u in used {
+		if u !in choices {
+			choices << u
+		}
+	}
+	mut a := DbcAttr{
+		name:    'GenSigSendType'
+		scope:   'SG_'
+		typ:     'ENUM ' + choices.map('"${it}"').join(',')
+		default: '"${choices[0]}"'
+	}
+	for m in msgs {
+		mut sigs := m.signals.filter(it.send_type_name != '' && it.send_type_name != choices[0])
+		sigs.sort(a.name < b.name)
+		for s in sigs {
+			a.values << DbcAttrValue{m.id, m.ext, '${choices.index(s.send_type_name)}', s.name}
+		}
+	}
+	return a
 }
 
 // set_send_attr sets one message attribute from its value, or says why it is not one.

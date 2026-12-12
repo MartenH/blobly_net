@@ -224,3 +224,78 @@ BA_ "GenSigStartValue" SG_ 1 B 34;
 	assert m.initial(u64(1)) == [u8(1), 17]
 	assert m.initial(u64(3)) == [u8(3), 0]
 }
+
+// Ask has no send type of its own, and its signals say what a write of them does; Lamp is cyclic
+// and one signal of it sends it besides. The file's default is Cyclic.
+const sig_send_dbc = 'BU_: Body
+BO_ 256 Ask: 3 Body
+ SG_ Req : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Info : 8|8@1+ (1,0) [0|255] "" X
+ SG_ Hold : 16|8@1+ (1,0) [0|255] "" X
+BO_ 257 Lamp: 2 Body
+ SG_ Mode : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Level : 8|8@1+ (1,0) [0|255] "" X
+BO_ 258 Old: 1 Body
+ SG_ Any : 0|8@1+ (1,0) [0|255] "" X
+BA_DEF_ BO_ "GenMsgSendType" ENUM "Cyclic","NoMsgSendType","spontaneous";
+BA_DEF_ SG_ "GenSigSendType" ENUM "Cyclic","OnWrite","OnWriteWithRepetition","OnChange","OnChangeWithRepetition","IfActive","IfActiveWithRepetition","NoSigSendType";
+BA_DEF_DEF_ "GenMsgSendType" "Cyclic";
+BA_DEF_DEF_ "GenSigSendType" "Cyclic";
+BA_ "GenMsgSendType" BO_ 256 1;
+BA_ "GenMsgSendType" BO_ 258 2;
+BA_ "GenMsgCycleTime" BO_ 257 100;
+BA_ "GenSigSendType" SG_ 256 Req 1;
+BA_ "GenSigSendType" SG_ 256 Info 7;
+BA_ "GenSigSendType" SG_ 256 Hold "IfActive";
+BA_ "GenSigSendType" SG_ 257 Mode 4;
+'
+
+fn test_a_signals_send_type_says_which_change_sends_its_message() {
+	db := parse_dbc(sig_send_dbc)!
+	assert db.read_notes == [] && db.unread == []
+	ask := db.message_named('Ask')?
+	assert ask.signals.map('${it.send_type}') == ['on_write', 'not_sent', 'if_active']
+	// no type of its own, and sent all the same: on a write of Req, once
+	assert ask.send_type == .not_sent && ask.cyclic_period() == 0 && ask.on_change()
+	assert ask.signals.map(ask.sent_on(it)) == [true, false, false]
+	assert !ask.repeats_on(ask.signals[0])
+	// a cyclic message a change of Mode sends besides, repeated; Level takes the file's default
+	lamp := db.message_named('Lamp')?
+	assert lamp.cyclic_period() == 100 && lamp.on_change()
+	assert lamp.signals.map(it.send_type_name) == ['OnChangeWithRepetition', 'Cyclic']
+	assert lamp.signals.map(lamp.sent_on(it)) == [true, false]
+	assert lamp.repeats_on(lamp.signals[0])
+	// an event message whose signals say nothing of their own: every signal sends it, repeated
+	old := db.message_named('Old')?
+	assert old.on_change() && old.sent_on(old.signals[0]) && old.repeats_on(old.signals[0])
+}
+
+fn test_a_signal_send_type_that_is_not_a_choice_is_said() {
+	db := parse_dbc(sig_send_dbc.replace('SG_ 257 Mode 4;', 'SG_ 257 Mode 9;'))!
+	assert db.read_notes == [
+		'Lamp.Mode: GenSigSendType 9 is past the 8 choices the file declares; not read, and a Save drops it',
+	]
+	lamp := db.message_named('Lamp')?
+	assert !lamp.on_change()
+}
+
+fn test_signal_send_types_survive_a_save() {
+	db := parse_dbc(sig_send_dbc)!
+	text := db.to_dbc()
+	back := parse_dbc(text)!
+	assert back.read_notes == [] && back.unread == [] && back.to_dbc() == text
+	for m in db.messages {
+		b := back.message_named(m.name)?
+		for s in m.signals {
+			assert b.signal_named(s.name)?.send_type_name == s.send_type_name, '${m.name}.${s.name}'
+		}
+	}
+	// a database that states none writes none
+	assert !parse_dbc(send_dbc)!.to_dbc().contains('GenSigSendType')
+}
+
+fn test_an_enum_choice_keeps_a_comma_inside_its_quotes() {
+	line := 'BA_DEF_ SG_  "GenSigSendType" ENUM  "Cyclic","Reserved, not used","OnChange";'
+	assert frame_format_choices(line) == ['Cyclic', 'Reserved, not used', 'OnChange']
+	assert frame_format_choices('BA_DEF_ BO_ "X" ENUM A, B;') == ['A', 'B']
+}

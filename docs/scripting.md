@@ -87,7 +87,7 @@ scripts/runtests.sh [--project <file.blobnet>] [--project-ports] [--strict] [--i
   this build does not read: a key no section of the `.blobnet` lists — a misspelt `cycle_msec:` is
   otherwise dropped and its default applies — or a record of one of its DBCs the reader does not
   take. Without it the runner says each on stderr (`unknown key `cycle_msec` in channel "CAN1" /
-  generator "G" (known: ...)`, `u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigSendType" × 40`).
+  generator "G" (known: ...)`, `u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`).
   A file of a newer schema than this build's has its unknown keys said, not refused.
 - `--report <file.json>` — write the run's result as JSON ([below](#exit-status-and-the-run-report)).
 - `--timeout <s>` — end the run this many seconds after its scripts start (exit 4); up to 1000000.
@@ -849,6 +849,7 @@ A signal is:
 | `labels` | the value table by the physical value `decode` returns for each key: `labels[3] == "Third"`. Keyed by that computed value, so with a factor such as 0.1 a literal written in the script (`0.3`) can miss it (`0.30000000000000004`); look up what `decode` returned, or use `raw_labels` |
 | `raw_labels` | the value table by raw key, the value `decode(..., "raw")` returns. Lossless where `labels` is not: two keys whose physical values one double cannot tell apart are one entry there, the first |
 | `start_raw`, `start` | its start value (`GenSigStartValue`, else the file's default) as raw bits and physical, `nil` where the database states none: what a simulated node or a generator sends for a signal nothing sets (`bus.send_message` starts every signal it is not given at raw 0) |
+| `send_type`, `send_repeats`, `sends_message` | its `GenSigSendType` (`"cyclic"`, `"on_write"`, `"on_change"`, `"if_active"`, `"none"`, `"other"`; `nil` where the database states none), whether the send a change of it starts is repeated (a `…WithRepetition` choice), and whether a change of it sends its message in the simulation: it says on write or on change, or no signal of an event or mixed message does (then every signal of it, whatever its own `send_type`) |
 
 ```lua
 local gear = dbc.signal("CAN1", "Powertrain", "Gear")
