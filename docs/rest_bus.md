@@ -686,7 +686,8 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
 - **A value** is learned for each signal of another node's message, where it is not the
   database's start value: the value it held most, for a signal that held a few (up to
   sixteen); for one that moved, one from the middle of where it was (its median, to a
-  sixty-fourth of the signal's range).
+  sixty-fourth of the signal's range). A multiplexor or a signal with named values that held
+  more than sixteen learns none, since the middle of names is no name.
 - **Not learned:** the messages of the ECU under test; a declared E2E counter and checksum, which
   the simulated node stamps live; the frame a node announces network management on. A message
   that came on no cycle is not sent by the result, and the note counts those

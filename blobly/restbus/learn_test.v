@@ -125,6 +125,33 @@ fn test_a_signal_that_moves_is_where_its_median_lies() {
 	assert t <= -32 && t > -40
 }
 
+fn test_a_moving_multiplexor_or_named_value_learns_none() {
+	mut h := Held{}
+	page := candb.Signal{
+		name:           'Page'
+		length:         8
+		is_multiplexor: true
+	}
+	for raw in 0 .. 40 {
+		h.saw(page, u64(raw))
+	}
+	assert h.moving && h.typical(page) == none
+	state := candb.Signal{
+		name:   'State'
+		length: 8
+		values: {
+			u64(1): 'on'
+		}
+	}
+	assert h.typical(state) == none
+	// a plain number takes the middle of where it was
+	level := h.typical(candb.Signal{
+		name:   'Level'
+		length: 8
+	})?
+	assert level >= 16 && level <= 19
+}
+
 fn test_a_recorded_period_is_the_round_cycle_it_lies_within_a_hundredth_of() {
 	assert cycle_of(49.7) == 50 && cycle_of(9.96) == 10 && cycle_of(0.2) == 1
 	assert cycle_of(502.5) == 500 && cycle_of(1002.1) == 1000 && cycle_of(4999.0) == 5000
@@ -245,6 +272,48 @@ fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 	}
 	got := learnt_of(mut frames)
 	assert got.messages == [] && got.cycles == 0 && got.changed == 0 && got.unsent == 1
+}
+
+// Two messages of one name, as two files of one bus may give, and a message with no signal.
+const odd_dbc = 'VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: SUT Cam
+
+BO_ 768 Status: 1 Cam
+ SG_ Level : 0|8@1+ (1,0) [0|255] "" SUT
+
+BO_ 769 Status: 2 Cam
+ SG_ Level : 0|8@1+ (1,0) [0|255] "" SUT
+ SG_ Extra : 8|8@1+ (1,0) [0|255] "" SUT
+
+BO_ 770 Heartbeat: 0 Cam
+'
+
+fn test_a_message_with_no_signal_learns_its_cycle_and_a_name_is_learned_once() {
+	mut m := new_learning_meter(candb.parse_dbc(odd_dbc)!, ['SUT'])
+	for i in 0 .. 40 {
+		t := f64(i) * 0.1
+		m.add(transport.CanFrame{ id: 768, data: [u8(5)] }, t)
+		m.add(transport.CanFrame{ id: 769, data: [u8(6), 7] }, t + 0.001)
+		m.add(transport.CanFrame{ id: 770 }, t + 0.002)
+	}
+	got := m.done('can0', '', 'odd.dbc').learnt
+	assert got.messages == [
+		project.LearnedMsg{
+			message:  'Status'
+			cycle_ms: 100
+			values:   [project.LearnedValue{'Level', 5}]
+		},
+		project.LearnedMsg{
+			message:  'Heartbeat'
+			cycle_ms: 100
+		},
+	]
+	assert got.cycles == 2 && got.values == 1 && got.unsent == 0
 }
 
 fn test_a_meter_that_does_not_learn_holds_no_values() {
@@ -375,6 +444,10 @@ fn test_a_rest_bus_created_with_a_recording_gets_each_bus_its_profile() {
 		]
 	}
 	assert p.channels[1].profile.messages.len == 0
+	// a project file with no extension is not its own folder
+	bare := create_file(os.join_path(dir, 'bare'), learning(dir), false)!
+	assert bare.profiles.map(it.file) == ['bare_learned/cabin.yaml']
+	assert os.is_file(os.join_path(dir, 'bare')) && os.is_dir(os.join_path(dir, 'bare_learned'))
 	// an existing project or profile is kept unless told otherwise, and then nothing is written
 	if _ := create_file(path, learning(dir), false) {
 		assert false, 'the project file exists'
@@ -406,6 +479,13 @@ fn test_a_bus_learns_from_the_recorded_bus_its_plan_names() {
 		'recorded bus can3: read through no database: no database defines an id it carries',
 	]
 	assert 'cabin: no recorded bus is read through it' in c.notes
+	// a recorded bus named with no recording to find it in
+	mut unrecorded := learning(dir)
+	unrecorded.recording = ''
+	unrecorded.buses[0].recorded = 'can1'
+	create(unrecorded, dir) or {
+		assert err.msg() == 'cabin: recorded bus can1 is named and no recording is given'
+	}
 	// a recorded bus the recording does not have, and a recording that is not there
 	plan.buses[1].recorded = 'can9'
 	if _ := create(plan, dir) {
@@ -431,8 +511,11 @@ fn test_a_plan_names_its_recording_a_line_at_a_time() {
 	assert unnamed.buses[0].recorded == 'can2'
 	assert bus_named(unnamed.buses, 'rear')! == 0
 	bus_named(unnamed.buses, 'cabin') or { assert err.msg() == 'no bus cabin (buses: rear)' }
-	// a bus's name as a file's
+	// a bus's name as a file's, and two buses whose names are one file's get a file each
 	assert file_stem('CAN 1/left') == 'CAN_1_left' && file_stem('cabin-2.a') == 'cabin-2.a'
+	assert profile_file('bench', 'a/b', []) == 'bench/a_b.yaml'
+	assert profile_file('bench', 'Bus', ['bench/bus.yaml']) == 'bench/Bus_2.yaml'
+	assert profile_file('bench', 'a_b', ['bench/a_b.yaml', 'bench/a_b_2.yaml']) == 'bench/a_b_3.yaml'
 }
 
 fn test_the_example_s_learned_file_is_what_its_recording_gives() {

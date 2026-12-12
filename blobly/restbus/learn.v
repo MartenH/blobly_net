@@ -65,7 +65,8 @@ fn (mut h Held) saw(s candb.Signal, raw u64) {
 
 // typical is the raw value the signal held: the one it held most often, the first seen of
 // several — or, for one that moves, the mean of the part of its range its median lies in. None
-// where no frame carried it.
+// where no frame carried it, and for a moving signal whose values are names or pages (a value
+// table, a multiplexor): a mean of those may be none of them.
 fn (h &Held) typical(s candb.Signal) ?u64 {
 	if !h.moving {
 		if h.raws.len == 0 {
@@ -78,6 +79,9 @@ fn (h &Held) typical(s candb.Signal) ?u64 {
 			}
 		}
 		return h.raws[best]
+	}
+	if s.is_multiplexor || s.values.len > 0 {
+		return none
 	}
 	mut total := u64(0)
 	for c in h.n {
@@ -117,6 +121,9 @@ fn follows(msg candb.Message) []bool {
 
 // held_in takes the signals frame payload `data` carries into the track's values.
 fn (mut t Track) held_in(data []u8) {
+	if t.held.len == 0 {
+		return
+	}
 	c := t.msg.carriage(data)
 	for i in 0 .. t.held.len {
 		if t.follow[i] && c.carries(t.msg.signals[i]) {
@@ -146,16 +153,17 @@ fn cycle_of(ms f64) int {
 // cycle and has none (counted as `unsent`: nothing would send it), and the frame a node
 // announces network management on, sent as its NM PDU. A message recorded under several
 // identities — a J1939 group from several source addresses — is read from the one with the most
-// frames.
+// frames; of several messages of one name, which a profile cannot tell apart, the first.
 pub fn (m &Meter) learnt() Learnt {
-	mut of := map[string]int{}
+	mut of := map[u64]int{} // a message's identity in the database -> its track
 	for i, t in m.tracks {
-		if t.held.len == 0 {
+		if !t.learns {
 			continue
 		}
-		j := of[t.msg.name] or { -1 }
+		key := wire_key(t.msg.id, t.msg.ext)
+		j := of[key] or { -1 }
 		if j < 0 || t.s.frames > m.tracks[j].s.frames {
-			of[t.msg.name] = i
+			of[key] = i
 		}
 	}
 	span_s := m.last_s - m.first_s
@@ -164,11 +172,13 @@ pub fn (m &Meter) learnt() Learnt {
 	mut changed := 0
 	mut values := 0
 	mut unsent := 0
+	mut named := map[string]bool{}
 	for msg in m.db.messages {
-		i := of[msg.name] or { continue }
-		if m.db.announce_period(msg) > 0 {
+		i := of[wire_key(msg.id, msg.ext)] or { continue }
+		if m.db.announce_period(msg) > 0 || named[msg.name] {
 			continue
 		}
+		named[msg.name] = true
 		t := m.tracks[i]
 		timing := t.gaps.timing()
 		mut cycle := 0

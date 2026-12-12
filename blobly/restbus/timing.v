@@ -82,8 +82,8 @@ fn (iv &Intervals) sum_ms(lo int, hi int) f64 {
 pub struct Timing {
 pub:
 	gaps      u64 // the gaps measured: one fewer than its frames
-	period_ms f64 // the typical gap: the mean of the gaps around the median
-	on_ms     f64 // how long it came at that gap: the gaps around the median, added up
+	period_ms f64 // the typical gap: the mean of the gaps within a quarter of the median one
+	on_ms     f64 // how long it came at that gap: those gaps added up
 	low_ms    f64 // a tenth of the gaps are shorter than this
 	high_ms   f64 // a tenth of the gaps are longer than this
 	// the long gaps lie past the last bucket, which holds every length from there on: their
@@ -99,10 +99,15 @@ pub fn (iv &Intervals) timing() Timing {
 	mid := iv.bucket_at(0.5)
 	lo := iv.bucket_at(0.1)
 	hi := iv.bucket_at(0.9)
+	// the gaps within a quarter of the median one: a 45 ms message from a 10 ms task comes 40 and
+	// 50 ms apart by turns, and its period is their mean
+	median := iv.mean_ms(mid - 1, mid + 1)
+	from := bucket_of(0.75 * median / 1000)
+	to := bucket_of(1.25 * median / 1000)
 	return Timing{
 		gaps:      iv.n
-		period_ms: iv.mean_ms(mid - 1, mid + 1)
-		on_ms:     iv.sum_ms(mid - 1, mid + 1)
+		period_ms: iv.mean_ms(from, to)
+		on_ms:     iv.sum_ms(from, to)
 		low_ms:    iv.mean_ms(lo, lo)
 		high_ms:   iv.mean_ms(hi, hi)
 		open:      hi == bucket_count - 1

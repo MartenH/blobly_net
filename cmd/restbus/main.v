@@ -738,9 +738,6 @@ fn parse_args() !Opts {
 			|| coverage || detail {
 			return error('--create takes --exclude, --dbc, --map, --name, --force, --source and --recorded only')
 		}
-		if recorded.len > 0 && source == '' {
-			return error('--recorded names a bus of the recording: give the recording with --source')
-		}
 		return Opts{
 			create:   create
 			name:     name

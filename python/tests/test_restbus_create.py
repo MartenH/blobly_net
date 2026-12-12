@@ -105,7 +105,7 @@ def test_a_recording_that_cannot_teach_is_refused_and_nothing_written(tmp_path):
     with pytest.raises(blobly.Refused, match="can9"):
         blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
                               recorded={"cabin": "can9"})
-    with pytest.raises(ValueError, match="give `recording`"):
+    with pytest.raises(blobly.Refused, match="cabin: recorded bus can1 is named and no recording"):
         blobly.restbus.create(path, "Body", {"cabin": db}, recorded={"cabin": "can1"})
     assert not path.exists() and not (tmp_path / "bench").exists()
     # a learned file in the way is not overwritten unasked

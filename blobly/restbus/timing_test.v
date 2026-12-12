@@ -53,6 +53,14 @@ fn test_a_burst_now_and_then_is_steady_and_not_sent_on_a_cycle() {
 	assert math.abs(t.on_ms - 580) < 1e-6, 'the time it came a millisecond apart: ${t.on_ms}'
 	assert !t.periodic(10.0), 'at its period for a seventeenth of the recording'
 	assert fit_of(0, t, 10.0) == .sporadic
+	// a 45 ms message from a 10 ms task comes 40 and 50 ms apart by turns: all of it is its period
+	mut turns := Intervals{}
+	for i in 0 .. 200 {
+		turns.add(if i % 2 == 0 { 0.04 } else { 0.05 })
+	}
+	by_turns := turns.timing()
+	assert by_turns.steady() && math.abs(by_turns.period_ms - 45) < 1e-9
+	assert math.abs(by_turns.on_ms - 9000) < 1e-6 && by_turns.periodic(10.5)
 	// a message on its cycle from four seconds into a ten-second recording is on a cycle
 	late := gaps_of(100, 60, 0).timing()
 	assert late.periodic(10.0) && !late.periodic(13.0)

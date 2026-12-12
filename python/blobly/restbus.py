@@ -82,8 +82,6 @@ def create(path: _Path, under_test: str | Iterable[str],
             raise ValueError(f"interfaces: no bus {n!r} (buses: {', '.join(b for b, _ in named)})")
     for n, dbs in named:
         lines.append("|".join(["bus=" + n, _field("interface", attach.get(n, "")), *dbs]))
-    if recorded and recording is None:
-        raise ValueError("recorded names buses of a recording: give `recording`")
     if recording is not None:
         lines.append("recording=" + _field("recording", os.fspath(recording)))
     for n, bus in (recorded or {}).items():

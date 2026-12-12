@@ -156,6 +156,16 @@ fn file_stem(name string) string {
 	return out.bytestr()
 }
 
+// profile_file is the file a bus's profile goes in under `folder`: the bus's name as a file's,
+// numbered where that is one of `taken` — lower-cased, since a file system may fold case.
+fn profile_file(folder string, name string, taken []string) string {
+	mut file := '${folder}/${file_stem(name)}.yaml'
+	for n := 2; file.to_lower() in taken; n++ {
+		file = '${folder}/${file_stem(name)}_${n}.yaml'
+	}
+	return file
+}
+
 // counted is `n` of a thing, in the singular for one.
 fn counted(n int, one string, many string) string {
 	return '${n} ${if n == 1 { one } else { many }}'
@@ -220,11 +230,8 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 		if l.messages.len == 0 {
 			line += 'nothing its databases do not state'
 		} else {
-			mut file := '${folder}/${file_stem(row.name)}.yaml'
-			if file in files {
-				file = '${folder}/${file_stem(row.name)}_${i + 1}.yaml'
-			}
-			files << file
+			file := profile_file(folder, row.name, files)
+			files << file.to_lower()
 			profile := project.Learned{
 				recording: os.file_name(recording)
 				bus:       b.bus
@@ -399,7 +406,13 @@ pub fn create(plan Plan, dir string) !Created {
 	made << project.under_test_notes(under_test, row_dbs)
 	// what the recording teaches each bus
 	mut profiles := []Profile{}
-	if plan.recording.trim_space() != '' {
+	if plan.recording.trim_space() == '' {
+		for bp in plan.buses {
+			if bp.recorded.trim_space() != '' {
+				return error('${bp.called()}: recorded bus ${bp.recorded.trim_space()} is named and no recording is given')
+			}
+		}
+	} else {
 		folder := if plan.profiles_dir.trim_space() != '' {
 			plan.profiles_dir.trim_space()
 		} else {
@@ -427,7 +440,9 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 	}
 	mut named := plan
 	if named.profiles_dir.trim_space() == '' {
-		named.profiles_dir = os.file_name(path).all_before_last('.')
+		file := os.file_name(path)
+		// a project file with no extension is not its own folder
+		named.profiles_dir = if file.contains('.') { file.all_before_last('.') } else { '${file}_learned' }
 	}
 	// the directory as named: asset_ref resolves it through its links, which abs_path's
 	// collapsing of `..` on paper would get wrong

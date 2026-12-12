@@ -136,6 +136,7 @@ mut:
 	v     sim.Verifier
 	// a learning meter's, for a message another node sends: the message, which of its signals
 	// are followed (follows) and the values each held
+	learns bool
 	msg    candb.Message
 	follow []bool
 	held   []Held
@@ -149,7 +150,7 @@ fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
 		t.gaps.add(t_s - t.s.last_s)
 	}
 	t.s.last_s = t_s
-	if t.held.len > 0 {
+	if t.learns {
 		t.held_in(f.data)
 	}
 	if !t.check {
@@ -301,6 +302,7 @@ fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
 	msg := m.message_of(f, dec) or { return t }
 	m.recorded[wire_key(msg.id, msg.ext)] = true
 	if m.learn && t.s.owner == .others {
+		t.learns = true
 		t.msg = msg
 		t.follow = follows(msg)
 		t.held = []Held{len: msg.signals.len}
