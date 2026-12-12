@@ -1,0 +1,26 @@
+# Rest bus by naming the ECU under test — zero drivers, no hardware, no recording.
+#
+# Two in-process CAN buses, each with its database, and one line for the whole project:
+# `under_test: [Body]`. Every other node a bus's database gives a message to send is simulated on
+# that bus, with nothing listed per bus: Brake on `chassis` (its messages protected as the
+# database declares), Door and Seat on `cabin` (announcing network management as the database
+# declares). Body itself is what the device on the bench sends.
+# On a bench, change `adapter:` / `address:` to the adapter (docs/rest_bus.md says how).
+#
+# tests/rest_bus_under_test.lua and python/tests/test_under_test.py run against it.
+project:
+  name: Rest bus by the ECU under test
+  version: 15
+  under_test: [Body]
+
+buses:
+  - name: chassis
+    adapter: virtual
+    address: UT_CHASSIS
+    databases:
+      - ../dbc/e2e_places.dbc
+  - name: cabin
+    adapter: virtual
+    address: UT_CABIN
+    databases:
+      - ../dbc/nm_attrs.dbc

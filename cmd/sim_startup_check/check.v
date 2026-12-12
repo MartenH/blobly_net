@@ -11,7 +11,7 @@ import blobly.sim
 
 fn main() {
 	path := os.args[1] or { 'projects/sim-demo.blobnet' }
-	p := project.load(path) or {
+	mut p := project.load(path) or {
 		eprintln('project.load failed: ${err}')
 		exit(2)
 	}
@@ -28,7 +28,9 @@ fn main() {
 	proj_dir := os.dir(path)
 	mut total_msgs := 0
 	mut failed := 0
-	for ch in p.channels {
+	mut rest_dbs := []candb.Database{} // the databases a rest bus was derived from (under_test:)
+	for ci, row in p.channels {
+		mut ch := row
 		if !ch.enabled {
 			// Neither real path starts a disabled channel — the runner skips it and the GUI
 			// builds no SimCfg for it — so validating its assets could fail a project that
@@ -66,6 +68,12 @@ fn main() {
 				continue
 			}
 		}
+		// the rest bus the project's `under_test:` gives the row, as the runner derives it
+		if p.derives_rest(ci) {
+			rest_dbs << db
+		}
+		p.derive_rest(ci, db)
+		ch = p.channels[ci]
 		mut engine := sim.Engine{}
 		for cfg in ch.all_nodes() {
 			engine.ecus << build_node(db, cfg)
@@ -121,7 +129,9 @@ fn main() {
 					}
 				}
 			}
-			if !runnable {
+			// a node only the project's `under_test:` simulates is there because the database
+			// names it a sender, whether or not anything of it is sent on its own
+			if !runnable && !ch.rest_only(cfg.name) {
 				// Say WHICH of the two it is: "no uds" would be wrong for a node that
 				// configures one and lost its address to an earlier node, and that is the
 				// case the reader most needs pointed at.
@@ -139,6 +149,9 @@ fn main() {
 			failed++
 		}
 		println('  ${ch.name}: nodes=${ch.all_nodes().len} db_msgs=${db.messages.len} frames_by_${int(times.last())}ms=${count}')
+	}
+	for w in project.under_test_notes(p.under_test, rest_dbs) {
+		eprintln('  warning: ${w}')
 	}
 	if failed > 0 {
 		eprintln('FAILED: ${failed} channel(s) loaded nothing or emitted nothing')

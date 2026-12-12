@@ -192,7 +192,7 @@ buses:
       - { message: Status, crc: Crc, profil: sum8 }
 ')!
 	assert p.unknown_keys.len == 7, '${p.unknown_keys}'
-	assert p.unknown_keys[0].starts_with('unknown key `colour` in project (known: name, version)')
+	assert p.unknown_keys[0].starts_with('unknown key `colour` in project (known: name, version, under_test)')
 	assert p.unknown_keys[1].starts_with('unknown key `bitrat` in channel "CAN1" (known: ')
 	assert p.unknown_keys[2].starts_with('unknown key `protec` in channel "CAN1" / node "Body"')
 	assert p.unknown_keys[3].starts_with('unknown key `sesion` in channel "CAN1" / node "Body" / uds')

@@ -27,7 +27,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 14
+pub const schema_version = 15
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -41,6 +41,11 @@ pub const schema_version = 14
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v15 — the ECUs under test named for the whole project (`under_test:`), which an older build
+	// drops on its next structured save, and the rest bus is no longer simulated
+	if p.under_test.len > 0 {
+		return 15
+	}
 	// v14 — a stated fill for the bits no signal covers (`fill:`, on a row or a generator, #671),
 	// which an older build drops on its next structured save, and the bits go out as 0 again; and a
 	// simulated ECU answering in frames longer than 8 bytes (a node's `uds:` `tx_dl`, #679), which
@@ -572,6 +577,9 @@ pub mut:
 	// counter and checksum a bench needs checked.
 	verify   []ProtectCfg
 	simulate []string  // shorthand: ECU node names to simulate with default behaviour
+	// the nodes the project's `under_test:` has this row simulate, set once the row's databases
+	// are loaded (derive_rest, undertest.v); not in the file
+	rest []string
 	// builtin_uds false: no built-in 0x7E0/0x7E8 diagnostic server on this row's wire when no
 	// node of it has a `uds:` block (`builtin_uds: false`, v13; builtin_uds_off is the rule)
 	builtin_uds bool = true
@@ -716,18 +724,22 @@ fn valid_port(s string) ?int {
 	return p
 }
 
-// all_nodes merges the rich `nodes:` configs with the `simulate:` shorthand
-// (names not already configured become default-behaviour nodes).
+// all_nodes merges the rich `nodes:` configs with the `simulate:` shorthand and the row's rest
+// bus (`rest`, what the project's `under_test:` adds): names not already configured become
+// default-behaviour nodes.
 pub fn (ch Channel) all_nodes() []NodeCfg {
 	mut out := ch.nodes.clone()
 	mut have := map[string]bool{}
 	for n in ch.nodes {
 		have[n.name] = true
 	}
-	for name in ch.simulate {
-		if name !in have {
-			out << NodeCfg{
-				name: name
+	for names in [ch.simulate, ch.rest] {
+		for name in names {
+			if name !in have {
+				have[name] = true
+				out << NodeCfg{
+					name: name
+				}
 			}
 		}
 	}
@@ -748,6 +760,9 @@ pub mut:
 	name     string = 'untitled'
 	version  int    = 1
 	channels []Channel
+	// `project: under_test:` — the ECUs under test: every other node a CAN row's databases give
+	// a message to send is simulated on that row (undertest.v)
+	under_test []string
 	// What reading the file had to say about it — currently the pre-v4 `bus:` migration (#97).
 	// NOT serialised: it describes this read, not the project, and `to_yaml` names its fields
 	// explicitly so nothing here reaches the file.
@@ -1045,6 +1060,9 @@ pub fn parse(text string) !Project {
 	// key MEANS, so a file that never declared one cannot have been written under it (#97).
 	declared := if v := pj.value_opt('version') { v.int() } else { 0 }
 	p.version = if declared > 0 { declared } else { schema_version }
+	if v := pj.value_opt('under_test') {
+		p.under_test = str_list(v, 'under_test')!
+	}
 	// v2 uses `buses:`; v1 used `channels:`. Accept either (buses wins if both present).
 	chs := doc.value_opt('buses') or { doc.value_opt('channels') or { yaml.Any(yaml.Null{}) } }
 	if chs !is yaml.Null {
@@ -1060,6 +1078,7 @@ pub fn parse(text string) !Project {
 	// A pre-v4 file's `bus:` values were written under interface-first semantics; convert them
 	// once, here, so nothing downstream has to know there was ever another rule (#97).
 	p.notes = migrate_legacy_sender_buses(mut p, declared)
+	p.notes << under_test_conflicts(p)
 	p.unknown_keys = unknown_keys(doc.root)
 	p.notes << p.unknown_keys
 	return p

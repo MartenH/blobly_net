@@ -35,7 +35,7 @@ fn build_key_table() map[string]KeySection {
 			}
 		}
 		'project':     KeySection{
-			keys: ['name', 'version']
+			keys: ['name', 'version', 'under_test']
 		}
 		'row':         KeySection{
 			keys:  ['name', 'network', 'adapter', 'address', 'interface', 'protocol', 'type', 'bitrate',

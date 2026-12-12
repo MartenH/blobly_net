@@ -14,6 +14,8 @@ database except the ECU under test and the tester you play yourself:
 ```
 
 Set the bus's adapter, press **▶ Start**, and the `TX-S` rows in the trace are the rest bus.
+With several buses, name the ECU under test once instead and every bus simulates the rest of
+its database ([below](#or-name-the-ecu-under-test-once)).
 
 ![A DBC or ARXML database feeds Blobly Net's simulated nodes, which put cyclic frames on the CAN bus, with E2E counters and checksums where the database declares them; from the project they also answer UDS requests and, where the bus's NM cluster is configured, announce network management. The real ECU under test sits on the other side of the bus, and a Python or Lua test sets signals in the simulated nodes and checks what the ECU under test sends back.](rest-bus.drawio.svg)
 
@@ -120,6 +122,64 @@ link brought up at the bus's bitrate (`ip link set can0 up type can bitrate 5000
 ECU answers diagnostics on `0x7E0` / `0x7E8` itself, add `builtin_uds: false`
 ([below](#diagnostics-in-the-rest-bus)), or two ECUs answer every request. One row per bus the
 ECU sits on, each with its own database and `simulate:` list.
+
+## Or name the ECU under test once
+
+An ECU on several buses needs a `simulate:` list per bus, and each list is the bus's database
+minus the same one name. So say the name instead, once, under `project:`:
+
+```yaml
+project:
+  name: Rest bus by the ECU under test
+  version: 15
+  under_test: [Body]
+
+buses:
+  - name: chassis
+    adapter: virtual
+    address: UT_CHASSIS
+    databases:
+      - ../dbc/e2e_places.dbc
+  - name: cabin
+    adapter: virtual
+    address: UT_CABIN
+    databases:
+      - ../dbc/nm_attrs.dbc
+```
+
+That is [`projects/restbus-under-test.blobnet`](../projects/restbus-under-test.blobnet). On
+every enabled CAN bus with a database, each node that database gives a message to send is
+simulated, except the ones listed: `Brake` on `chassis`, `Door` and `Seat` on `cabin`, nothing of `Body`'s.
+A database added to a bus, or a node added to a database, is in the rest bus at the next Start
+with nothing to edit.
+
+- **List everything real on the bench.** The ECU under test, a second real ECU beside it, and
+  the tester node if the database has one whose messages your test sends itself. A tester node
+  with no cyclic message may stay out of the list: simulated, it sends nothing.
+- **A simulated node is an ordinary one.** It sends what a node named in `simulate:` sends, the
+  Simulation panel lists it, and a fault or a value set from a script names it as any other. To
+  give one of them generators or responses, write its `nodes:` entry on the bus
+  ([below](#making-it-behave)); the entry is used in place of the plain node.
+- **A bus with its own `simulate:` list keeps to it.** The list is that bus's whole rest bus
+  and nothing is added, so one bus can differ from the rest of the project. A `nodes:` entry
+  counts beside the derived nodes. A bus that names an ECU under test in either simulates it,
+  and the project says so when it is opened.
+- **A name no database has a message for** leaves nothing out; the Log, or the runner's output,
+  says so.
+- **Two rows on one wire**: the first enabled row with a database, in file order, carries the
+  rest bus, so the wire is simulated once; a node the other row configures in its `nodes:` is
+  that row's.
+- **A wire that only listens** (`listen_only`), or one a row **replays a recording** onto
+  ([below](#from-a-recording-instead)), gets none: nothing may be sent on the first, and the
+  recording is the second's rest bus.
+- **A node is left out, not a message.** A message with several transmitters (`BO_TX_BU_`) is
+  sent by each simulated one, so one the ECU under test shares with a simulated node goes out
+  beside the ECU's own. That is said too.
+- The databases may be DBC or ARXML. DoIP, SOME/IP and LIN rows are not touched.
+
+The key has no field in the Buses tab: type it in **Configuration ▸ File**. A project with it
+declares `version: 15`; an older build would drop the key on its next Save.
+[`tests/rest_bus_under_test.lua`](../tests/rest_bus_under_test.lua) is the demo's suite.
 
 ## From AUTOSAR ARXML
 
