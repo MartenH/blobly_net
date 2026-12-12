@@ -48,7 +48,7 @@ fn test_a_profile_reads_and_writes_back_as_itself() {
 	// a value that needs every digit, names YAML would read otherwise, a message with nothing
 	odd := Learned{
 		recording: 'drive, day 2 [wet].mf4'
-		bus:       'CAN 1}'
+		bus:       '01'
 		messages:  [
 			LearnedMsg{
 				message: 'No'
@@ -81,6 +81,9 @@ fn test_what_a_profile_cannot_say_is_refused_and_a_key_not_read_is_said() {
 	assert refusal('messages:\n  - message: A\n    values: { S: high }\n') == 'A: S: high is not a number'
 	assert refusal('messages:\n  - message: A\n    values: [1, 2]\n') == 'A: values: is not a mapping of signal to value'
 	assert refusal('messages: 3\n') == 'messages: is not a list'
+	assert refusal('- message: A\n') == 'the file is not a mapping of `source:` and `messages:`'
+	assert refusal('source: drive.mf4\n') == 'source: is not a mapping of `recording:` and `bus:`'
+	assert refusal('messages:\n  - message: A\n    values: { S: 1e309 }\n') == 'A: S: +inf is not a number'
 	// a bare word YAML reads as a boolean is no name; quoted it is one
 	assert refusal('messages:\n  - message: On\n') == "a message entry's name reads as true, not as text: quote it"
 	quoted, _ := parse_learned('messages:\n  - message: "On"\n')!
@@ -135,6 +138,11 @@ fn test_what_a_profile_names_and_the_database_lacks_is_said() {
 		'the databases define no message Gone, Away',
 		'DoorState has no signal Ajar, Lock',
 	]
+	// a signal the message's payload does not hold takes no value, and that is said
+	short := candb.parse_dbc(learned_dbc.replace('BO_ 258 DoorTick: 1 Door\n SG_ Beat : 0|8', 'BO_ 258 DoorTick: 1 Door\n SG_ Beat : 8|8'))!
+	beat, _ := parse_learned('messages:\n  - message: DoorTick\n    values: { Beat: 5 }\n')!
+	assert beat.unapplied(short) == ['DoorTick: Beat lies past its payload']
+	assert beat.apply(short).message_named('DoorTick')?.signal_named('Beat')?.start_raw == 0
 	whole, _ := parse_learned(learned_yaml)!
 	assert whole.unapplied(db) == []
 }
