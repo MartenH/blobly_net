@@ -361,8 +361,11 @@ fn main() {
 		for e in os.getenv('BLOBLY_NEW_RESTBUS_ECU').split(',').filter(it != '') {
 			app.restbus_new.sut[e] = true
 		}
-		if os.getenv('BLOBLY_NEW_RESTBUS_GO') != '' && app.restbus_new_confirm() {
-			app.restbus_new = RestbusNewUi{}
+		if os.getenv('BLOBLY_NEW_RESTBUS_GO') != '' {
+			app.restbus_preview() // Create makes what the dialog shows
+			if app.restbus_new_confirm() {
+				app.restbus_new = RestbusNewUi{}
+			}
 		}
 	}
 	// Attach a database to the first bus, the way + Add DBC would — the picker cannot be driven

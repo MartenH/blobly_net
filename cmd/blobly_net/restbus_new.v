@@ -36,6 +36,7 @@ mut:
 }
 
 const restbus_rows = 10 // buses shown before the table scrolls
+const restbus_name_cap = 48 // a bus's name, as long as the Configuration panel keeps a row's
 
 // open_restbus_new opens the dialog, as it was left.
 fn (mut app App) open_restbus_new() {
@@ -73,14 +74,15 @@ fn (mut app App) restbus_add_db(path string) {
 			continue
 		}
 		taken := app.restbus_new.rows.map(vgui.buf_str(it.name_buf).trim_space())
-		mut name := facts.name
+		stem := facts.name.limit(restbus_name_cap - 4) // room for the number a taken name gets
+		mut name := stem
 		for n := 2; name in taken; n++ {
-			name = '${facts.name}_${n}'
+			name = '${stem}_${n}'
 		}
 		app.restbus_new.rows << RestbusRow{
 			ref:      ref
 			facts:    facts
-			name_buf: mkbuf(name, 64)
+			name_buf: mkbuf(name, restbus_name_cap)
 			addr_buf: mkbuf(default_address(app.restbus_new.adapters[0], name, app.restbus_taken(-1)),
 				cfg_address_cap)
 		}
@@ -166,9 +168,19 @@ fn (mut app App) restbus_preview() {
 
 // restbus_new_confirm replaces the project with the rest bus, unsaved, made from the files as
 // they are now; on a refusal the dialog stays open with the reason and the open project is kept.
+// Files that give another rest bus than the one shown are read into the dialog first, and
+// nothing is made until Create is pressed on what they give now.
 fn (mut app App) restbus_new_confirm() bool {
 	c := app.restbus_new.created(true) or {
 		app.restbus_new.err = err.msg()
+		return false
+	}
+	if c.notes != app.restbus_new.notes {
+		for k, r in app.restbus_new.rows {
+			app.restbus_new.rows[k].facts = restbus.bus_facts([r.ref]) or { r.facts }
+		}
+		app.restbus_new.seen = ''
+		app.restbus_new.picked = 'a database changed since it was added: this is what Create makes of it now'
 		return false
 	}
 	p := c.project
