@@ -173,6 +173,7 @@ pub:
 	replay_source string
 	ldf           string // a LIN row's
 	odx           []string // its `diagnostics:` entries' descriptions
+	learned       string
 }
 
 // rebase_assets rewrites every file reference in the project for a move from `old_dir` to
@@ -188,6 +189,7 @@ pub fn (mut p Project) rebase_assets(old_dir string, new_dir string) []AssetRefs
 			replay_source: if r := ch.replay { r.source } else { '' }
 			ldf:           ch.ldf
 			odx:           ch.diagnostics.map(it.odx)
+			learned:       ch.learned
 		}
 		ch.databases = ch.databases.map(rebase_ref(old_dir, new_dir, it))
 		ch.diagnostics = ch.diagnostics.map(DiagNodeCfg{
@@ -196,6 +198,7 @@ pub fn (mut p Project) rebase_assets(old_dir string, new_dir string) []AssetRefs
 		})
 		ch.ldf = rebase_ref(old_dir, new_dir, ch.ldf)
 		ch.manifest = rebase_ref(old_dir, new_dir, ch.manifest)
+		ch.learned = rebase_ref(old_dir, new_dir, ch.learned)
 		if r := ch.replay {
 			ch.replay = Replay{
 				...r
@@ -215,6 +218,7 @@ pub fn (mut p Project) restore_assets(was []AssetRefs) {
 		}
 		p.channels[i].databases = w.databases
 		p.channels[i].manifest = w.manifest
+		p.channels[i].learned = w.learned
 		p.channels[i].ldf = w.ldf
 		for k, o in w.odx {
 			if k < p.channels[i].diagnostics.len {
@@ -269,7 +273,7 @@ pub fn cwd_only_note(dir string, ref string) ?string {
 }
 
 // references is every file reference in the project, in order: each channel's databases, its
-// manifest, its LDF, its diagnostics' ODX sources and its replay source.
+// manifest, its LDF, its profile (`learned:`), its diagnostics' ODX sources and its replay source.
 pub fn (p Project) references() []string {
 	mut refs := []string{}
 	for ch in p.channels {
@@ -279,6 +283,9 @@ pub fn (p Project) references() []string {
 		}
 		if ch.ldf != '' {
 			refs << ch.ldf
+		}
+		if ch.learned != '' {
+			refs << ch.learned
 		}
 		for d in ch.diagnostics {
 			refs << d.odx

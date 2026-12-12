@@ -1329,6 +1329,12 @@ fn (mut app App) draw_bus_editor(i int) bool {
 	if vgui.small_button('...##mfbrowse${i}') {
 		app.open_browser('manifest:${i}')
 	}
+	// the row's profile, shown as it is: the File tab is where it is named
+	if ch.learned != '' {
+		cfg_field('learned', 'What a recording taught about this bus: per message, the cycle it came on and the value each signal held. A file beside the project; the simulated nodes send by it.',
+			sc)
+		vgui.text(ch.learned)
+	}
 	// removing the bus is the row's last line, in the controls column, clear of the header
 	cfg_field('', '', sc)
 	if vgui.small_button('remove this bus##crm${i}') {

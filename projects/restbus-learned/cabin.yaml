@@ -1,0 +1,13 @@
+# What a recording taught about the cabin bus: the `learned:` file of restbus-learned.blobnet.
+# LaneHeader has no cycle in the database and came every 50 ms; the values are what each signal
+# held. DoorState keeps the database's cycle and takes its angle from here.
+source: { recording: drive.mf4, bus: can1 }
+messages:
+  - message: LaneHeader
+    cycle_ms: 50
+    values:
+      LaneCount: 2
+      Quality: 87.5
+  - message: DoorState
+    values:
+      Angle: 35
