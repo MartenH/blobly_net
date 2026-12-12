@@ -208,10 +208,10 @@ with blobly.Project(path) as net:
 The notes say what was made:
 
 ```text
-chassis: its databases state no baudrate; set to 500000
-cabin: its databases state no baudrate; set to 500000
 chassis on inproc:chassis (500000): simulates Brake; Body sends nothing here
 cabin on inproc:cabin (500000): simulates Door, Seat; Body left out
+chassis: its databases state no baudrate; set to 500000
+cabin: its databases state no baudrate; set to 500000
 ```
 
 - **A bus per database.** `buses` maps a bus's name to its database (a `.dbc`, an
@@ -228,9 +228,9 @@ cabin on inproc:cabin (500000): simulates Door, Seat; Body left out
 - **Refused, with nothing written:** a database that does not load, an ECU under test no
   database names (the nodes they name are listed, so a misspelt name is caught here and not on
   the bench), two buses on one wire, and a file that already exists unless `overwrite=True`.
-- **The notes are worth reading.** They carry what the reader said about each database, a bus
-  whose files state different rates (the first is used), and per bus which nodes a run will
-  simulate. An ECU under test that only receives on these buses leaves nothing out, which is a
+- **The notes are worth reading.** They carry per bus which nodes a run will simulate, then a bus
+  whose files state no rate or different ones (the first is used), then what the reader said
+  about the databases. An ECU under test that only receives on these buses leaves nothing out, which is a
   valid rest bus and is said.
 - The built-in diagnostic server is off in the created project (`builtin_uds: false` on each
   bus): the ECU under test is real, and nothing should answer diagnostics beside it

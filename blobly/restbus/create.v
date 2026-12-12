@@ -31,7 +31,9 @@ pub mut:
 	buses      []BusPlan
 }
 
-// Created is the project and what there is to say about it.
+// Created is the project and what there is to say about it: what each bus simulates and leaves
+// out, then what was chosen where its databases do not settle it, then what the reader said
+// about the files.
 pub struct Created {
 pub:
 	project project.Project
@@ -104,7 +106,8 @@ pub fn create(plan Plan, dir string) !Created {
 	}
 	mut rows := []project.Channel{}
 	mut row_dbs := []candb.Database{} // each row's databases merged
-	mut notes := []string{}
+	mut notes := []string{} // what was chosen for a bus its databases do not settle
+	mut said := []string{} // what the reader said about the files, each line once
 	mut wires := map[string]string{} // wire -> the row on it
 	for bp in plan.buses {
 		refs := bp.databases.map(it.trim_space()).filter(it != '')
@@ -121,8 +124,13 @@ pub fn create(plan Plan, dir string) !Created {
 		for ref in refs {
 			loaded := candb.open_database(ref) or { return error('${name}: ${ref}: ${err.msg()}') }
 			dbs << loaded.db
-			// what the reader said about the file, but for the records it does not read
-			notes << loaded.notes.filter(it !in loaded.unread)
+			// but for the records it does not read; an ARXML's report is its file's, whichever
+			// cluster is asked for
+			for n in loaded.notes {
+				if n !in loaded.unread && n !in said {
+					said << n
+				}
+			}
 			b, d := project.stated_rates(loaded.db)
 			if b > 0 {
 				rates << '${os.file_name(ref)} ${b}'
@@ -202,6 +210,7 @@ pub fn create(plan Plan, dir string) !Created {
 		return error(c)
 	}
 	// what each bus will simulate, as a run derives it
+	mut made := []string{}
 	for i, db in row_dbs {
 		p.derive_rest(i, db)
 		rest := p.channels[i].rest
@@ -213,13 +222,13 @@ pub fn create(plan Plan, dir string) !Created {
 		}
 		rate := if rows[i].fd { 'CAN-FD ${rows[i].bitrate}' } else { '${rows[i].bitrate}' }
 		sim := if rest.len > 0 { rest.join(', ') } else { 'no node' }
-		notes << '${rows[i].name} on ${rows[i].iface} (${rate}): simulates ${sim}; ${left}'
+		made << '${rows[i].name} on ${rows[i].iface} (${rate}): simulates ${sim}; ${left}'
 		p.channels[i].rest = []
 	}
-	notes << project.under_test_notes(under_test, row_dbs)
+	made << project.under_test_notes(under_test, row_dbs)
 	return Created{
 		project: p
-		notes:   notes
+		notes:   arrays.append(arrays.append(made, notes), said)
 	}
 }
 

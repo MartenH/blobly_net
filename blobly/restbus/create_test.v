@@ -44,10 +44,10 @@ fn test_a_rest_bus_is_a_row_per_bus_and_the_ecu_named_once() {
 	assert p.channels.all(it.simulate.len == 0 && it.rest.len == 0 && !it.builtin_uds)
 	assert p.channels.map(it.databases) == [['dbs/e2e_places.dbc'], ['dbs/nm_attrs.dbc']]
 	assert c.notes == [
-		'e2e_places: its databases state no baudrate; set to 500000',
-		'cabin: its databases state no baudrate; set to 500000',
 		'e2e_places on inproc:e2e_places (500000): simulates Brake; Body sends nothing here',
 		'cabin on inproc:cabin (500000): simulates Door, Seat; Body left out',
+		'e2e_places: its databases state no baudrate; set to 500000',
+		'cabin: its databases state no baudrate; set to 500000',
 	]
 	// what is written reads back as the same project
 	back := project.parse(p.to_yaml())!
@@ -141,10 +141,10 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	several := create(plan, dir)!
 	assert several.project.channels[0].bitrate == 250000
 	assert several.notes == [
-		'bad.dbc: Baudrate fast is not a rate in bit/s; not read, and a Save drops it',
+		'body on can0 (CAN-FD 250000): simulates Seat, Roof; Door left out',
 		'body: its databases state different baudrates (body.dbc 250000, other.dbc 500000); set to the first, 250000',
 		'body: its databases state different CAN-FD data rates (body.dbc 2000000, other.dbc 4000000); set to the first, 2000000',
-		'body on can0 (CAN-FD 250000): simulates Seat, Roof; Door left out',
+		'bad.dbc: Baudrate fast is not a rate in bit/s; not read, and a Save drops it',
 	]
 }
 
