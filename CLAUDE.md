@@ -903,6 +903,8 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   and Lua's `security_access`, and what the NRCs mean
 - [rest_bus.md](docs/rest_bus.md) — rest-bus simulation, the guided path: from the database
   alone (DBC or ARXML), then from a recording with the ECU under test subtracted ·
+  [rest_bus_design.md](docs/rest_bus_design.md) — the plan for a rest bus built from the
+  databases and a recording (the recording read once, into generators; not built yet) ·
   [simulation.md](docs/simulation.md) — the simulation user manual (rest-bus, generators,
   senders, replay, end-to-end protection) ·
   [doip.md](docs/doip.md) — the DoIP user manual (supported vs planned) ·
