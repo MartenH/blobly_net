@@ -104,20 +104,14 @@ pub:
 	cycles   int // cycles of messages the simulation would send on none
 	changed  int // cycles of messages the simulation would send on another
 	values   int // signal values
+	windows  int // protected windows their senders do not populate
 	unsent   int // messages of other nodes that came on no cycle: not sent by a profile
 }
 
 // follows is which of a message's signals a learning meter follows: each that carries a number
-// inside the message's payload (what a profile's value is applied to, project.LearnedMsg.onto)
-// and is no window's counter or checksum, which the sender stamps.
+// inside the message's payload (what a profile's value is applied to, project.LearnedMsg.onto).
 fn follows(msg candb.Message) []bool {
-	windows, _ := sim.declared_set(msg)
-	mut stamped := map[string]bool{}
-	for w in windows {
-		stamped[w.counter] = true
-		stamped[w.crc] = true
-	}
-	return msg.signals.map(it.is_scalar() && it.fits(msg.payload_len()) && it.name !in stamped)
+	return msg.signals.map(it.is_scalar() && it.fits(msg.payload_len()))
 }
 
 // held_in takes the signals frame payload `data` carries into the track's values.
@@ -148,9 +142,9 @@ fn cycle_of(ms f64) int {
 
 // learnt is the bus's profile from what a learning meter followed, in the database's order of
 // messages. Per message another node sent: its cycle (cycle_of), where it came on one
-// (Timing.periodic) and the simulation sends it on none, or on another (Fit.differs); and each
-// followed signal's
-// typical value where the database starts it elsewhere. Left out: a message that came on no
+// (Timing.periodic) and the simulation sends it on none, or on another (Fit.differs); each
+// followed signal's typical value where the database starts it elsewhere; and each protected
+// window its sender does not populate (Reading.unpopulated). Left out: a message that came on no
 // cycle and has none (counted as `unsent`: nothing would send it), and the frame a node
 // announces network management on, sent as its NM PDU. A message recorded under several
 // identities — a J1939 group from several source addresses — is read from the one with the most
@@ -174,6 +168,7 @@ pub fn (m &Meter) learnt() Learnt {
 	mut cycles := 0
 	mut changed := 0
 	mut values := 0
+	mut windows := 0
 	mut unsent := 0
 	mut named := map[string]bool{}
 	for msg in m.db.messages {
@@ -199,9 +194,23 @@ pub fn (m &Meter) learnt() Learnt {
 			unsent++
 			continue
 		}
+		// a window whose counter and checksum never changed is one its sender does not populate:
+		// named, and its fields learned as the signals they then are; any other window's are
+		// stamped by the simulation and learn nothing
+		declared, _ := sim.declared_set(t.msg)
+		mut stamped := map[string]bool{}
+		mut still := []string{}
+		for j, w in declared {
+			if t.s.windows[j].reading() == .unpopulated {
+				still << w.label(t.msg)
+			} else {
+				stamped[w.counter] = true
+				stamped[w.crc] = true
+			}
+		}
 		mut vals := []project.LearnedValue{}
 		for k, s in t.msg.signals {
-			if !t.follow[k] || vals.any(it.signal == s.name) {
+			if !t.follow[k] || s.name in stamped || vals.any(it.signal == s.name) {
 				continue
 			}
 			raw := t.held[k].typical(s) or { continue }
@@ -219,11 +228,13 @@ pub fn (m &Meter) learnt() Learnt {
 			}
 		}
 		values += vals.len
-		if cycle > 0 || vals.len > 0 {
+		windows += still.len
+		if cycle > 0 || vals.len > 0 || still.len > 0 {
 			out << project.LearnedMsg{
-				message:  msg.name
-				cycle_ms: cycle
-				values:   vals
+				message:     msg.name
+				cycle_ms:    cycle
+				values:      vals
+				unpopulated: still
 			}
 		}
 	}
@@ -232,6 +243,7 @@ pub fn (m &Meter) learnt() Learnt {
 		cycles:   cycles
 		changed:  changed
 		values:   values
+		windows:  windows
 		unsent:   unsent
 	}
 }

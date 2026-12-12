@@ -238,6 +238,39 @@ fn test_declared_protection_is_read_against_the_recorded_frames() {
 	assert p.refused == 1 && p.short == 0
 }
 
+// A window whose counter and checksum never change, the checksum not the declaration's, is
+// read as not populated; one frame of it says nothing, and a sender that computes the checksum
+// and holds its counter still is a counter off.
+fn test_a_window_whose_fields_never_change_is_not_populated() {
+	mut t := Take{}
+	for i in 0 .. 30 {
+		t.frame('can0', f64(i) * 0.02, 768, [u8(i), 0, 0, 0, 0xFF, 0x0F])
+	}
+	b := meter_log(t.log(), demo_db())
+	w := b.streams[0].windows[0]
+	assert w.judged == 30 && w.moved == 0 && w.reading() == .unpopulated
+	assert b.tally().protection.unpopulated == 1
+	text := words(Report{
+		source: 'demo.log'
+		buses:  [b]
+	}.lines(true))
+	assert text.contains('stamped, and the recording never populates it 1')
+	assert text.contains('[Guarded, autosar_p01]: over 30 frames its counter and checksum never change: not populated')
+	mut one := Take{}
+	one.frame('can0', 0, 768, [u8(1), 0, 0, 0, 0xFF, 0x0F])
+	assert meter_log(one.log(), demo_db()).streams[0].windows[0].reading() != .unpopulated
+	guarded := demo_db().message_named('Guarded') or { panic('no Guarded') }
+	mut data := guarded.template()
+	mut st := sim.E2eStamper{}
+	st.stamp(guarded, mut data) or { panic(err) }
+	mut held := Take{}
+	for i in 0 .. 30 {
+		held.frame('can0', f64(i) * 0.02, 768, data)
+	}
+	stuck := meter_log(held.log(), demo_db()).streams[0].windows[0]
+	assert stuck.moved == 0 && stuck.bad_crc == 0 && stuck.reading() == .counter_off
+}
+
 fn test_a_frame_too_short_for_its_window_is_not_judged() {
 	db := demo_db()
 	mut t := Take{}
@@ -354,12 +387,22 @@ fn test_a_window_is_allowed_one_frame_in_a_hundred_whichever_way() {
 		judged:   100
 		bad_crc:  1
 		repeated: 1
+		moved:    99
 	}.reading() == .crc_off, 'one allowance, not one per kind'
 	assert WindowCheck{
 		judged:   100
 		repeated: 1
 		skipped:  2
+		moved:    99
 	}.reading() == .counter_off
+	assert WindowCheck{
+		judged:  100
+		bad_crc: 100
+	}.reading() == .unpopulated, 'neither field ever moved, and the checksum is not the declared one'
+	assert WindowCheck{
+		judged:   100
+		repeated: 99
+	}.reading() == .counter_off, 'a checksum that holds is computed: its counter stands still'
 	assert WindowCheck{
 		judged: 1
 		short:  99

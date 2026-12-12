@@ -254,6 +254,46 @@ fn test_a_bus_teaches_the_cycles_and_values_its_database_does_not_state() {
 	assert lane.cyclic_period() == 50 && lane.initial(none) == [u8(2), 175]
 }
 
+// A window whose counter and checksum never change in the recording is one its sender does not
+// populate: the profile names it and learns its fields as signals, and the database a row builds
+// frames from then declares no protection for it.
+fn test_a_window_never_populated_is_named_and_its_fields_are_learned() {
+	db := learn_db()
+	mut frames := [][]f64{}
+	// Guarded on its cycle: its value moves, its checksum stays 0xFF and its counter 15
+	for i in 0 .. 50 {
+		frames << [f64(i) * 0.02, 517, f64(i), 0, 0, 0, 0xFF, 0x0F]
+	}
+	got := learnt_of(mut frames)
+	assert got.windows == 1 && got.values == 3
+	assert got.messages == [
+		project.LearnedMsg{
+			message:     'Guarded'
+			values:      [project.LearnedValue{'GuardedValue', 25},
+				project.LearnedValue{'GuardedCrc', 255}, project.LearnedValue{'GuardedCounter', 15}]
+			unpopulated: ['Guarded']
+		},
+	]
+	profile := project.Learned{
+		bus:      'can0'
+		messages: got.messages
+	}
+	back, said := project.parse_learned(profile.to_yaml()) or { panic(err) }
+	assert said == [] && back == profile
+	assert profile.unapplied(db) == []
+	guarded := profile.apply(db).message_named('Guarded') or { panic('no Guarded') }
+	assert sim.declared_e2e(guarded).len == 0, 'nothing stamps it'
+	assert guarded.initial(none) == [u8(25), 0, 0, 0, 0xFF, 0x0F]
+	plain := db.message_named('Guarded') or { panic('no Guarded') }
+	assert sim.declared_e2e(plain).len == 1, 'the database itself still declares it'
+	// one frame says nothing of whether a window moves: its fields are the simulation's to stamp
+	mut once := [[0.0, 517, 1, 0, 0, 0, 0xFF, 0x0F]]
+	for i in 0 .. 20 {
+		once << [f64(i) * 0.1, 513, 0, 0, 3]
+	}
+	assert learnt_of(mut once).windows == 0
+}
+
 fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 	mut frames := [][]f64{}
 	// Wheel on its cycle for ten seconds: the length of the bus's recording

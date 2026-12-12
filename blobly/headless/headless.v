@@ -423,16 +423,6 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	for w in project.under_test_notes(proj.under_test, derived) {
 		o.err('warning: ${w}')
 	}
-	// what a row's profile names that its databases lack
-	for ci, ch in proj.channels {
-		if ch.enabled && ch.profile.messages.len > 0 {
-			for w in ch.learned_notes(row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path),
-				db_files))
-			{
-				o.err('warning: ${w}')
-			}
-		}
-	}
 	run_t0 := time.sys_mono_now() // the ONE epoch every generator's time-based source runs from
 	// the description the simulated diagnostic servers answer by (sim.describe): the system.toml
 	// the GUI's Diagnostics panel would read for this project
@@ -1099,6 +1089,11 @@ fn load_channel_db(ch project.Channel, proj_dir string, files &DbFiles) candb.Da
 	// refused database otherwise surfaces as failing tests with no line saying why
 	for n in notes {
 		files.err('${ch.name}: ${n}')
+	}
+	// what the row's profile names that these databases lack: asked of them as loaded, since the
+	// row's own database no longer declares a window the profile says is not populated
+	for w in ch.learned_notes(db) {
+		files.err('warning: ${w}')
 	}
 	// as the row builds its frames from it: with what its profile learned, and its fill
 	return ch.row_db(db)

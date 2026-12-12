@@ -38,24 +38,31 @@ pub mut:
 	bad_crc  u64 // judged frames whose checksum is not the declaration's
 	repeated u64 // judged frames whose counter repeated the frame before
 	skipped  u64 // judged frames whose counter jumped
+	moved    u64 // judged frames whose counter or checksum is not the first judged frame's
 }
 
 // Reading is how a window's recorded frames read against its declaration.
 pub enum Reading {
 	as_declared
+	unpopulated // the counter and the checksum never change, the checksum not the declaration's
 	crc_off     // the checksum is not the declaration's
 	counter_off // the checksum is, and the counter does not step as declared
 	short       // the frames are too short to hold the window
 }
 
 // reading is as declared where at most one frame in a hundred disagrees with the declaration,
-// whichever way — a recording being allowed the odd frame its sender got wrong — and else the
-// way most of the disagreeing frames do. Only frames whose checksum held have their counter
+// whichever way — a recording being allowed the odd frame its sender got wrong; unpopulated
+// where, over two frames or more, neither the counter nor the checksum ever changes and the
+// checksum is not the declaration's (a sender that computes it and holds its counter still
+// reads counter_off); and else the way most of the disagreeing frames do. Only frames whose checksum held have their counter
 // compared.
 pub fn (w WindowCheck) reading() Reading {
 	counter := w.repeated + w.skipped
 	if w.judged > 0 && (w.short + w.bad_crc + counter) * 100 <= w.judged + w.short {
 		return .as_declared
+	}
+	if w.judged >= 2 && w.moved == 0 && w.bad_crc > 0 {
+		return .unpopulated
 	}
 	if w.judged == 0 || (w.short > w.bad_crc && w.short > counter) {
 		return .short
@@ -128,12 +135,29 @@ pub:
 	learnt    Learnt   // what a learning meter took for the bus's profile (learn.v)
 }
 
+// Fields is a window's counter and checksum, and what the first judged frame held in them.
+struct Fields {
+	counter ?candb.Signal
+	crc     ?candb.Signal
+mut:
+	first_counter u64
+	first_crc     u64
+}
+
+// in_frame is the counter and the checksum payload `data` holds, 0 for one the window has not.
+fn (f Fields) in_frame(data []u8) (u64, u64) {
+	c := if s := f.counter { s.raw_value(data) } else { u64(0) }
+	k := if s := f.crc { s.raw_value(data) } else { u64(0) }
+	return c, k
+}
+
 struct Track {
 mut:
-	s     Stream
-	gaps  Intervals
-	check bool
-	v     sim.Verifier
+	s      Stream
+	gaps   Intervals
+	check  bool
+	v      sim.Verifier
+	fields []Fields // by window
 	// a learning meter's, for a message another node sends: the message, which of its signals
 	// are followed (follows) and the values each held
 	learns bool
@@ -168,6 +192,13 @@ fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
 			.stalled_ctr { t.s.windows[i].repeated++ }
 			.skipped_ctr { t.s.windows[i].skipped++ }
 			else {}
+		}
+		counter, crc := t.fields[i].in_frame(f.data)
+		if t.s.windows[i].judged == 1 {
+			t.fields[i].first_counter = counter
+			t.fields[i].first_crc = crc
+		} else if counter != t.fields[i].first_counter || crc != t.fields[i].first_crc {
+			t.s.windows[i].moved++
 		}
 	}
 }
@@ -321,6 +352,10 @@ fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
 			t.s.windows << WindowCheck{
 				label:   w.label(msg)
 				profile: w.profile
+			}
+			t.fields << Fields{
+				counter: msg.signal_named(w.counter)
+				crc:     msg.signal_named(w.crc)
 			}
 		}
 	}

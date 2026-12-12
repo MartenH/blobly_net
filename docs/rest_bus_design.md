@@ -150,7 +150,11 @@ and need extracting again.
    where that is not its start value. `restbus --create --source` and Python's
    `blobly.restbus.create(recording=)`, and the dialog's **Recording...**, whose **Create...**
    asks where the project goes, reads the recording off the GUI thread and opens what it wrote.
-   The unpopulated window is next.
+   *Built:* the unpopulated window ([rest_bus.md](rest_bus.md#written-from-a-recording)): the
+   coverage report counts apart a window whose counter and checksum never change, the checksum
+   not the declared one; the extract names it in the file (`unpopulated:`) with the values its
+   counter and checksum held; and a bus with the file sends the window as recorded: nothing
+   stamps it.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the

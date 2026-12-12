@@ -18,6 +18,7 @@ pub struct Protection {
 pub mut:
 	windows     int // windows the simulation stamps: declared, and applied
 	as_declared int // of them, the recording reads as declared
+	unpopulated int // the recorded counter and checksum never change
 	crc_off     int // the recorded checksum is not the declaration's
 	counter_off int // the checksum is, and the counter does not step as declared
 	short       int // the recorded frames are too short to hold the window
@@ -30,6 +31,7 @@ fn (mut p Protection) take(s Stream) {
 		p.windows++
 		match w.reading() {
 			.as_declared { p.as_declared++ }
+			.unpopulated { p.unpopulated++ }
 			.crc_off { p.crc_off++ }
 			.counter_off { p.counter_off++ }
 			.short { p.short++ }
@@ -150,6 +152,9 @@ fn (t Tally) lines(pad string) []string {
 	if p.windows + p.refused > 0 {
 		out << '${pad}their protection: ${plural(p.windows + p.refused, 'window')} declared'
 		out << row(pad, 'stamped, and the recording reads as declared', p.as_declared)
+		if p.unpopulated > 0 {
+			out << row(pad, 'stamped, and the recording never populates it', p.unpopulated)
+		}
 		if p.crc_off + p.counter_off > 0 {
 			out << '${row(pad, 'stamped, and the recording reads otherwise', p.crc_off +
 				p.counter_off)}  (checksum ${p.crc_off}, counter ${p.counter_off})'
@@ -236,7 +241,9 @@ fn (b BusReport) detail(pad string) []string {
 	for s in b.streams {
 		whose := if s.owner == .ours { ', the ECU under test\'s' } else { '' }
 		for w in s.windows {
-			if !w.as_declared() {
+			if w.reading() == .unpopulated {
+				windows << '${pad}  ${s.who()} [${w.label}, ${w.profile}${whose}]: over ${w.judged} frames its counter and checksum never change: not populated'
+			} else if !w.as_declared() {
 				short := if w.short > 0 { '${w.short} too short for it, ' } else { '' }
 				windows << '${pad}  ${s.who()} [${w.label}, ${w.profile}${whose}]: of ${w.judged +
 					w.short} frames, ${short}${w.bad_crc} checksums off, ${w.repeated + w.skipped} counter steps off'

@@ -77,8 +77,9 @@ def test_a_recording_teaches_each_bus_what_its_database_does_not_state(tmp_path)
     path = tmp_path / "bench.blobnet"
     notes = blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
                                   recorded={"cabin": "can1"})
-    assert ("cabin: learned from recorded bus can1 (3.9 s, 160 frames): 1 cycle its databases "
-            "do not state, 3 signal values, in bench/cabin.yaml") in notes
+    assert ("cabin: learned from recorded bus can1 (3.9 s, 200 frames): 1 cycle its databases "
+            "do not state, 6 signal values, 1 protected window its sender does not populate, "
+            "in bench/cabin.yaml") in notes
     learned = (tmp_path / "bench" / "cabin.yaml").read_text()
     assert "cycle_ms: 50" in learned and "Quality: 87.5" in learned
     assert "learned: bench/cabin.yaml" in path.read_text()

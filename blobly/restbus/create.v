@@ -237,6 +237,10 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 		if l.values > 0 {
 			what << counted(l.values, 'signal value', 'signal values')
 		}
+		if l.windows > 0 {
+			what << counted(l.windows, 'protected window its sender does not populate',
+				'protected windows their senders do not populate')
+		}
 		mut line := '${row.name}: learned from recorded bus ${b.bus} (${b.span_s:.1f} s, ${b.frames} frames): '
 		if l.messages.len == 0 {
 			line += 'nothing its databases do not state'

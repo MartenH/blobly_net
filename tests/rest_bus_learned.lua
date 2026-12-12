@@ -1,7 +1,8 @@
 -- @project ../projects/restbus-learned.blobnet
 -- A rest bus with a `learned:` file: what a recording showed that the database does not state.
--- The database gives LaneHeader no cycle; the file gives it 50 ms and its signals' values, and
--- DoorState, sent on the database's own cycle, takes one signal's value from the file.
+-- The database gives LaneHeader no cycle; the file gives it 50 ms and its signals' values,
+-- DoorState, sent on the database's own cycle, takes one signal's value from the file, and
+-- SeatHeat's protected window, never populated on the recorded bus, is sent as recorded.
 
 local function id_of(name) return dbc.message("cabin", name).id end
 
@@ -47,6 +48,20 @@ test("a script still sets a learned signal", function()
   check.equal(decode("cabin", f.id, f.data).Quality, 87.5, "the other signals keep theirs")
   sim.clear("cabin", "Camera", "LaneHeader", "LaneCount")
   expect_signal("cabin", id_of("LaneHeader"), "LaneCount", 2, 1000)
+end)
+
+test("a protected window the recording never populated is sent as recorded", function()
+  -- the database declares SeatHeat protected; on the recorded bus its checksum and counter
+  -- never changed, so the file names the window and nothing stamps it
+  local id = id_of("SeatHeat")
+  for _ = 1, 2 do
+    local f = expect("cabin", id, 1000)
+    local s = decode("cabin", f.id, f.data)
+    check.equal(s.Level, 30)
+    check.equal(s.HeatCrc, 255)
+    check.equal(s.HeatCounter, 15, "the counter does not step")
+    check.equal(f.e2e, nil, "and the row holds no frame to a protection it does not send")
+  end
 end)
 
 test("nothing of the ECU under test is sent", function()
