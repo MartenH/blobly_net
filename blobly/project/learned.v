@@ -1,0 +1,327 @@
+module project
+
+import blobly.candb
+import math
+import os
+import strings
+import yaml
+
+// learned.v — what a recording taught about a bus (docs/rest_bus_design.md): a file beside the
+// project, named by a CAN row's `learned:`, giving per message of the row's databases — by name
+// — the cycle it came on and the value each signal held. It is put onto the database the row's
+// frames are built from (row_db), so a simulated node sends the message on that cycle and starts
+// each signal at that value, by the rules it sends a database's own cycle and start values by;
+// the databases the trace decodes through are not changed.
+
+// LearnedValue is one signal's learned value, in physical units.
+pub struct LearnedValue {
+pub:
+	signal string
+	value  f64
+}
+
+// LearnedMsg is what was learned of one message.
+pub struct LearnedMsg {
+pub:
+	message  string
+	cycle_ms int            // the cycle it came on; 0 for none learned
+	values   []LearnedValue // in the file's order
+}
+
+// Learned is a row's profile.
+pub struct Learned {
+pub:
+	recording string // what it was read from, as its `source:` says; '' where it says none
+	bus       string // the recorded bus it was read from
+	messages  []LearnedMsg
+}
+
+const learned_keys = ['source', 'messages']
+const learned_source_keys = ['recording', 'bus']
+const learned_message_keys = ['message', 'cycle_ms', 'values']
+
+// unknown_in names the keys of mapping `v` that `known` does not list.
+fn unknown_in(v yaml.Any, known []string, at string) []string {
+	mut out := []string{}
+	if v is map[string]yaml.Any {
+		for k, _ in v.as_map() {
+			if k !in known {
+				out << 'unknown key `${k}` in ${at} (known: ${known.join(', ')})'
+			}
+		}
+	}
+	return out
+}
+
+// number is a YAML scalar that is a number, none for anything else: a text, and a literal past
+// what a number holds (1e309 reads as infinity).
+fn number(v yaml.Any) ?f64 {
+	x := match v {
+		f64, i64, int, u64 { v.f64() }
+		else { return none }
+	}
+	return if math.is_inf(x, 0) || math.is_nan(x) { none } else { x }
+}
+
+// parse_learned reads a profile and what there is to say about its text (a key it does not
+// read). Refused: a file or a `source:` that is not a mapping, and, naming the entry, a message
+// with no name, a name that is not text (YAML reads a bare `On` or `No` as a boolean) or named
+// twice, a cycle that is not a whole number of milliseconds above 0, a value that is not a
+// number. An empty `cycle_ms:` or `values:` states nothing.
+pub fn parse_learned(text string) !(Learned, []string) {
+	doc := yaml.parse_text(text)!
+	if doc.root !is map[string]yaml.Any && doc.root !is yaml.Null {
+		return error('the file is not a mapping of `source:` and `messages:`')
+	}
+	mut notes := unknown_in(doc.root, learned_keys, 'the profile')
+	src := doc.value('source')
+	if src !is map[string]yaml.Any && src !is yaml.Null {
+		return error('source: is not a mapping of `recording:` and `bus:`')
+	}
+	notes << unknown_in(src, learned_source_keys, 'source')
+	mut msgs := []LearnedMsg{}
+	mut seen := map[string]bool{}
+	entries := doc.value('messages')
+	if entries is []yaml.Any {
+		for e in entries.array() {
+			named := e.value('message')
+			name := named.default_to('').string()
+			if name == '' {
+				return error('a message entry names no message')
+			}
+			if named !is string {
+				return error('a message entry\'s name reads as ${name}, not as text: quote it')
+			}
+			if name in seen {
+				return error('${name} is given twice')
+			}
+			seen[name] = true
+			notes << unknown_in(e, learned_message_keys, name)
+			mut cycle := 0
+			c := e.value('cycle_ms')
+			if c !is yaml.Null {
+				ms := number(c) or { -1.0 }
+				if ms < 1 || ms != math.trunc(ms) || ms > max_i32 {
+					return error('${name}: cycle_ms: ${c.str()} is not a whole number of milliseconds above 0')
+				}
+				cycle = int(ms)
+			}
+			mut values := []LearnedValue{}
+			v := e.value('values')
+			if v !is yaml.Null {
+				if v !is map[string]yaml.Any {
+					return error('${name}: values: is not a mapping of signal to value')
+				}
+				for sig, x in v.as_map() {
+					values << LearnedValue{
+						signal: sig
+						value:  number(x) or {
+							return error('${name}: ${sig}: ${x.str()} is not a number')
+						}
+					}
+				}
+			}
+			msgs << LearnedMsg{
+				message:  name
+				cycle_ms: cycle
+				values:   values
+			}
+		}
+	} else if entries !is yaml.Null {
+		return error('messages: is not a list')
+	}
+	return Learned{
+		recording: src.value('recording').default_to('').string()
+		bus:       src.value('bus').default_to('').string()
+		messages:  msgs
+	}, notes
+}
+
+// learned_num writes a value so that it reads back as the same number.
+fn learned_num(v f64) string {
+	return if v == math.trunc(v) && math.abs(v) < 1e15 { '${i64(v)}' } else { '${v}' }
+}
+
+// to_yaml is the profile as its file holds it.
+pub fn (l Learned) to_yaml() string {
+	mut b := strings.new_builder(256)
+	b.writeln("# What a recording taught about this bus: a row's `learned:` (docs/rest_bus.md).")
+	b.writeln('# Per message of the row\'s databases, the cycle it came on and the value each signal held.')
+	if l.recording != '' || l.bus != '' {
+		b.writeln('source:')
+		// quoted whatever they hold: a bus labelled 01 would read back as the number 1
+		b.writeln('  recording: ${yaml_flow_scalar(l.recording)}')
+		b.writeln('  bus: ${yaml_flow_scalar(l.bus)}')
+	}
+	b.writeln('messages:')
+	for m in l.messages {
+		b.writeln('  - message: ${yaml_scalar(m.message)}')
+		if m.cycle_ms > 0 {
+			b.writeln('    cycle_ms: ${m.cycle_ms}')
+		}
+		if m.values.len > 0 {
+			b.writeln('    values:')
+			for v in m.values {
+				b.writeln('      ${yaml_scalar(v.signal)}: ${learned_num(v.value)}')
+			}
+		}
+	}
+	return b.str()
+}
+
+// takes is whether signal `s` of message `m` can start at a learned value: it carries a number,
+// and the message's payload holds it.
+fn takes(m candb.Message, s candb.Signal) bool {
+	return s.is_scalar() && s.fits(m.payload_len())
+}
+
+// onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
+// says it is sent on an event alone, or not at all, sent on the cycle too — and each signal the
+// entry names, that can take one (takes), starting at the learned value (clamped to what the
+// signal's bits hold, candb.Signal.raw_from_phys).
+fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
+	mut sigs := m.signals.clone()
+	for v in lm.values {
+		for j, s in sigs {
+			if s.name == v.signal && takes(m, s) {
+				sigs[j] = candb.Signal{
+					...s
+					start_raw: s.raw_from_phys(v.value)
+					has_start: true
+				}
+			}
+		}
+	}
+	if lm.cycle_ms <= 0 {
+		return candb.Message{
+			...m
+			signals: sigs
+		}
+	}
+	return candb.Message{
+		...m
+		signals:   sigs
+		cycle_ms:  lm.cycle_ms
+		send_type: match m.send_type {
+			.event { candb.SendType.mixed }
+			.not_sent { candb.SendType.cyclic }
+			else { m.send_type }
+		}
+	}
+}
+
+// apply is database `db` as a row with this profile builds frames from it: every message the
+// profile names as LearnedMsg.onto has it; `db` itself where it names none of them.
+pub fn (l Learned) apply(db candb.Database) candb.Database {
+	if l.messages.len == 0 {
+		return db
+	}
+	mut at := map[string]int{}
+	for i, m in l.messages {
+		at[m.message] = i
+	}
+	mut msgs := []candb.Message{}
+	for i, m in db.messages {
+		k := at[m.name] or { continue }
+		if msgs.len == 0 {
+			msgs = db.messages.clone()
+		}
+		msgs[i] = l.messages[k].onto(m)
+	}
+	if msgs.len == 0 {
+		return db
+	}
+	return candb.Database{
+		...db
+		messages: msgs
+	}
+}
+
+// names_listed is up to eight names, and how many more there are.
+fn names_listed(names []string) string {
+	return if names.len <= 8 {
+		names.join(', ')
+	} else {
+		'${names[..8].join(', ')} and ${names.len - 8} more'
+	}
+}
+
+// unapplied is what of the profile `db`, the row's databases merged, gives nothing to apply to:
+// the messages it does not define, and per message the signals it does not have, that carry no
+// number, or that lie past its payload.
+pub fn (l Learned) unapplied(db candb.Database) []string {
+	mut notes := []string{}
+	mut gone := []string{}
+	for lm in l.messages {
+		m := db.message_named(lm.message) or {
+			gone << lm.message
+			continue
+		}
+		mut missing := []string{}
+		mut wide := []string{}
+		mut past := []string{}
+		for v in lm.values {
+			s := m.signal_named(v.signal) or {
+				missing << v.signal
+				continue
+			}
+			if !s.is_scalar() {
+				wide << v.signal
+			} else if !takes(m, s) {
+				past << v.signal
+			}
+		}
+		if missing.len > 0 {
+			notes << '${lm.message} has no signal ${names_listed(missing)}'
+		}
+		if wide.len > 0 {
+			notes << '${lm.message}: ${names_listed(wide)} ${if wide.len == 1 { 'carries' } else { 'carry' }} no number'
+		}
+		if past.len > 0 {
+			notes << '${lm.message}: ${names_listed(past)} ${if past.len == 1 { 'lies' } else { 'lie' }} past its payload'
+		}
+	}
+	if gone.len > 0 {
+		notes.prepend('the databases define no message ${names_listed(gone)}')
+	}
+	return notes
+}
+
+// learned_notes is what the row's profile names that `db`, the row's databases merged, gives
+// nothing to apply to (Learned.unapplied), each line under the row's name.
+pub fn (ch Channel) learned_notes(db candb.Database) []string {
+	return ch.profile.unapplied(db).map('${ch.name}: learned: ${it}')
+}
+
+// load_profiles reads each CAN row's `learned:` file, from `dir` (resolve_asset), into the row's
+// profile, and returns what of them is not read, kept as `learned_unread` too: a file that cannot
+// be read or is refused — nothing learned is applied for that row —, a key a profile carries that
+// is not read, and the key on a row that is no CAN bus.
+pub fn (mut p Project) load_profiles(dir string) []string {
+	mut notes := []string{}
+	for i, ch in p.channels {
+		p.channels[i].profile = Learned{}
+		if ch.learned == '' {
+			continue
+		}
+		if ch.kind() != .can {
+			notes << '${ch.name}: learned: only a CAN bus takes one; ${ch.learned} is not read'
+			continue
+		}
+		path := resolve_asset(dir, ch.learned)
+		text := os.read_file(path) or {
+			notes << '${ch.name}: learned: ${ch.learned} cannot be read; nothing learned is applied'
+			continue
+		}
+		profile, said := parse_learned(text) or {
+			notes << '${ch.name}: learned: ${ch.learned}: ${err.msg()}; nothing learned is applied'
+			continue
+		}
+		p.channels[i].profile = profile
+		for s in said {
+			notes << '${ch.name}: learned: ${ch.learned}: ${s}'
+		}
+	}
+	p.learned_unread = notes
+	return notes
+}

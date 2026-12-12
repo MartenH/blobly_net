@@ -81,12 +81,12 @@ The profile, one per bus, by message and signal **name**, so it follows a signal
 moves:
 
 ```yaml
-source: { recording: drive.mf4, database: db/CAN1.dbc }   # with the content hash of each
-track: CAN1.log
+source: { recording: drive.mf4, bus: CAN1 }   # and, with the extract, the databases' content hashes
+track: CAN1.log                               # phase 3
 messages:
   - { message: WheelSpeeds, values: { WheelFL: 61.5, WheelFR: 61.4 } }   # declared cyclic
   - { message: LaneHeader,  cycle_ms: 70, values: { LaneCount: 2 } }     # no cycle in the database
-  - { message: Object00,    track: true }                                # non-periodic
+  - { message: Object00,    track: true }                                # non-periodic, phase 3
 ```
 
 The track is a candump `.log`, the format the recorder already writes: only the frames of the
@@ -140,6 +140,10 @@ and need extracting again.
    recording in the dialog. A protected window whose recorded bytes never change — its counter
    still, its CRC with it — is one its sender does not populate in this vehicle: the profile says
    so, and the window is sent as recorded, not stamped.
+   *Built:* the `learned:` key and its file
+   ([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)): per message by name a cycle and
+   the values its signals start from, put onto the database a bus builds its frames from, so the
+   simulated nodes send by it. The file is written by hand; the extract is next.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the

@@ -5,8 +5,8 @@ import yaml
 
 // fill.v — the byte the bits of a payload no signal covers take (#671): a generator's `fill:`,
 // else its row's, else the message's own (an ARXML PDU's UNUSED-BIT-PATTERN), else 0. The row's
-// goes onto the database the row's frames are built from (row_db); candb.Message.fill_unused is
-// the one rule that writes it.
+// goes onto the database the row's frames are built from (row_db, beside what the row's profile
+// learned); candb.Message.fill_unused is the one rule that writes it.
 
 // parse_fill reads a `fill:` value: a byte, in hex after 0x or decimal; refused otherwise.
 fn parse_fill(v yaml.Any, who string) !u8 {
@@ -23,9 +23,15 @@ fn fill_yaml(f u8) string {
 	return '"0x${f:02X}"'
 }
 
-// row_db is database `db` as row `ch` builds frames from it (with_fill of the row's fill).
+// row_db is database `db` as row `ch` builds frames from it (built_from its profile and fill).
 pub fn (ch Channel) row_db(db candb.Database) candb.Database {
-	return with_fill(db, ch.fill)
+	return built_from(db, ch.profile, ch.fill)
+}
+
+// built_from is database `db` as a row with profile `learned` and fill `fill` builds frames from
+// it: what the profile learned put onto it (Learned.apply), carrying the fill (with_fill).
+pub fn built_from(db candb.Database, learned Learned, fill ?u8) candb.Database {
+	return with_fill(learned.apply(db), fill)
 }
 
 // with_fill is database `db` carrying a row's fill `fill`, which replaces each message's own

@@ -105,7 +105,7 @@ The transport layer is untouched: parse composes `adapter`+`address` into the ex
 
 ## Schema (evolved, back-compatible)
 
-`schema_version` bumps to 2 (now 14: a Save writes the version the project's features need,
+`schema_version` bumps to 2 (now 16: a Save writes the version the project's features need,
 `version_for` in `blobly/project/project.v`). New files use `buses:` + `adapter`/`address`/`network`; old
 files (`channels:` + `interface:`) still load — the parser accepts the legacy keys and
 decomposes `interface:` into `adapter`+`address`.
@@ -131,6 +131,12 @@ buses:
 database then simulates each other node its database gives a message to send, with no
 `simulate:` per bus ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)). A project with
 it is written as v15; the key is edited in the File tab.
+
+A CAN row's `learned:` names a file beside the project holding what a recording taught about
+the bus — per message the cycle it came on and the value each signal held — which the row's
+simulated nodes and generators then send by
+([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)). A project with it is written as v16.
+The Configuration panel shows the file; it is named in the File tab.
 
 A LIN bus is a row of `buses:` with `adapter: lin`: `name`, `address` (`inproc:<name>`,
 `tty:<path>[@baud]`, `pty:<path>[@baud][,plain]`), and optionally `bitrate`, `ldf`, `role`
