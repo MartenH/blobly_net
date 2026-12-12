@@ -1,0 +1,170 @@
+module sim
+
+import blobly.candb
+import blobly.project
+
+// Event states a cycle its row's track replaces; Guard is protected (Profile 1 over its payload)
+// and states none; Tick stays on its cycle
+const track_dbc = 'BU_: Body
+BO_ 256 Event: 2 Body
+ SG_ Kind : 0|8@1+ (1,0) [0|255] "" X
+ SG_ Arg : 8|8@1+ (1,0) [0|255] "" X
+BO_ 257 Guard: 4 Body
+ SG_ G_CRC : 0|8@1+ (1,0) [0|255] "" X
+ SG_ G_Counter : 8|4@1+ (1,0) [0|15] "" X
+ SG_ G_Value : 16|16@1+ (1,0) [0|65535] "" X
+BO_ 258 Tick: 1 Body
+ SG_ T : 0|8@1+ (1,0) [0|255] "" X
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 60000;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 256 50;
+BA_ "GenMsgCycleTime" BO_ 258 500;
+BA_ "E2ECrcSignal" BO_ 257 "G_CRC";
+BA_ "E2ECounterSignal" BO_ 257 "G_Counter";
+BA_ "E2EProfile" BO_ 257 "P01";
+BA_ "E2EDataId" BO_ 257 68;
+'
+
+const track_profile = 'track: { file: t.log, span_s: 1 }
+messages:
+  - message: Event
+    track: true
+  - message: Guard
+    track: true
+'
+
+const two_events = '(0.100000) b 100#0105
+(0.400000) b 100#0200
+'
+
+// tracked_engine is the Body node as the profile's row database gives it, with the track `log`.
+fn tracked_engine(log string) Engine {
+	db := candb.parse_dbc(track_dbc) or { panic(err) }
+	l, _ := project.parse_learned(track_profile) or { panic(err) }
+	t, _ := project.track_of(log, l.track_s)
+	mut e := Engine{
+		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'Body' })]
+	}
+	e.attach_track(t)
+	return e
+}
+
+// sent_of is the frames of `id` the engine hands out stepped at each of `times`, as ms and payload.
+fn sent_of(mut e Engine, id u32, times []f64) []string {
+	mut out := []string{}
+	for t in times {
+		for f in e.due_frames(t) {
+			if f.id == id {
+				out << '${int(t)} ${f.data.hex()}'
+			}
+		}
+	}
+	return out
+}
+
+fn every(step f64, to f64) []f64 {
+	mut out := []f64{}
+	for t := 0.0; t <= to; t += step {
+		out << t
+	}
+	return out
+}
+
+fn test_a_tracked_message_is_sent_at_its_occurrences_and_the_span_over_again() {
+	db := candb.parse_dbc(track_dbc)!
+	assert ecu_from_dbc(db, 'Body').messages[0].period_ms == 50
+	mut e := tracked_engine(two_events)
+	assert e.ecus[0].messages[0].period_ms == 0
+	mut frames := []string{}
+	for t in every(10, 2500) {
+		for f in e.due_frames(t) {
+			frames << '${int(t)} ${f.id:x} ${f.data.hex()}'
+		}
+	}
+	assert frames.filter(it.contains(' 100 ')) == ['100 100 0105', '400 100 0200', '1100 100 0105',
+		'1400 100 0200', '2100 100 0105', '2400 100 0200']
+	// a message the track does not send keeps its cycle; one it holds no occurrence of is not sent
+	assert frames.filter(it.contains(' 102 ')).len == 6
+	assert frames.filter(it.contains(' 101 ')).len == 0
+	// the node sends both on its own, so neither is counted as never sent
+	assert unsent_note(e.ecus[0]) == ''
+	assert unsent_note(ecu_from_dbc(db, 'Body')).contains('Guard')
+}
+
+fn test_the_next_occurrence_bounds_the_loops_wait() {
+	mut e := tracked_engine(two_events)
+	e.due_frames(0)
+	assert e.next_due_ms()? == 100
+	e.due_frames(100)
+	assert e.next_due_ms()? == 400
+	e.due_frames(400)
+	assert e.next_due_ms()? == 500 // Tick's cycle; the track's next pass begins at 1100
+}
+
+fn test_a_recorded_payload_is_protected_afresh_and_takes_a_value_set() {
+	// recorded with its sender's checksum and counter, which this node replaces with its own
+	mut e := tracked_engine('(0.100000) b 101#AB0F3412\n(0.300000) b 101#CD0E7856\n(0.200000) b 100#0105\n')
+	mut guard := [][]u8{}
+	for t in every(10, 2990) {
+		for f in e.due_frames(t) {
+			if f.id == 0x101 {
+				guard << f.data
+			}
+		}
+	}
+	assert guard.len == 6
+	for n, d in guard {
+		assert d[2..] == if n % 2 == 0 { [u8(0x34), 0x12] } else { [u8(0x78), 0x56] }, 'send ${n}'
+		assert d[1] == u8(n), 'send ${n}: the counter is this node\'s'
+		crc := p01_crc_bytes(d, 0, 68, '', d[1] & 0x0F) or { panic(err) }
+		assert d[0] == crc, 'send ${n}'
+	}
+	// a value a script holds is written over the recorded payload
+	mut s := tracked_engine(two_events)
+	s.ecus[0].messages[0].set = [SetValue{'Arg', 9}]
+	assert sent_of(mut s, 0x100, every(10, 400)) == ['100 0109', '400 0209']
+}
+
+fn test_a_stalled_loop_goes_on_from_where_it_is_and_sends_no_burst() {
+	mut e := tracked_engine(two_events)
+	e.due_frames(0)
+	// 4.9 s late: the occurrence it finds is sent once, and the track goes on from there
+	assert sent_of(mut e, 0x100, [5000.0]) == ['5000 0105']
+	assert sent_of(mut e, 0x100, [5290.0, 5300, 5990, 6000]) == ['5300 0200', '6000 0105']
+	// within the tolerance an occurrence keeps its place: 150 ms late, the next still at 400
+	mut k := tracked_engine(two_events)
+	assert sent_of(mut k, 0x100, [0.0, 250, 390, 400]) == ['250 0105', '400 0200']
+	// occurrences recorded back to back are sent a bounded number to a pass
+	mut log := ''
+	for i in 0 .. 20 {
+		log += '(0.1000${i:02}) b 100#${i:02X}00\n'
+	}
+	mut b := tracked_engine(log)
+	b.due_frames(0)
+	assert sent_of(mut b, 0x100, [101.0]).len == 16
+	assert sent_of(mut b, 0x100, [101.0]).len == 4
+	assert sent_of(mut b, 0x100, [101.0]).len == 0
+}
+
+fn test_a_rebuilt_engine_goes_on_in_its_track() {
+	mut a := tracked_engine(two_events)
+	assert sent_of(mut a, 0x100, [0.0, 100, 250]) == ['100 0105']
+	mut c := Carry{}
+	a.save_state(mut c)
+	mut b := tracked_engine(two_events)
+	b.restore_state(c)
+	assert sent_of(mut b, 0x100, [260.0, 400, 1100]) == ['400 0200', '1100 0105']
+	// a track that no longer holds that many occurrences starts from its top, as a message new to
+	// a running engine does: at the first step that reaches it
+	mut short := tracked_engine('(0.100000) b 100#0105\n')
+	short.restore_state(c)
+	assert sent_of(mut short, 0x100, [260.0, 350, 360]) == ['360 0105']
+}
+
+fn test_a_payload_recorded_at_another_length_is_sent_at_the_databases() {
+	mut e := tracked_engine('(0.100000) b 100#01\n(0.200000) b 100#010203\n(0.300000) b 100#0405\n')
+	assert e.take_notes() == [
+		'Event: 2 of its 3 recorded frames are not the 2 bytes its database gives it, and are sent at that length',
+	]
+	assert sent_of(mut e, 0x100, every(100, 300)) == ['100 0100', '200 0102', '300 0405']
+}

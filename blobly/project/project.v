@@ -593,9 +593,10 @@ pub mut:
 	// over each message's own (fill.v); none where the row states none
 	fill     ?u8
 	// `learned:` — the file holding what a recording taught about this bus (learned.v), and its
-	// content once read (load_profiles; not in the file)
+	// content once read, with the occurrences its track file holds (load_profiles; not in the file)
 	learned  string
 	profile  Learned
+	track    Track
 	nodes    []NodeCfg // fully-configured simulated ECUs (signals + responses)
 	senders  []Sender  // interactive generators: triggerable custom frames
 	replay   ?Replay

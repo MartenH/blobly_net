@@ -122,6 +122,12 @@ pub mut:
 	last_set  []SetValue // the values set when that frame was built
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
 	ev       ChangeState // sending on a change (Message.on_change)
+	// sent by the row's track (candb.Message.by_track, track.v): its occurrences, the span they
+	// loop over, where it stands in them, and the payload of the one being sent
+	track         []TrackPoint
+	track_loop_ms f64
+	tr            TrackState
+	rec           []u8
 	chg      ChangeRule  // the message's rule for that, read once (change_rule)
 }
 
@@ -203,10 +209,11 @@ pub fn (mut m SimMessage) advance_e2e() {
 	m.e2e_n = v + 1
 }
 
-// sends is whether the node sends the message on its own: on its cycle, or on a change of a
-// generator of it that moves with time, where a change of that signal sends it (step_change).
+// sends is whether the node sends the message on its own: on its cycle, at the occurrences its
+// row's track holds (candb.Message.by_track), or on a change of a generator of it that moves
+// with time, where a change of that signal sends it (step_change).
 pub fn (m SimMessage) sends() bool {
-	if m.period_ms > 0 {
+	if m.period_ms > 0 || m.msg.by_track {
 		return true
 	}
 	rule := m.msg.change_sends()
@@ -326,9 +333,10 @@ fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 }
 
 // build encodes the message's payload at time t (s) into a CAN frame, faulted and protected, so
-// the checksum covers the values set and the fill.
+// the checksum covers the values set and the fill. A message sent by its row's track starts
+// from the payload of the occurrence being sent (recorded, track.v).
 pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
-	mut data := m.payload(t, m.set)
+	mut data := if m.msg.by_track && m.rec.len > 0 { m.recorded() } else { m.payload(t, m.set) }
 	// An out-of-range value goes in BEFORE protection, so the frame arrives with a valid
 	// checksum and the receiver reaches its range handling instead of rejecting a CRC error.
 	m.fault.apply_pre(m.msg, mut data)
@@ -439,6 +447,7 @@ pub struct Carry {
 pub mut:
 	counters map[string]int
 	changes  map[string]ChangeState
+	tracks   map[string]TrackState // where each message sent by a track stands in it
 }
 
 // save_state / restore_state carry alive counters and change-send state across an engine
@@ -459,8 +468,12 @@ pub fn (e Engine) save_state(mut c Carry) {
 	// change-send state only of the ECUs in this engine: a node switched off and on again starts
 	// from its values then, not from a burst it was in when it left
 	c.changes = map[string]ChangeState{}
+	c.tracks = map[string]TrackState{}
 	for ecu in e.ecus {
 		for m in ecu.messages {
+			if m.track.len > 0 {
+				c.tracks['${ecu.name}|${m.msg.name}'] = m.tr
+			}
 			c.counters['${ecu.name}|${m.msg.name}'] = m.send_n
 			c.counters['e2e|${ecu.name}|${m.msg.name}'] = m.e2e_n
 			c.counters['e2elast|${ecu.name}|${m.msg.name}'] = if m.has_tx { m.last_e2e } else { -1 }
@@ -480,6 +493,11 @@ pub fn (mut e Engine) restore_state(c Carry) {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			if ev := c.changes['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
 				e.ecus[i].messages[j].ev = ev
+			}
+			if tr := c.tracks['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
+				if tr.i < e.ecus[i].messages[j].track.len {
+					e.ecus[i].messages[j].tr = tr
+				}
 			}
 			if n := from['${e.ecus[i].name}|${e.ecus[i].messages[j].msg.name}'] {
 				e.ecus[i].messages[j].send_n = n
@@ -510,7 +528,7 @@ pub fn (e Engine) all_due_by_ms() f64 {
 	mut by := 0.0
 	for ecu in e.ecus {
 		for m in ecu.messages {
-			if m.period_ms > 0 && m.next_ms > by {
+			if m.period_ms > 0 && !m.msg.by_track && m.next_ms > by {
 				by = m.next_ms
 			}
 		}
@@ -537,7 +555,8 @@ mut:
 	frames []transport.CanFrame
 }
 
-// step advances every cyclic message whose period has elapsed by now_ms, handing each frame due to
+// step advances every cyclic message whose period has elapsed by now_ms — and every message sent
+// by its row's track whose next occurrence is due (step_track) —, handing each frame due to
 // `send`, which says whether the transport took it (a message on the id its node announces NM on
 // is that announcement's, nm_tx.v, and is not sent besides it): only a frame taken — for a BAM, its
 // every frame — is the message's LAST SENT (`last_t`/`last_n`/`last_set`/`last_data`, what a
@@ -550,6 +569,10 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			mut m := &e.ecus[i].messages[j]
 			if e.ecus[i].announces(m.msg.id, m.msg.ext) {
+				continue
+			}
+			if m.msg.by_track {
+				m.step_track(now_ms, mut e, e.ecus[i].name, send)
 				continue
 			}
 			if m.period_ms > 0 && now_ms + 1e-6 >= m.next_ms && now_ms + 1e-6 >= m.ev.hold_ms {
@@ -708,7 +731,7 @@ pub fn since_ms(t0_ns u64) f64 {
 	return f64(time.sys_mono_now() - t0_ns) / 1e6
 }
 
-// next_due_ms is when the engine's next cyclic message, a change send's next repetition, NM
+// next_due_ms is when the engine's next cyclic message, track occurrence, change send's next repetition, NM
 // announcement, BAM frame (its pacer's) or connection frame (one step holds for the next) is due
 // on its clock, or none. A released announcement is not due: it sends nothing until a request.
 pub fn (e &Engine) next_due_ms() ?f64 {
@@ -726,6 +749,15 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 	}
 	for ecu in e.ecus {
 		for m in ecu.messages {
+			if m.msg.by_track {
+				if due := m.track_due() {
+					if !any || due < next {
+						next = due
+						any = true
+					}
+				}
+				continue
+			}
 			// a send is held back to its delay after the one before (ChangeState.hold_ms)
 			if m.period_ms > 0 {
 				due := math.max(m.next_ms, m.ev.hold_ms)

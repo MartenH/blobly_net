@@ -334,6 +334,9 @@ pub mut:
 	repetitions    int // GenMsgNrOfRepetition: how many times a change is sent again after the first
 	delay_ms       int // GenMsgDelayTime: the least time between two sends of the message
 	start_delay_ms int // GenMsgStartDelayTime: the time from the node's start to its first send
+	// sent at the occurrences a recording showed (its row's track, project.LearnedMsg.onto): a
+	// simulated node sends it then, and neither on a cycle nor on a change
+	by_track bool
 	// DECLARED J1939, from `BA_ "VFrameFormat" … J1939PG`. False means "the file did not say
 	// so", never "this is not J1939" — most J1939 DBCs carry no such attribute at all.
 	//
