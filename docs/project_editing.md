@@ -410,6 +410,7 @@ Per bus (a tree row `CAN1   [virtual:CAN1]  ·  Powertrain` with its enable tick
 | listen_only | `checkbox` | CAN only |
 | j1939 | `checkbox` | CAN only — read this wire as SAE J1939 ([j1939.md](j1939.md)) |
 | **Import ARXML...** | one channel per CAN cluster of an AUTOSAR system description, mapped to an interface; the ECUs under test (an ExtractEditor `.e3proj` ticks its `EcuInstance`); rest-bus `simulate:` for the others (`cmd/blobly_net/arxml_import.v`, rows from `project.import_arxml`) | appends `buses` |
+| **New rest bus...** | a new project from databases and the ECU under test ([rest_bus.md](rest_bus.md#or-have-the-project-written)): a bus per database at the rate it states, each on an interface, `under_test:` naming the ECU (`cmd/blobly_net/restbus_new.v`, the project from `restbus.create`) | replaces the project, unsaved |
 | **DBCs** | list + Remove each + **＋ Add DBC** (browser, `*.dbc` / `*.arxml` / `*.arxmodel.toml` / `*.e3proj`; an ARXML with several CAN clusters asks which one, and an attached ARXML's **cluster...** changes it) | `bus.databases` |
 | manifest | `input_text` + **…** | telemetry CSV |
 | DoIP: tester/ecu addr, vin, eid | `input_text` | doip adapter only |

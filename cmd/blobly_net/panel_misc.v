@@ -659,6 +659,7 @@ fn (mut app App) reset_layout() {
 	app.fb_open = false
 	app.arxml_pick.open = false
 	app.arxml_import.open = false
+	app.restbus_new.open = false
 }
 
 fn build_layout() {
