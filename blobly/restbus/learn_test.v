@@ -345,6 +345,29 @@ fn test_a_signal_group_never_populated_is_named_by_its_group() {
 	assert left.len == 1 && left[0].group == 'SpeedGroup'
 }
 
+// A message declaring the whole payload and, inside it, a signal group: the group's declaration
+// is kept out by the payload's, and stays out when the payload's window is not populated.
+fn test_an_unpopulated_window_lets_no_overlapping_declaration_in() {
+	db := candb.parse_dbc(groups_dbc.replace('SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;\n',
+		'').replace(' SG_ 291 Speed_CRC ', ' BO_ 291 ')) or { panic(err) }
+	engine := db.messages[0]
+	whole := sim.declared_e2e(engine)
+	assert whole.len == 1 && whole[0].group == '', 'the payload\'s window, the group\'s refused'
+	named := fn [db, engine] (window string) []sim.E2e {
+		profile := project.Learned{
+			messages: [project.LearnedMsg{
+				message:     'EngineData'
+				unpopulated: [window]
+			}]
+		}
+		assert profile.unapplied(db) == []
+		return sim.declared_e2e(profile.apply(db).messages[0])
+	}
+	assert named('EngineData').len == 0
+	// the group's own, named: the payload's window is still the one stamped
+	assert named('TorqueGroup') == whole
+}
+
 fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 	mut frames := [][]f64{}
 	// Wheel on its cycle for ten seconds: the length of the bus's recording

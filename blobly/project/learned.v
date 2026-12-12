@@ -191,6 +191,22 @@ fn window_called(m candb.Message, d candb.E2eDecl) string {
 	return m.window_name(w.name)
 }
 
+// populated is the message's declarations, in their precedence (candb.Message.e2e_in_order),
+// less the windows named `still` and less each declaration that follows one of them and shares a
+// byte with it: left in, a declaration the named window kept out would apply in its place.
+fn populated(m candb.Message, still []string) []candb.E2eDecl {
+	mut gone := []candb.E2eDecl{}
+	mut out := []candb.E2eDecl{}
+	for d in m.e2e_in_order() {
+		if window_called(m, d) in still {
+			gone << d
+		} else if !gone.any(m.e2e_overlap(it, d)) {
+			out << d
+		}
+	}
+	return out
+}
+
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
 // says it is sent on an event alone, or not at all, sent on the cycle too — each signal the
 // entry names, that can take one (takes), starting at the learned value (clamped to what the
@@ -209,11 +225,7 @@ fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 			}
 		}
 	}
-	e2e := if lm.unpopulated.len == 0 {
-		m.e2e
-	} else {
-		m.e2e.filter(window_called(m, it) !in lm.unpopulated)
-	}
+	e2e := if lm.unpopulated.len == 0 { m.e2e } else { populated(m, lm.unpopulated) }
 	if lm.cycle_ms <= 0 {
 		return candb.Message{
 			...m
