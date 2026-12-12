@@ -1,0 +1,74 @@
+module restbus
+
+import math
+
+// gaps_of files `n` gaps of `ms`, every `wobble`-th one a tenth longer and the next a tenth
+// shorter, as a busy bus delays a frame and the next catches up.
+fn gaps_of(ms f64, n int, wobble int) Intervals {
+	mut iv := Intervals{}
+	for i in 0 .. n {
+		d := if wobble > 0 && i % wobble == 0 {
+			1.1
+		} else if wobble > 0 && i % wobble == 1 {
+			0.9
+		} else {
+			1.0
+		}
+		iv.add(ms * d / 1000)
+	}
+	return iv
+}
+
+fn test_a_steady_message_reads_its_period_as_measured() {
+	t := gaps_of(20, 500, 0).timing()
+	assert t.gaps == 500
+	assert math.abs(t.period_ms - 20) < 1e-9, 'a bucket answers with the mean of its gaps: ${t.period_ms}'
+	assert t.steady()
+	jittered := gaps_of(10, 1000, 7).timing()
+	assert math.abs(jittered.period_ms - 10) < 0.2
+	assert jittered.steady()
+}
+
+fn test_a_message_sent_only_while_active_is_still_steady() {
+	mut iv := gaps_of(10, 400, 0)
+	for _ in 0 .. 8 {
+		iv.add(3.0)
+	}
+	t := iv.timing()
+	assert t.steady(), 'eight pauses among four hundred gaps'
+	assert math.abs(t.period_ms - 10) < 1e-9
+}
+
+fn test_gaps_all_over_are_not_a_period() {
+	mut iv := Intervals{}
+	for i in 0 .. 60 {
+		iv.add(0.004 * f64(1 + (i * 37) % 23))
+	}
+	assert !iv.timing().steady()
+	few := gaps_of(50, steady_gaps - 1, 0).timing()
+	assert !few.steady(), 'too few gaps to call it a period'
+}
+
+fn test_a_gap_below_zero_and_one_past_either_end_of_the_scale() {
+	mut iv := Intervals{}
+	iv.add(-0.5)
+	assert iv.timing().gaps == 0
+	iv.add(0.000001)
+	iv.add(5000.0)
+	t := iv.timing()
+	assert t.gaps == 2
+	assert t.high_ms == 5000000.0, 'the last bucket still answers with what it holds'
+}
+
+fn test_fit_compares_the_cycle_sent_with_the_one_recorded() {
+	at_20 := gaps_of(20, 100, 0).timing()
+	assert fit_of(20, at_20) == .right
+	assert fit_of(23, at_20) == .right, 'within a fifth of the cycle'
+	assert fit_of(100, at_20) == .differs
+	assert fit_of(10, at_20) == .differs
+	assert fit_of(1000, Timing{}) == .unjudged, 'one frame has no gap'
+	assert fit_of(0, at_20) == .periodic
+	assert fit_of(0, Timing{}) == .sporadic
+	assert Fit.right.sent() && Fit.differs.sent() && Fit.unjudged.sent()
+	assert !Fit.periodic.sent() && !Fit.sporadic.sent()
+}

@@ -1,7 +1,7 @@
 # A rest bus from the databases and a recording — design
 
-> Status: plan. Nothing on this page is built yet; [rest_bus.md](rest_bus.md) is what exists
-> today. Each phase records here what it shipped when it lands.
+> Status: phase 0 is built, the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
+> Each phase records here what it shipped when it lands.
 
 ## Why
 
@@ -105,6 +105,8 @@ and need extracting again.
    per bus, which of the other nodes' messages the rest bus would send with the right timing, the
    wrong timing, or never, and which E2E declarations hold when the CRC is recomputed over the
    recorded frames. Every later phase is judged by this report moving.
+   *Built:* `restbus --coverage` ([rest_bus.md](rest_bus.md#how-much-of-the-rest-bus-the-databases-give)),
+   over `blobly/restbus`.
 1. **The database, read fully.** No recording needed.
    - E2E declared on the CRC signal (`E2EProfile`, `E2EDataId`, `E2EDataLength`, the file's
      Profile 1 and 5 offsets), onto the per-window protection that exists.
