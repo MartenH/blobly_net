@@ -27,6 +27,16 @@
 // A --map <recorded bus>,<interface>,<dbc> there reads that bus through that database whatever
 // its ids say (the interface is not used); --detail lists the messages one by one.
 //
+// A REST BUS FROM THE DATABASES — a project that simulates every node but the ECU under test, one
+// bus per database (named after the file, on an in-process bus), or per --map <name>,<interface>,<dbc>
+// for a bus with a name and an interface of its own; rates and CAN-FD as each database states:
+//
+//   restbus --create bench.blobnet --exclude SUT_ECU --dbc com/CAN01.dbc \
+//       --map body,can0,com/CAN02.dbc
+//
+// --name names the project, --force overwrites an existing file; the buses are the project's
+// rows in the order given. The rule is blobly/restbus's `create`, which Python calls too.
+//
 //   --list                 show the recording's buses and stop
 //   --dry-run              do the subtraction and report it, transmit nothing
 //   --speed 1.0            playback rate; --loop to repeat
@@ -60,6 +70,10 @@ struct Opts {
 	coverage      bool
 	detail        bool
 	dbcs          []string // every --dbc given: the databases a coverage reads the buses through
+	create        string   // --create: the project file to write
+	buses         []restbus.BusPlan // --create: a bus per --dbc and per --map, in the order given
+	name          string   // --name: the created project's name
+	force         bool     // --force: overwrite the file --create names
 }
 
 fn main() {
@@ -71,7 +85,12 @@ fn main() {
 		eprintln('usage: restbus --source <file.mf4> --bus <name|iface> --dbc <file.dbc> --exclude <NODE> --iface <iface>')
 		eprintln('       restbus --source <file.mf4> --list')
 		eprintln('       restbus --coverage --source <file.mf4> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--detail]')
+		eprintln('       restbus --create <out.blobnet> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--map <name>,<iface>,<dbc>] [--name <project>] [--force]')
 		exit(2)
+	}
+	if o.create != '' {
+		run_create(o)
+		return
 	}
 	if o.coverage {
 		run_coverage(o)
@@ -585,6 +604,23 @@ fn hex_ids(ids []string) string {
 	return s.join(' ')
 }
 
+// run_create writes the project of a rest bus: one bus per --dbc and per --map.
+fn run_create(o Opts) {
+	plan := restbus.Plan{
+		name:       o.name
+		under_test: o.exclude
+		buses:      o.buses
+	}
+	c := restbus.create_file(o.create, plan, o.force) or {
+		eprintln('restbus: ${err}')
+		exit(1)
+	}
+	println('wrote ${o.create}')
+	for n in c.notes {
+		println('  ${n}')
+	}
+}
+
 fn parse_args() !Opts {
 	mut source := ''
 	mut bus := ''
@@ -600,6 +636,10 @@ fn parse_args() !Opts {
 	mut coverage := false
 	mut detail := false
 	mut dbcs := []string{}
+	mut create := ''
+	mut buses := []restbus.BusPlan{}
+	mut name := ''
+	mut force := false
 	mut i := 1
 	for i < os.args.len {
 		a := os.args[i]
@@ -622,6 +662,9 @@ fn parse_args() !Opts {
 			'--detail' {
 				detail = true
 			}
+			'--force' {
+				force = true
+			}
 			else {
 				if i + 1 >= os.args.len {
 					return error('${a} needs a value')
@@ -633,11 +676,26 @@ fn parse_args() !Opts {
 					'--dbc' {
 						dbc = v
 						dbcs << v
+						buses << restbus.BusPlan{
+							databases: [v]
+						}
 					}
 					'--iface' { iface = v }
 					'--exclude' { exclude << v.split(',').map(it.trim_space()).filter(it != '') }
 					'--speed' { speed = v.f64() }
-					'--map' { maps << v }
+					'--map' {
+						maps << v
+						parts := v.split(',').map(it.trim_space())
+						if parts.len == 3 {
+							buses << restbus.BusPlan{
+								name:      parts[0]
+								iface:     parts[1]
+								databases: [parts[2]]
+							}
+						}
+					}
+					'--create' { create = v }
+					'--name' { name = v }
 					else { return error('unknown argument ${a}') }
 				}
 
@@ -646,6 +704,27 @@ fn parse_args() !Opts {
 		}
 
 		i++
+	}
+	if create != '' {
+		for m in maps {
+			if m.split(',').len != 3 {
+				return error('--map takes <name>,<interface>,<dbc> — got "${m}"')
+			}
+		}
+		if source != '' || list || dry || loop || !replay_unattr || bus != '' || iface != ''
+			|| speed != 1.0 || coverage || detail {
+			return error('--create takes --exclude, --dbc, --map, --name and --force only')
+		}
+		return Opts{
+			create:  create
+			name:    name
+			force:   force
+			exclude: exclude
+			buses:   buses
+		}
+	}
+	if name != '' || force {
+		return error('--name and --force go with --create')
 	}
 	if source == '' {
 		return error('--source is required')
