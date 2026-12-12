@@ -125,6 +125,13 @@ and need extracting again.
      ([nm.md](nm.md#where-the-nm-configuration-comes-from)); the coverage report holds an NM
      message to the cycle its sender announces on.
    - `under_test:`, and the dialog's first form: databases and the ECU in, a project out.
+     *Built:* `under_test:`
+     ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)): named once under `project:`,
+     and every CAN bus with a database simulates each node its database gives a message to
+     send but those, derived when the databases are loaded, so nothing is written per bus.
+     A node is left out, not a message: one the ECU under test shares with another
+     transmitter is still sent by that one, and said.
+     The dialog's first form is next.
 2. **The profile.** The extract, learned cycles and steady values, the `learned:` key, and the
    recording in the dialog. A protected window whose recorded bytes never change — its counter
    still, its CRC with it — is one its sender does not populate in this vehicle: the profile says

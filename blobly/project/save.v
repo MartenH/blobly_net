@@ -19,6 +19,9 @@ pub fn (p Project) to_yaml() string {
 	// the version THIS project needs, not blindly the newest: a file that uses no v3 feature stays
 	// v2 so an older build still opens it without a 'newer format' flag (codex #269)
 	b.writeln('  version: ${version_for(p)}')
+	if p.under_test.len > 0 {
+		b.writeln('  under_test: [${p.under_test.map(yaml_scalar(it)).join(', ')}]')
+	}
 	b.writeln('')
 	b.writeln('buses:')
 	for ch in p.channels {
@@ -395,8 +398,9 @@ fn yaml_scalar(s string) string {
 	indicators := '[]{},#&*!|>\'"%@?:- '
 	// ANY `#`, not only ` #`: vlib's yaml reads `net.arxml#Body` as `net.arxml` and a comment,
 	// which the YAML spec does not (docs/known_issues.md)
+	// a name spelled like YAML's null reads back as no value
 	needs := s[0] in indicators.bytes() || s.contains(': ') || s.contains('#')
-		|| s.contains('\n') || s[s.len - 1] == ` `
+		|| s.contains('\n') || s[s.len - 1] == ` ` || s.to_lower() == 'null' || s == '~'
 	if !needs {
 		return s
 	}

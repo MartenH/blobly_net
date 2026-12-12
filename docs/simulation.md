@@ -114,6 +114,23 @@ of the mode — the ECUs configured on a channel transmit whenever the measureme
     simulate: [BCM, ChassisECU, Gateway]     # shorthand: default behaviour
 ```
 
+Or name the ECU under test once for the whole project, and every CAN bus with a database
+simulates each node its database gives a message to send but those listed:
+
+```yaml
+project:
+  name: My rig
+  version: 15
+  under_test: [BodyController]
+```
+
+The nodes this adds to a bus are ordinary simulated nodes, beside the bus's own `nodes:`. A bus
+with a `simulate:` list of its own keeps to that list. Where two rows read one wire, the first
+enabled row with a database carries them, and a wire that only listens (`listen_only`) or is
+replayed onto gets none. A bus that names an ECU under test all the same simulates it, which is
+said when the project is opened, and so is a listed name no database has a message for. A project with the key declares `version: 15`
+([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)).
+
 Each named node transmits every **cyclic** message the DBC says it sends, at the DBC's cycle
 time (`GenMsgCycleTime`, else the file's `BA_DEF_DEF_` for it), from its `GenMsgStartDelayTime`,
 with signals held at their start values. A message whose `GenMsgSendType` is event-only
