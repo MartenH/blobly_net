@@ -395,8 +395,9 @@ pub mut:
 	notes []string
 	said  map[string]bool
 	// the row's track (track.v): the occurrences its nodes send, in time order, the span they
-	// loop over, the track's clock, and the next occurrence with the pass over the span it is
-	// in, placed from the clock at the first step
+	// loop over (above 0 for a row with a track, whatever nodes are on), the track's clock,
+	// and the next occurrence with the pass over the span it is in, placed from the clock at
+	// the first step
 	track        []TrackPoint
 	track_span   f64
 	trk          TrackClock

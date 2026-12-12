@@ -125,6 +125,21 @@ fn test_a_recorded_payload_is_protected_afresh_and_takes_a_value_set() {
 	s.ecus[0].messages[0].signals = [SimSignal{'Kind', gen_const(7)}, SimSignal{'Arg', gen_const(8)}]
 	s.ecus[0].messages[0].set = [SetValue{'Arg', 9}]
 	assert sent_of(mut s, 0x100, every(10, 400)) == ['100 0709', '400 0709']
+	// in one pass, the multiplexor first: a generator's signal on the page a set value selects
+	// is written, though the recorded payload selects another
+	mut paged := candb.parse_dbc('BU_: Body\nBO_ 256 Paged: 2 Body\n SG_ Page M : 0|8@1+ (1,0) [0|255] "" X\n SG_ A m0 : 8|8@1+ (1,0) [0|255] "" X\n SG_ B m1 : 8|8@1+ (1,0) [0|255] "" X\n')!
+	paged.messages[0] = candb.Message{
+		...paged.messages[0]
+		by_track: true
+	}
+	trk, _ := project.track_of(two_events, 1)
+	mut pe := Engine{
+		ecus: [from_project(paged, project.NodeCfg{ name: 'Body' })]
+	}
+	pe.attach_track(trk)
+	pe.ecus[0].messages[0].signals = [SimSignal{'A', gen_const(20)}]
+	pe.ecus[0].messages[0].set = [SetValue{'Page', 0}]
+	assert sent_of(mut pe, 0x100, every(10, 100)) == ['100 0014']
 }
 
 fn test_a_stalled_loop_goes_on_from_where_it_is_and_sends_no_burst() {
@@ -168,6 +183,16 @@ fn test_a_rebuilt_engine_goes_on_in_its_track() {
 	mut b := tracked_engine(two_events)
 	b.restore_state(c)
 	assert sent_of(mut b, 0x100, [260.0, 400, 1100]) == ['400 0200', '1100 0105']
+	// an occurrence still to come when the engine was rebuilt is not lost to the time between
+	mut late := tracked_engine(two_events)
+	for at in [0.0, 100, 250, 399] {
+		late.due_frames(at)
+	}
+	mut cl := Carry{}
+	late.save_state(mut cl)
+	mut next := tracked_engine(two_events)
+	next.restore_state(cl)
+	assert sent_of(mut next, 0x100, [401.0]) == ['401 0200']
 	// the clock is the row's, whatever the engine holds: one that joins with other occurrences
 	// goes on where the track stands, in the pass it is in
 	mut other := tracked_engine('(0.100000) b 100#0105\n(0.300000) b 100#0300\n')
@@ -176,6 +201,27 @@ fn test_a_rebuilt_engine_goes_on_in_its_track() {
 	// with nothing carried the track starts at the first step
 	mut fresh := tracked_engine(two_events)
 	assert sent_of(mut fresh, 0x100, [260.0, 350, 360]) == ['360 0105']
+	// the row's clock runs with no node on that sends by the track: one switched on joins it
+	db := candb.parse_dbc(track_dbc)!
+	l, _ := project.parse_learned(track_profile)!
+	t, _ := project.track_of(two_events, l.track_s)
+	mut idle := Engine{}
+	idle.attach_track(t)
+	idle.due_frames(0)
+	idle.due_frames(250)
+	mut ci := Carry{}
+	idle.save_state(mut ci)
+	mut joined := tracked_engine(two_events)
+	joined.restore_state(ci)
+	assert sent_of(mut joined, 0x100, [260.0, 400, 1100]) == ['400 0200', '1100 0105']
+	// of two nodes that send a message, the first sends each occurrence, once
+	mut both := Engine{
+		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'Body' }),
+			from_project(l.apply(db), project.NodeCfg{ name: 'Body' })]
+	}
+	both.attach_track(t)
+	assert sent_of(mut both, 0x100, every(10, 400)) == ['100 0105', '400 0200']
+	assert both.ecus[0].messages[0].send_n == 2 && both.ecus[1].messages[0].send_n == 0
 }
 
 fn test_a_payload_recorded_at_another_length_is_sent_at_the_databases() {

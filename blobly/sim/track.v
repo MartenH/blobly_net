@@ -20,13 +20,18 @@ struct TrackPoint {
 	data  []u8
 }
 
-// TrackClock is when on the engine's clock the track's first pass began — the first step —,
-// moved on by what a stalled loop missed. Carried across an engine's rebuild (Carry.track), so
-// the rebuilt engine goes on where the track stands.
+// TrackClock is the row's place in its track: when on the engine's clock the track's first pass
+// began — the first step, whichever nodes are on —, moved on by what a stalled loop missed, and
+// how far the track is sent: the pass over the span it is in, and the time in that pass up to
+// which every occurrence is out (below 0: none of it yet). Carried across an engine's rebuild
+// (Carry.track): the rebuilt engine goes on after it, so an occurrence still to come is not
+// lost, and a node switched on joins where the track stands.
 pub struct TrackClock {
 pub mut:
 	started bool
 	base_ms f64
+	pass    int
+	upto_ms f64 = -1
 }
 
 // track_late_ms is how late the next occurrence may be found and the track keep its time: past
@@ -40,9 +45,10 @@ const track_burst = 16
 
 // attach_track gives the engine the occurrences `t` holds of the messages its ECUs send by the
 // track (candb.Message.by_track; not the frame a node announces NM on, which is that
-// announcement's), in the track's order. A payload recorded at another length than the
-// database's is sent at the database's — cut, or the rest as the message starts — which the
-// engine notes once per message.
+// announcement's), in the track's order. An occurrence is one frame on the wire: of several
+// ECUs that send its message, the first sends it. A payload recorded at another length than
+// the database's is sent at the database's — cut, or the rest as the message starts — which
+// the engine notes once per message.
 pub fn (mut e Engine) attach_track(t project.Track) {
 	e.track = []TrackPoint{}
 	e.track_span = t.span_ms
@@ -53,8 +59,9 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 	mut sender := map[string][]int{}
 	for i, ecu in e.ecus {
 		for j, m in ecu.messages {
-			if m.msg.by_track && !ecu.announces(m.msg.id, m.msg.ext) {
-				sender['${m.msg.id}|${m.msg.ext}'] = [i, j]
+			key := '${m.msg.id}|${m.msg.ext}'
+			if m.msg.by_track && key !in sender && !ecu.announces(m.msg.id, m.msg.ext) {
+				sender[key] = [i, j]
 			}
 		}
 	}
@@ -84,17 +91,16 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 }
 
 // recorded is the payload of the occurrence being sent, the node's generators and then the
-// values a script holds written over it.
+// values a script holds written over it — in one pass, the multiplexor first, so a signal is
+// written where the page they leave selected carries it.
 fn (m SimMessage) recorded(t f64) []u8 {
 	mut data := m.rec.clone()
-	if m.signals.len > 0 {
-		mut vals := []SetValue{cap: m.signals.len}
-		for s in m.signals {
-			vals << SetValue{s.name, s.gen.value(t, m.send_n)}
-		}
-		apply_set(m.msg, vals, mut data)
+	mut vals := []SetValue{cap: m.signals.len + m.set.len}
+	for s in m.signals {
+		vals << SetValue{s.name, s.gen.value(t, m.send_n)}
 	}
-	apply_set(m.msg, m.set, mut data)
+	vals << m.set
+	apply_set(m.msg, vals, mut data)
 	return data
 }
 
@@ -107,14 +113,12 @@ fn (e &Engine) track_due() ?f64 {
 	return e.trk.base_ms + f64(e.track_pass) * e.track_span + e.track[e.track_i].at_ms
 }
 
-// place_track puts the engine where the track's clock stands at now_ms: the pass over the span
-// it is in, and the first occurrence not yet due in it.
-fn (mut e Engine) place_track(now_ms f64) {
-	pos := math.max(now_ms - e.trk.base_ms, 0)
-	e.track_pass = int(pos / e.track_span)
-	within := pos - f64(e.track_pass) * e.track_span
+// place_track puts the engine after what the track's clock says is sent: in its pass, at the
+// first occurrence past its time.
+fn (mut e Engine) place_track() {
+	e.track_pass = e.trk.pass
 	e.track_i = 0
-	for e.track_i < e.track.len && e.track[e.track_i].at_ms + 1e-6 < within {
+	for e.track_i < e.track.len && e.track[e.track_i].at_ms <= e.trk.upto_ms {
 		e.track_i++
 	}
 	if e.track_i >= e.track.len {
@@ -125,11 +129,12 @@ fn (mut e Engine) place_track(now_ms f64) {
 }
 
 // step_track sends the track's occurrences that are due at now_ms, in the track's order, each as
-// its node's frame (emit), at most track_burst of them. The first step starts the track's clock;
-// a step that finds the next occurrence more than track_late_ms late moves the clock on by that
-// much, for every message alike.
+// its node's frame (emit), at most track_burst of them. The first step of a row with a track
+// starts its clock, whether or not a node that sends by it is on; a step that finds the next
+// occurrence more than track_late_ms late moves the clock on by that much, for every message
+// alike.
 fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
-	if e.track.len == 0 {
+	if e.track_span <= 0 {
 		return
 	}
 	if !e.trk.started {
@@ -139,12 +144,12 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 		}
 	}
 	if !e.track_placed {
-		e.place_track(now_ms)
+		e.place_track()
 	}
 	for n in 0 .. track_burst {
-		due := e.track_due() or { return }
+		due := e.track_due() or { break }
 		if now_ms + 1e-6 < due {
-			return
+			break
 		}
 		if n == 0 && now_ms - due > track_late_ms {
 			e.trk.base_ms += now_ms - due
@@ -153,10 +158,23 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 		mut m := &e.ecus[p.ecu].messages[p.msg]
 		m.rec = p.data
 		m.emit(now_ms, mut e, e.ecus[p.ecu].name, send)
+		e.trk.pass = e.track_pass
+		e.trk.upto_ms = p.at_ms
 		e.track_i++
 		if e.track_i >= e.track.len {
 			e.track_i = 0
 			e.track_pass++
+		}
+	}
+	// with nothing more due the track is sent up to now, where that is past the last one sent
+	due := e.track_due() or { now_ms + 1 }
+	if now_ms + 1e-6 < due {
+		pos := now_ms - e.trk.base_ms
+		pass := int(pos / e.track_span)
+		within := pos - f64(pass) * e.track_span
+		if pass > e.trk.pass || (pass == e.trk.pass && within > e.trk.upto_ms) {
+			e.trk.pass = pass
+			e.trk.upto_ms = within
 		}
 	}
 }

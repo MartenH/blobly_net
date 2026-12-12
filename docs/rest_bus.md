@@ -704,10 +704,14 @@ by hand. Its interface column is not read.
   holds no frame of is named there too.
 - **The payload** is sent at the length the database gives the message. One recorded longer is
   cut, one recorded shorter is completed with the message's start values, and how many is said
-  once when the simulation starts.
+  once when the simulation starts. Bits no signal covers go out as recorded: a `fill:` does
+  not change them.
+- **Who sends it.** The simulated node the database names as the message's sender. Where
+  several simulated nodes send one message, the first of them sends each frame, once.
 - **Falling behind.** For a simulation held up for more than 200 ms (a debugger, a sleeping
   laptop) the track's clock stood still: what was due follows at its recorded spacing, every
-  message alike, and not in a burst.
+  message alike, and not in a burst. Editing the simulation while it runs (a node switched
+  on, a generator changed) loses no frame: the track goes on after the last one it sent.
 - A track file that cannot be read is said when the project is opened; its messages are then
   not sent, and the rest of the learned file still applies.
 

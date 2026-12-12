@@ -35,7 +35,7 @@ pub fn track_of(text string, span_s f64) (Track, int) {
 		if e.frame.rtr {
 			continue
 		}
-		if e.t_s < 0 || e.t_s >= span_s {
+		if !(e.t_s >= 0 && e.t_s < span_s) {
 			past++
 			continue
 		}
