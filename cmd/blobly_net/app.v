@@ -566,6 +566,7 @@ mut:
 	arxml_pick ArxmlPick // which CAN cluster of an ARXML a channel reads
 	arxml_rates_said []project.RowWarning // arxml_rate_findings as of the last rebuild; Start says the enabled rows'
 	arxml_import ArxmlImportUi // Import system from ARXML (#439)
+	restbus_new  RestbusNewUi  // New rest bus (restbus_new.v)
 	// Discover-interfaces dialog (add buses from detected transports)
 	disc_open   bool
 	disc_list_h f32 // the interface list's height in Discover, unscaled px (#306)

@@ -187,6 +187,19 @@ declares `version: 15`; an older build would drop the key on its next Save.
 Given the databases and the name of the ECU under test, the project above can be written for
 you: one bus per database, `under_test:` naming the ECU, nothing else to type.
 
+**In the app**, the Configuration panel's **New rest bus...** does it:
+
+1. **Add database...** once per bus: a `.dbc`, or an `.arxml`, which gives a bus per CAN cluster.
+   Each row shows the rate its database states and starts on an in-process bus; pick its adapter
+   and address there, or later in the Buses tab.
+2. Tick the **ECU under test** among the nodes the databases name.
+3. Read **What Create makes**: per bus the nodes that will be simulated, or why the plan is
+   refused.
+4. **Create** replaces the open project with the rest bus, unsaved; **File ▸ Save As** keeps it,
+   and **▶ Start** runs it.
+
+**From Python**, the same in one call:
+
 ```python
 import os
 import tempfile
