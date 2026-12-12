@@ -61,6 +61,9 @@ def test_what_cannot_be_a_rest_bus_is_refused_and_nothing_written(tmp_path, dbs)
                               interfaces={"cabin": "can0"})
     with pytest.raises(ValueError, match="give `buses` as"):
         blobly.restbus.create(path, "Body", [dbs / "e2e_places.dbc"], interfaces={"x": "can0"})
+    with pytest.raises(ValueError, match="no NUL"):
+        blobly.restbus.create(str(path) + "\0.txt", "Body", [dbs / "nm_attrs.dbc"])
+    assert not path.exists()
     blobly.restbus.create(path, "Body", dbs / "nm_attrs.dbc")
     with pytest.raises(blobly.Refused, match="exists"):
         blobly.restbus.create(path, "Body", [dbs / "nm_attrs.dbc"])

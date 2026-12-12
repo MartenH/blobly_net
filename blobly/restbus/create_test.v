@@ -133,7 +133,7 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	]
 	// a second file of the bus stating another rate, and one whose rate is not a number
 	other := os.join_path(dir, 'other.dbc')
-	os.write_file(other, 'BU_: Seat\nBO_ 257 SeatState: 2 Seat\n SG_ Occupied : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_ "Baudrate" 500000;\n')!
+	os.write_file(other, 'BU_: Seat\nBO_ 257 SeatState: 2 Seat\n SG_ Occupied : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_DEF_ "BaudrateCANFD" INT 0 16000000;\nBA_ "Baudrate" 500000;\nBA_ "BaudrateCANFD" 4000000;\n')!
 	bad := os.join_path(dir, 'bad.dbc')
 	os.write_file(bad, 'BU_: Roof\nBO_ 258 RoofState: 2 Roof\n SG_ Open : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_ "Baudrate" fast;\n')!
 	plan.under_test = ['Door']
@@ -143,6 +143,7 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	assert several.notes == [
 		'bad.dbc: Baudrate fast is not a rate in bit/s; not read, and a Save drops it',
 		'body: its databases state different baudrates (body.dbc 250000, other.dbc 500000); set to the first, 250000',
+		'body: its databases state different CAN-FD data rates (body.dbc 2000000, other.dbc 4000000); set to the first, 2000000',
 		'body on can0 (CAN-FD 250000): simulates Seat, Roof; Door left out',
 	]
 }

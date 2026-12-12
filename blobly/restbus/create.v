@@ -116,15 +116,19 @@ pub fn create(plan Plan, dir string) !Created {
 			return error('two buses are named ${name}')
 		}
 		mut dbs := []candb.Database{}
-		mut rates := []string{} // what each file states its bus runs at
+		mut rates := []string{} // what each file states its bus runs at, and its data phase
+		mut data_rates := []string{}
 		for ref in refs {
 			loaded := candb.open_database(ref) or { return error('${name}: ${ref}: ${err.msg()}') }
 			dbs << loaded.db
 			// what the reader said about the file, but for the records it does not read
 			notes << loaded.notes.filter(it !in loaded.unread)
-			own := project.database_rates([loaded.db])
-			if !own.no_baudrate {
-				rates << '${os.file_name(ref)} ${own.bitrate}'
+			b, d := project.stated_rates(loaded.db)
+			if b > 0 {
+				rates << '${os.file_name(ref)} ${b}'
+			}
+			if d > 0 {
+				data_rates << '${os.file_name(ref)} ${d}'
 			}
 			if loaded.db.arxml.name == '' && loaded.db.bus.bus_type != ''
 				&& !loaded.db.bus.bus_type.to_lower().starts_with('can') {
@@ -166,6 +170,9 @@ pub fn create(plan Plan, dir string) !Created {
 		}
 		if rates.map(it.all_after_last(' ')).any(it != '${stated.bitrate}') {
 			notes << '${name}: its databases state different baudrates (${rates.join(', ')}); set to the first, ${stated.bitrate}'
+		}
+		if stated.fd && data_rates.map(it.all_after_last(' ')).any(it != '${stated.data_bitrate}') {
+			notes << '${name}: its databases state different CAN-FD data rates (${data_rates.join(', ')}); set to the first, ${stated.data_bitrate}'
 		}
 		if stated.fd && row.data_bitrate == 0 {
 			notes << '${name}: CAN-FD with no data rate stated; the data phase runs at the arbitration rate'
@@ -222,7 +229,9 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 	if os.exists(path) && !overwrite {
 		return error('${path} exists; name another file, or say to overwrite it')
 	}
-	c := create(plan, os.dir(os.abs_path(path)))!
+	// the directory as named: asset_ref resolves it through its links, which abs_path's
+	// collapsing of `..` on paper would get wrong
+	c := create(plan, os.dir(path))!
 	c.project.save(path)!
 	return c
 }
