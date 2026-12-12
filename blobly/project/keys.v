@@ -43,7 +43,7 @@ fn build_key_table() map[string]KeySection {
 				'j1939', 'builtin_uds', 'enabled', 'announce_count', 'announce_interval_ms',
 				'announce_to', 'group', 'tester_address', 'ecu_address', 'vin', 'eid', 'databases',
 				'manifest', 'simulate', 'verify', 'simulation', 'nodes', 'senders', 'diagnostics',
-				'nm', 'timing', 'replay', 'fill']
+				'nm', 'timing', 'replay', 'fill', 'learned']
 			lists: {
 				'verify':      'protect'
 				'simulation':  'node'

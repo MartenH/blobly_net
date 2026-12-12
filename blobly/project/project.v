@@ -27,7 +27,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 15
+pub const schema_version = 16
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -41,6 +41,11 @@ pub const schema_version = 15
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v16 — what a recording taught about a bus (a CAN row's `learned:`), which an older build
+	// drops on its next structured save, and the bus goes back to what its databases state alone
+	if p.channels.any(it.learned != '') {
+		return 16
+	}
 	// v15 — the ECUs under test named for the whole project (`under_test:`), which an older build
 	// drops on its next structured save, and the rest bus is no longer simulated
 	if p.under_test.len > 0 {
@@ -586,6 +591,10 @@ pub mut:
 	// `fill:` — the byte the bits no signal covers take in a frame built from the row's databases,
 	// over each message's own (fill.v); none where the row states none
 	fill     ?u8
+	// `learned:` — the file holding what a recording taught about this bus (learned.v), and its
+	// content once read (load_profiles; not in the file)
+	learned  string
+	profile  Learned
 	nodes    []NodeCfg // fully-configured simulated ECUs (signals + responses)
 	senders  []Sender  // interactive generators: triggerable custom frames
 	replay   ?Replay
@@ -1097,10 +1106,11 @@ pub fn load(path string) !Project {
 
 // parse_at is parse for a project kept in `dir`: its notes include every reference that resolves
 // only from the working directory (reference_notes), said once at the read rather than at every
-// rebuild.
+// rebuild, and each CAN row's `learned:` file is read into the row (load_profiles).
 pub fn parse_at(text string, dir string) !Project {
 	mut p := parse(text)!
 	p.notes << p.reference_notes(dir, [])
+	p.notes << p.load_profiles(dir)
 	return p
 }
 
@@ -1141,6 +1151,7 @@ fn parse_channel(c yaml.Any) !Channel {
 	if fv := c.value_opt('fill') {
 		ch.fill = parse_fill(fv, 'bus ${ch.name}')!
 	}
+	ch.learned = c.value('learned').default_to('').string()
 	// protocol/type: v2 `protocol:` (can|canfd), falling back to v1 `type:` (can|canfd|doip).
 	mut proto := c.value('protocol').default_to('').string()
 	if proto == '' {

@@ -591,9 +591,11 @@ fn (a &App) script_db(ch Chan) (candb.Database, []candb.Database) {
 	al.mu.lock()
 	paths := a.current_db_paths_locked(ch)
 	mut fill := ch.fill
+	mut profile := ch.profile
 	for c in a.chans {
 		if c.proj_idx == ch.proj_idx && c.name == ch.name {
 			fill = c.fill
+			profile = c.profile
 			break
 		}
 	}
@@ -605,7 +607,7 @@ fn (a &App) script_db(ch Chan) (candb.Database, []candb.Database) {
 	for n in notes {
 		al.notify('script: ${ch.name}: ${n}')
 	}
-	return project.with_fill(db, fill), sources
+	return project.built_from(db, profile, fill), sources
 }
 
 // row_is_mine_locked: may a worker spawned for run `gen` into row `ci` of `iface` write to

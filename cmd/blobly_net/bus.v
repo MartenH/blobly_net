@@ -36,6 +36,7 @@ struct Chan {
 	j1939        bool
 	databases    []string
 	fill         ?u8 // the row's `fill:` (project.Channel.fill), which its frames are built with
+	profile      project.Learned // what the row's `learned:` file holds (project.Channel.profile)
 	manifest     string
 	kind         project.RowKind // the row's (project.Channel.kind): "is this a CAN wire?" is `== .can`
 	group        string // multicast group the listener joins ('' = unicast only)

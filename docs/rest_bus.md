@@ -569,6 +569,69 @@ are counted and not judged. The databases' own load notes go to stderr. A large 
 a stream. The report is the yardstick of [the rest bus built from a recording](rest_bus_design.md),
 whose later steps move its numbers.
 
+## What a recording taught: `learned:`
+
+The report's line *never sends, though periodic in the recording* is traffic the database could
+not describe: it gives the message no cycle. That needs no replay row. It needs one fact per
+message, written down beside the project, and then the simulated node sends the message itself,
+with a live counter and checksum, a signal a test can set and a fault a test can inject. A bus
+names that file with `learned:`:
+
+```yaml
+project:
+  name: Rest bus
+  version: 16
+  under_test: [Body]
+
+buses:
+  - name: cabin
+    adapter: socketcan
+    address: can0
+    databases: [db/cabin.dbc]
+    learned: restbus/cabin.yaml
+```
+
+```yaml
+# restbus/cabin.yaml
+source: { recording: drive.mf4, bus: can1 }   # where it was read from; a remark, not opened
+messages:
+  - message: LaneHeader      # no cycle in the database: on the bus it came every 50 ms
+    cycle_ms: 50
+    values:
+      LaneCount: 2
+      Quality: 87.5
+  - message: DoorState       # the database's cycle is kept; one signal's value
+    values:
+      Angle: 35
+```
+
+Everything is by **name**, so the file follows a signal the database moves or rescales.
+
+- **`cycle_ms`** is the cycle the message is sent on, whatever the database says of it. A message
+  the database sends on an event alone goes on being sent on a change too.
+- **`values`** is where each signal starts, in physical units, in place of the database's start
+  value. A generator in the project and a value a script sets still go over it, and clearing
+  that value returns the signal to the learned one. A value the signal's bits cannot hold is
+  held to the nearest they can.
+- Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
+  decodes through the databases as they are.
+
+What cannot be applied is said when the project starts, and the rest of the file still applies:
+
+```text
+warning: cabin: learned: the databases define no message LaneFooter
+warning: cabin: learned: DoorState has no signal Ajar
+```
+
+A file that cannot be read, or that states something that is no cycle or no number, is said too,
+and then nothing of it is applied to that bus. The file is read when the project is opened. A
+project with the key declares `version: 16`; an older build would drop it on its next Save. The Configuration panel shows the row's file; the File tab is where it is named.
+
+[`projects/restbus-learned.blobnet`](../projects/restbus-learned.blobnet) is the example, run by
+[`tests/rest_bus_learned.lua`](../tests/rest_bus_learned.lua). The file is written by hand so far.
+Reading it out of a recording is the next step of [the plan](rest_bus_design.md#phases), and the
+coverage report above still measures the databases alone.
+
 ## Running it
 
 **In the GUI.** Open the project and press **▶ Start**. The **Simulation** panel lists each bus

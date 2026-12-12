@@ -1499,6 +1499,7 @@ fn (mut app App) rebuild_from_proj() {
 			j1939:          ch.j1939
 			databases:      ch.databases.clone()
 			fill:           ch.fill
+			profile:        ch.profile
 			manifest:       ch.manifest
 			kind:           ch.kind()
 			group:          ch.group
@@ -1657,6 +1658,14 @@ fn (mut app App) rebuild_from_proj() {
 	}
 	for w in project.under_test_notes(app.proj.under_test, rest_dbs) {
 		app.elog('project: ${w}')
+	}
+	// what a row's profile names that the databases this rebuild loaded for it lack
+	for ci, ch in app.proj.channels {
+		if ch.profile.messages.len > 0 && ci < app.dbs_by_row.len {
+			for w in ch.learned_notes(candb.merge_dbs(app.dbs_by_row[ci])) {
+				app.elog('project: ${w}')
+			}
+		}
 	}
 	for di, db in app.dbs {
 		if db.messages.len > 0 {

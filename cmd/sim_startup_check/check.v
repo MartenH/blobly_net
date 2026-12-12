@@ -74,6 +74,11 @@ fn main() {
 		}
 		p.derive_rest(ci, db)
 		ch = p.channels[ci]
+		// as a run builds the row's frames: with what its profile learned, and its fill
+		for w in ch.learned_notes(db) {
+			eprintln('  warning: ${w}')
+		}
+		db = ch.row_db(db)
 		mut engine := sim.Engine{}
 		for cfg in ch.all_nodes() {
 			engine.ecus << build_node(db, cfg)
