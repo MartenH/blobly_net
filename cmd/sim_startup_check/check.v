@@ -114,7 +114,8 @@ fn main() {
 			if !runnable && i < engine.ecus.len {
 				runnable = engine.ecus[i].rules.len > 0
 				for m in engine.ecus[i].messages {
-					if m.sends() {
+					// an NM message is the node's announcement (sim.unsent_note's rule)
+					if m.sends() || m.msg.nm {
 						runnable = true
 						break
 					}

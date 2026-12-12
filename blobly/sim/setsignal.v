@@ -210,8 +210,9 @@ fn phys_of(sig candb.Signal, raw f64) f64 {
 
 // set_signal holds `signal` of `node`'s `msg` on this channel at `value` from the next frame on,
 // until changed or cleared. Refused, with nothing stored: a channel nothing simulates on, a node
-// not simulated here, a message it does not send, a signal the message does not have, one its
-// protection overwrites or its payload does not hold, and a value the signal cannot carry.
+// not simulated here, a message it does not send or announces NM in the place of, a signal the
+// message does not have, one its protection overwrites or its payload does not hold, and a value
+// the signal cannot carry.
 pub fn (t FaultTarget) set_signal(node string, msg string, signal string, value f64) ! {
 	for sig in t.settable(node, msg, signal)! {
 		if why := encodable_refusal(sig, value) {
@@ -249,10 +250,14 @@ fn (t FaultTarget) sent_by(node string, msg string) ![]candb.Message {
 }
 
 // settable is `signal` in each of `node`'s messages named `msg` that has it, where a value set on
-// it reaches the wire: protection does not overwrite it and every payload holds it. Every one,
-// since a value set goes into each of those messages and must fit each layout.
+// it reaches the wire: the node's NM announcement does not go out in the message's place,
+// protection does not overwrite it and every payload holds it. Every one, since a value set goes
+// into each of those messages and must fit each layout.
 fn (t FaultTarget) settable(node string, msg string, signal string) ![]candb.Signal {
 	ms := t.sent_by(node, msg)!
+	if ms.any(t.announces_on(node, it)) {
+		return error('"${msg}" is the frame "${node}" announces NM on, sent as its NM PDU — a value set on it would change nothing')
+	}
 	prot := t.protection(node, msg)
 	if signal != '' && prot.any(it.counter == signal || it.crc == signal) {
 		return error('"${signal}" on "${msg}" is stamped by its E2E protection, which overwrites a value set on it')

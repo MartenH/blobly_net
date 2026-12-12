@@ -87,7 +87,8 @@ pub mut:
 	// attributed by its J1939 parameter group, the database spelling it at another source
 	// address: a simulated node sends it under the database's id, not this one
 	by_pgn bool
-	// what the simulation sends it on (candb.Message.cyclic_period): 0 for no cycle
+	// what the simulation sends it on (its cycle, or the NM cluster's for an NM message its
+	// sender announces): 0 for no cycle
 	cycle_ms  int
 	send_type string // the file's GenMsgSendType as spelled, '' for none
 	frames    u64
@@ -198,6 +199,13 @@ fn is_transport(id u32) bool {
 	return j1939.pgn(id) in [j1939.pgn_tp_cm, j1939.pgn_tp_dt]
 }
 
+// period_of is the period the simulation puts `msg` on the wire: the NM cluster's for a message
+// its sender announces (candb.Database.announce_period), else its own cycle.
+fn (m Meter) period_of(msg candb.Message) int {
+	nm := m.db.announce_period(msg)
+	return if nm > 0 { nm } else { msg.cyclic_period() }
+}
+
 // add takes the next frame of the bus, recorded at `t_s`.
 pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 	if m.frames == 0 {
@@ -271,7 +279,7 @@ fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
 	msg := m.message_of(f, dec) or { return t }
 	m.recorded[wire_key(msg.id, msg.ext)] = true
 	t.s.name = msg.name
-	t.s.cycle_ms = msg.cyclic_period()
+	t.s.cycle_ms = m.period_of(msg)
 	t.s.send_type = msg.send_type_name
 	windows, refused := sim.declared_set(msg)
 	for r in refused {
@@ -338,7 +346,7 @@ pub fn (m &Meter) done(bus string, name string, database string) BusReport {
 				name:     msg.name
 				senders:  senders
 				ours:     senders.any(it in m.under_test)
-				cycle_ms: msg.cyclic_period()
+				cycle_ms: m.period_of(msg)
 			}
 		}
 	}

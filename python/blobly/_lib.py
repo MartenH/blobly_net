@@ -476,7 +476,7 @@ class BbNmNode(ctypes.Structure):
 
 # enum bb_nm_state and enum bb_nm_source, as blobly/nm names them
 NM_STATES = {0: "asleep", 1: "awake", 2: "releasing"}
-NM_SOURCES = {0: "system.toml", 1: "ARXML", 2: "project", 3: "script"}
+NM_SOURCES = {0: "system.toml", 1: "ARXML", 2: "project", 3: "script", 4: "DBC"}
 
 
 # LIN (lin.py)

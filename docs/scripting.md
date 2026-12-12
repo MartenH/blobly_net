@@ -910,7 +910,8 @@ it, and the declared nodes that never report. Like J1939 it reads what the scrip
 reads (`bus.recv`, `run()`, `expect`, the waits below), so a frame is still consumed once and the
 script's own sends are never in it. A channel reads it from its first frame where its wire has an
 NM configuration, the panel's rule: the system model's bus named like a row on the wire, else the
-wire's ARXML NM-PDU frames, else a row's own `nm:`. A wire with none has no reading unless the
+wire's ARXML NM-PDU frames, else the NM messages its DBC marks, else a row's own `nm:`. A wire
+with none has no reading unless the
 script states a range. The reading sends nothing; `nm.release` and `nm.request` act on the row's
 simulated nodes, which announce in the run ([nm.md](nm.md#simulated-nodes-announce)).
 
@@ -1149,7 +1150,7 @@ Plus the full Lua 5.4 standard library (`string`, `table`, `math`, …).
 |---|---|
 | `sim.fault(channel, node, message, kind [, ms [, signal]])` | inject a fault into a simulated ECU's message — `drop`, `bad_crc`, `freeze_counter`, `out_of_range` (with `signal`), or `clear`; `ms` limits it in time. For `bad_crc` and `freeze_counter` the sixth argument names the E2E window (signal group) they act on, every window when omitted. A fault that cannot take effect (no such node, no protection field for `bad_crc`) is refused, not silently armed. See [simulation.md](simulation.md). |
 | `sim.clear_fault(channel, node, message)` | lift it |
-| `sim.set(channel, node, message, signal, value)` | hold one signal of a simulated ECU's message at a physical value from its next frame, until changed or cleared: the other signals, the cycle and the alive counter go on, and the checksum covers it; on an event or mixed message a set or clear that changes the raw value is a change send. Refused, nothing set: a node not simulated there, a message it does not send, a signal the message does not have, the E2E counter or checksum, a signal past the payload, a value past the signal's width (past its declared range is allowed). See [simulation.md](simulation.md#setting-a-signal). |
+| `sim.set(channel, node, message, signal, value)` | hold one signal of a simulated ECU's message at a physical value from its next frame, until changed or cleared: the other signals, the cycle and the alive counter go on, and the checksum covers it; on an event or mixed message a set or clear that changes the raw value is a change send. Refused, nothing set: a node not simulated there, a message it does not send or announces NM in the place of, a signal the message does not have, the E2E counter or checksum, a signal past the payload, a value past the signal's width (past its declared range is allowed). See [simulation.md](simulation.md#setting-a-signal). |
 | `sim.clear(channel, node, message [, signal])` | let go of it (no signal: every signal of the message), back to the project's source; `sim.clear_signals()` lets go of every one. A start clears them too |
 | `sim.wait_ready([timeout_ms])` | wait (5000 ms when omitted, -1 for ever, cut to `--timeout`) until none of the run's loops that open a bus is still opening — each row's simulated nodes, UDS nodes, the default UDS server, each cyclic generator (up once the bus took its first frame); raises naming each one that failed or is still opening. A generator that opens at its first fire is not waited for. In the GUI it returns at once. |
 | `doip.discover(channel)` | one identification request to the channel's configured endpoint |

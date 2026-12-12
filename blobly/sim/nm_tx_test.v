@@ -41,6 +41,27 @@ fn test_an_announcing_node_sends_its_pdu_on_the_cycle() {
 	assert nm_frames_at(mut e, 850).len == 1
 }
 
+// the announcement goes out as the database's message of that frame would: classic where the
+// file says so, whatever the row
+fn test_an_announcement_takes_the_format_its_message_declares() {
+	mut e := nm_engine()
+	e.ecus[0].messages = [
+		SimMessage{
+			msg: candb.Message{
+				name:   'NM_Body'
+				id:     0x511
+				dlc:    8
+				format: .classic
+			}
+		},
+	]
+	f := nm_frames_at(mut e, 0)[0]
+	assert f.format_stated && !f.fd
+	// a message that states none leaves it to the row
+	e.ecus[0].messages[0].msg.format = .unstated
+	assert !nm_frames_at(mut e, 200)[0].format_stated
+}
+
 fn test_a_loop_wakes_for_the_next_announcement_and_not_for_a_released_one() {
 	mut e := nm_engine()
 	assert nm_frames_at(mut e, 0).len == 1
@@ -290,6 +311,33 @@ fn test_a_fault_other_than_drop_on_the_announced_message_is_refused() {
 		return
 	}
 	assert false, 'out_of_range on the announced frame was armed'
+}
+
+// a value set on the announced frame would never reach the wire, so it is refused
+fn test_a_value_set_on_the_announced_frame_is_refused() {
+	t := FaultTarget{
+		channel: 'CAN1'
+		iface:   'inproc:NMSET'
+		db:      candb.parse_dbc('BU_: Body\nBO_ 1297 NM_Body: 8 Body\n SG_ Level : 8|8@1+ (1,0) [0|100] "" Vector__XXX\nBO_ 256 State: 1 Body\n SG_ On : 0|1@1+ (1,0) [0|1] "" Vector__XXX\n')!
+		nodes:   [project.NodeCfg{
+			name: 'Body'
+			nm:   project.NodeNm{
+				id:  0x511
+				nid: 0x11
+			}
+		}]
+		nm:      nm.Config{
+			lo:       0x500
+			hi:       0x53F
+			cycle_ms: 100
+		}
+	}
+	t.set_signal('Body', 'State', 'On', 1)!
+	t.set_signal('Body', 'NM_Body', 'Level', 5) or {
+		assert err.msg() == '"NM_Body" is the frame "Body" announces NM on, sent as its NM PDU — a value set on it would change nothing'
+		return
+	}
+	assert false, 'a value was set on the announced frame'
 }
 
 // what the Simulation panel offers on the announced frame is drop alone, the rule arm refuses by;

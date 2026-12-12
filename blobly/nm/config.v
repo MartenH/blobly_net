@@ -21,6 +21,7 @@ pub const arxml_timeout_ms = 2000
 pub enum Source {
 	system  // the system model (system.toml): range, timeout and node names
 	arxml   // the wire's ARXML NM-PDU frames: their ids, and their senders' names
+	dbc     // the wire's DBC NM attributes: its NM messages, their senders and node identifiers
 	project // the channel's own `nm:` setting: a range and a timeout, no names
 	script  // a range and a timeout a script gave (explicit), no names
 }
@@ -29,6 +30,7 @@ pub fn (s Source) str() string {
 	return match s {
 		.system { 'system.toml' }
 		.arxml { 'ARXML' }
+		.dbc { 'DBC' }
 		.project { 'project' }
 		.script { 'script' }
 	}
@@ -45,7 +47,7 @@ pub:
 }
 
 // Config is one wire's NM cluster: which frames are NM — the inclusive id range of one frame
-// kind, or the exact frames an ARXML names — the timeout past which a node or the bus has
+// kind, or the exact frames a database names — the timeout past which a node or the bus has
 // stopped asking, and who is declared on it.
 pub struct Config {
 pub:
@@ -60,9 +62,10 @@ pub:
 	source          Source
 	origin          string // what it was read from, for the panel: `system.toml bus body`
 	declared        []Declared
-	// the cycle the simulated nodes announce on (announce.v): the system bus's msg_cycle_ms, else
-	// a row's nm: cycle_ms, else for a system bus default_cycle_ms; 0 for an ARXML or a row's
-	// own range with no cycle stated, and then nothing announces
+	// the cycle the simulated nodes announce on (announce.v): the system bus's msg_cycle_ms or
+	// the DBC's NmAsrCanMsgCycleTime, else a row's nm: cycle_ms, else for a system bus
+	// default_cycle_ms; 0 for a database or a row's own range with no cycle stated, and then
+	// nothing announces
 	cycle_ms int
 }
 
@@ -151,10 +154,11 @@ fn extended_range(hi u32) bool {
 // configure is the ONE rule for a wire's NM configuration. `rows` are the CAN rows on the wire,
 // `dbs` the databases loaded for it, `sys` the system model (empty when there is none). First
 // the system model, through a bus with an NM range named like one of the rows; else the
-// databases' ARXML NM-PDU frames; else the first row's own `nm:` range. With none, the wire has
-// no NM reading: nothing guesses that a frame is NM. The cycle is the system bus's msg_cycle_ms,
-// else the first row's `nm:` cycle_ms (a row may state the cycle alone, for a cluster the system
-// model or an ARXML gives), else for a system bus blobly_emb's default (default_cycle_ms).
+// databases' ARXML NM-PDU frames; else the NM messages their DBC attributes mark; else the first
+// row's own `nm:` range. With none, the wire has no NM reading: nothing guesses that a frame is
+// NM. The cycle is the system bus's msg_cycle_ms or the DBC's own, else the first row's `nm:`
+// cycle_ms (a row may state the cycle alone, for a cluster the system model or a database
+// gives), else for a system bus blobly_emb's default (default_cycle_ms).
 pub fn configure(sys &sysview.System, rows []project.Channel, dbs []candb.Database) ?Config {
 	mut row_cycle := 0
 	for r in rows {
@@ -181,6 +185,12 @@ pub fn configure(sys &sysview.System, rows []project.Channel, dbs []candb.Databa
 		return Config{
 			...c
 			cycle_ms: row_cycle
+		}
+	}
+	if c := from_dbc(dbs) {
+		return Config{
+			...c
+			cycle_ms: if c.cycle_ms > 0 { c.cycle_ms } else { row_cycle }
 		}
 	}
 	for r in rows {
@@ -295,5 +305,71 @@ fn from_arxml(dbs []candb.Database) ?Config {
 		source:          .arxml
 		origin:          origin
 		declared:        decl
+	}
+}
+
+// from_dbc reads the NM cluster the wire's DBCs state through Vector's AUTOSAR NM attributes
+// (candb.DbcNm): each message marked NmAsrMessage is one of the cluster's NM frames — exactly
+// those, as for an ARXML — read from its first byte to the length the file gives it, and it
+// declares its sender with that node's NmAsrNodeIdentifier where the file states one. The cycle
+// and the timeout are those of the first file with NM messages that states them; with no timeout
+// stated, the ARXML one.
+fn from_dbc(dbs []candb.Database) ?Config {
+	mut frames := map[u64]PduAt{}
+	mut decl := []Declared{}
+	mut lo := u32(0xFFFFFFFF)
+	mut hi := u32(0)
+	mut cycle := 0
+	mut timeout := 0
+	for db in dbs {
+		if !db.messages.any(it.nm) {
+			continue
+		}
+		if cycle == 0 {
+			cycle = db.nm.cycle_ms
+		}
+		if timeout == 0 {
+			timeout = db.nm.timeout_ms
+		}
+		for m in db.messages {
+			k := frame_key(m.id, m.ext)
+			if !m.nm || k in frames {
+				continue
+			}
+			frames[k] = PduAt{
+				len:   m.dlc
+				frame: m.dlc
+			}
+			if m.id < lo {
+				lo = m.id
+			}
+			if m.id > hi {
+				hi = m.id
+			}
+			senders := m.senders()
+			if senders.len > 0 {
+				decl << Declared{
+					name: senders[0]
+					nid:  db.nm.nids[senders[0]] or { -1 }
+					id:   i64(m.id)
+					ext:  m.ext
+				}
+			}
+		}
+	}
+	if frames.len == 0 {
+		return none
+	}
+	return Config{
+		lo:              lo
+		hi:              hi
+		ext:             frames.keys().all(it >> 32 != 0)
+		frames:          frames
+		timeout_ms:      if timeout > 0 { timeout } else { arxml_timeout_ms }
+		timeout_default: timeout <= 0
+		source:          .dbc
+		origin:          'DBC NM attributes'
+		declared:        decl
+		cycle_ms:        cycle
 	}
 }

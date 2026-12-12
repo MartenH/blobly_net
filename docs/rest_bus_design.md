@@ -117,7 +117,10 @@ and need extracting again.
      message-level type is sent as its signals say, and only a signal that declares it triggers a
      send.
    - NM from the database's NM attributes, as one more source of a wire's NM configuration, so
-     the simulated nodes announce with nothing in the project.
+     the simulated nodes announce with nothing in the project. *Built:* a DBC's `NmAsrMessage`,
+     `NmAsrNodeIdentifier`, `NmAsrCanMsgCycleTime` and `NmAsrTimeoutTime`
+     ([nm.md](nm.md#where-the-nm-configuration-comes-from)); the coverage report holds an NM
+     message to the cycle its sender announces on.
    - `under_test:`, and the dialog's first form: databases and the ECU in, a project out.
 2. **The profile.** The extract, learned cycles and steady values, the `learned:` key, and the
    recording in the dialog. A protected window whose recorded bytes never change — its counter

@@ -38,6 +38,9 @@ pub mut:
 	// the fill a row states (`fill:`), which replaces each message's own (filled); none where the
 	// row states none
 	fill ?u8
+	// the NM cluster a DBC states through Vector's AUTOSAR NM attributes (dbc_nm.v); its frames
+	// are the messages marked Message.nm. The file's own: a merge (merge_dbs) carries none
+	nm DbcNm
 	// every other record the reader does not take, by kind with its count (`SIG_VALTYPE_ × 3`,
 	// `attribute "GenSigSendType" × 40`), in file order; said by open_database and save_drops
 	unread []string
@@ -406,6 +409,12 @@ pub fn (db Database) messages_from(node string) []Message {
 // a node means.
 pub fn (mut db Database) remove_node(name string) {
 	db.nodes = db.nodes.filter(it != name)
+	if name in db.nm.nids {
+		// replaced, not written in place: a copy of the database shares the map
+		mut nids := db.nm.nids.clone()
+		nids.delete(name)
+		db.nm.nids = nids.move()
+	}
 	for mut m in db.messages {
 		if m.sender == name {
 			m.sender = ''
@@ -472,6 +481,7 @@ mut:
 	// the E2EDataLength each signal states, as written: what a declaration naming no signals is
 	// held to (e2e_places.v)
 	e2e_bits map[string]string
+	nm       bool
 	groups   []SignalGroup
 	sigs     []SigBuilder
 }
@@ -502,6 +512,7 @@ pub fn parse_dbc(text string) !Database {
 	mut e2e_defaults := []string{}
 	mut places := E2ePlaces{}
 	mut send := SendAttrs{} // the send attributes and start values, resolved after the loop
+	mut nm_attrs := NmAttrs{} // the NM attributes, likewise
 	mut e2e_unread := []string{}
 	mut unread := Unread{}
 
@@ -530,7 +541,7 @@ pub fn parse_dbc(text string) !Database {
 		} else if line.starts_with('BU_:') {
 			// BU_: NodeA NodeB …  — the declared ECU nodes
 			nodes = line[4..].fields()
-		} else if send.take(line) {
+		} else if send.take(line) || nm_attrs.take(line) {
 			// read below, once every message, signal and enum is known
 		} else if line.starts_with('BA_ "GenMsgCycleTime"') {
 			apply_cycle_time(mut msgs, by_id, line)
@@ -608,7 +619,9 @@ pub fn parse_dbc(text string) !Database {
 		}
 	}
 
-	read_notes := send.resolve(mut msgs, by_id)
+	mut read_notes := send.resolve(mut msgs, by_id)
+	nm, nm_notes := nm_attrs.resolve(mut msgs, by_id)
+	read_notes << nm_notes
 
 	// emit immutable model
 	mut out := []Message{cap: msgs.len}
@@ -657,6 +670,7 @@ pub fn parse_dbc(text string) !Database {
 			e2e:     mb.e2e.clone()
 			signals: sigs
 			groups:  mb.groups.clone()
+			nm:      mb.nm
 		}
 		out[out.len - 1].place_e2e(mut places, mb.e2e_bits)
 	}
@@ -667,6 +681,7 @@ pub fn parse_dbc(text string) !Database {
 		read_notes: read_notes
 		e2e_unread: e2e_unread
 		e2e_placed: places.placed
+		nm:         nm
 		unread:     unread.lines()
 	}
 }

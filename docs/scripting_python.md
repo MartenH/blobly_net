@@ -921,8 +921,8 @@ keeps the network awake, who woke it, and the declared nodes that never report. 
 frames the channel's own handle reads — by `recv`, `expect`, the event loop or its own waits — so a
 frame is still consumed once, and what the channel sends is never in it. With no arguments it is
 configured as the panel is, per wire: the system model's bus named like a row on the wire (its
-range, timeout and node names), else the wire's ARXML NM-PDU frames, else a row's own `nm:`; a
-wire with none raises `blobly.Refused`, since nothing guesses a frame is NM. `ch.nm(lo, hi, *,
+range, timeout and node names), else the wire's ARXML NM-PDU frames, else the NM messages its DBC
+marks (`NmAsrMessage`), else a row's own `nm:`; a wire with none raises `blobly.Refused`, since nothing guesses a frame is NM. `ch.nm(lo, hi, *,
 ext=False, timeout_ms=300)` reads the range the script states instead (29-bit where `hi` is past
 0x7FF, or with `ext`), naming no node, as a new reading. The reading sends nothing.
 
@@ -973,7 +973,7 @@ with blobly.Project("projects/nm-demo/nm-demo.blobnet") as net:
   `woken_by`, `woken_active` and `woken_ms` (the frame that ended the last silence; the first
   frame heard counts only if it says active wake-up); `repeat_requested_by`; `nodes`; `missing`
   and `unknown` (names); `heard` and `last_heard_ms`; `frames`, `malformed`, `last_error` and
-  `dropped`; `timeout_ms` and `timeout_default`; `source` (`"system.toml"`, `"ARXML"`,
+  `dropped`; `timeout_ms` and `timeout_default`; `source` (`"system.toml"`, `"ARXML"`, `"DBC"`,
   `"project"` or `"script"`), `origin` and `cluster` (its frames in words); `t_ms`; and
   `node(name)`.
 - An **`NmNode`** has `name` (its declaration's, else `"NID 0x13"`), `nid`, `can_id`, `ext`,
@@ -1214,8 +1214,8 @@ the same rule in the engine. [rest_bus.md](rest_bus.md) is the guided path to a 
   the message), which goes out from the project's source again; `net.clear_signals()` lets go of
   every one. A start clears them too; `clear_faults()` leaves them.
 - **A value that could not reach the wire is refused**, with `blobly.SignalRefused` saying why: a
-  DoIP or SOME/IP channel, a node not simulated on that channel, a message the node does not send,
-  a signal the message does not have, the E2E counter or checksum (protection overwrites it), a
+  DoIP or SOME/IP channel, a node not simulated on that channel, a message the node does not send
+  or announces NM in the place of, a signal the message does not have, the E2E counter or checksum (protection overwrites it), a
   signal past the payload, a value past what the signal's width holds. A value past the signal's
   declared range is not refused: a test sends one on purpose. A value that is not a number is a
   `TypeError`; the project must be started (`BloblyError`, code -3, otherwise).

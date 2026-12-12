@@ -42,7 +42,7 @@ One section per bus, headed by:
   awake before listening began;
 - who asks for a repeat, and how long since the last NM frame.
 
-Then a table, one row per node: its name (from the system model or the ARXML, else `NID 0x13`),
+Then a table, one row per node: its name (from the system model or a database, else `NID 0x13`),
 its NM id, when it was last heard (dim once past the timeout), its cadence (the mean interval,
 leaving out a gap longer than the timeout, which is the network asleep, not the node's cycle,
 and the last interval), its frame count, its control bits in words (wants network / ready to
@@ -54,7 +54,7 @@ while it is silent. A node keeps its state for the timeout after its last frame.
 - **unknown**: a reporter the configuration does not declare. A declaration states a NID, a
   CAN id or both, and a reporter must match every one it states, so a node announcing on
   another node's id or with another node's NID is unknown. Only a configuration that declares
-  members (a system model or an ARXML naming its senders) makes anyone unknown.
+  members (a system model, or a database naming its senders) makes anyone unknown.
 
 The trackers start over at every Start. A replayed recording reads like live traffic, since its
 frames are on the wire, except on PCAN, which does not echo this process's own sends: there the
@@ -76,8 +76,14 @@ Per bus, the first of these that has one:
    beside others. Exactly those frames are NM, of either kind, never the ids between them,
    each read from the byte the NM-PDU starts at to its declared length, so padding after it is
    never read as a PN mask. A frame whose sender the file names declares that ECU on it.
-3. **The channel's own setting** in the project, which gives a range and a timeout and no
-   names. It comes last, so a system model or an ARXML for the same bus replaces it (the
+3. **The DBC** loaded for the channel, where it marks its NM messages with Vector's AUTOSAR
+   NM attributes ([dbc_attributes.md](dbc_attributes.md#read-not-ours)): every message whose
+   `NmAsrMessage` says yes is an NM frame, exactly those, read from its first byte to the
+   length the file gives it. Its sender is declared on it, with the node's
+   `NmAsrNodeIdentifier` as its NID where the file states one. The timeout is the network's
+   `NmAsrTimeoutTime`.
+4. **The channel's own setting** in the project, which gives a range and a timeout and no
+   names. It comes last, so a system model or a database for the same bus replaces it (the
    header names the source):
 
    ```yaml
@@ -93,7 +99,7 @@ Per bus, the first of these that has one:
 A bus with none of these has no NM reading. Nothing guesses that a frame is NM from its id or its
 bytes. A range above 0x7FF is read as 29-bit frames. A system model without a stated timeout
 gets 300 ms. An ARXML cluster gets 2 s, since the system description does not carry CanNm's
-timeout. The header says when the timeout is a default.
+timeout, and so does a DBC that states none. The header says when the timeout is a default.
 
 While stopped, the open panel follows the configuration once a second, so a `system.toml`
 loaded in the System panel (View ▸ blobly_emb panels) shows its declared nodes, all missing, before anything is heard.
@@ -105,13 +111,17 @@ A node the row simulates (`simulate:` or `simulation:`) sends its NM PDU every c
 is up, in the GUI and headless alike, so a rest bus keeps an ECU under test awake without a
 hand-written cyclic frame. The PDU is the node's NID and a control bit vector of 0x00 (the network
 requested, nothing else said), in an 8-byte frame (the one blobly_emb's `comm/nm` sends and the
-shortest it reads), zeros elsewhere; an ARXML NM-PDU sits at its byte, as long as the file says.
+shortest it reads), zeros elsewhere; an ARXML NM-PDU sits at its byte, as long as the file says,
+and a DBC's NM message is as long as the file makes it (one byte is the NID alone). Where the
+node's database has a message on that id, the announcement goes out in the frame format the
+database states for it, as that message would.
 
 - **Its id and NID** come from the cluster's declaration of that node: the system model (a node on
-  the bus with an `nm` offset announces on `lo + offset` with the offset as its NID), or the ARXML
-  (the NM frame whose sender is the node, which gives the id and not the NID). What the declaration
-  does not state comes from the node's own entry, which is also the whole of it on a cluster that
-  declares nobody (a row's own range):
+  the bus with an `nm` offset announces on `lo + offset` with the offset as its NID), the ARXML
+  (the NM frame whose sender is the node, which gives the id and not the NID), or the DBC (the NM
+  message the node sends, and its `NmAsrNodeIdentifier`). What the declaration does not state
+  comes from the node's own entry, which is also the whole of it on a cluster that declares
+  nobody (a row's own range):
 
   ```yaml
   channels:
@@ -126,11 +136,15 @@ shortest it reads), zeros elsewhere; an ARXML NM-PDU sits at its byte, as long a
   An id above 0x7FF is a 29-bit frame; `ext: true` says so below it. An id that is not one of the
   cluster's NM frames announces nothing, since nothing would read it.
 - **The cycle** is the system model's bus `msg_cycle_ms` (blobly_emb's key, `nm = { peers = [lo,
-  hi], timeout_ms = 300, msg_cycle_ms = 100 }`), else a row's `nm:` `cycle_ms`, else for a system
-  model's cluster blobly_emb's default, 100 ms (the cycle a node generated from that model takes).
-  A row may state the cycle alone, `nm: { cycle_ms: 200 }`, for a cluster a system model or an
-  ARXML gives. On an ARXML's cluster or a row's own range with no cycle stated, nothing announces:
-  the run says which members would have.
+  hi], timeout_ms = 300, msg_cycle_ms = 100 }`) or the DBC's `NmAsrCanMsgCycleTime`, else a row's
+  `nm:` `cycle_ms`, else for a system model's cluster blobly_emb's default, 100 ms (the cycle a
+  node generated from that model takes). A row may state the cycle alone, `nm: { cycle_ms: 200 }`,
+  for a cluster a system model or a database gives. On an ARXML's cluster, a DBC's that states no
+  cycle or a row's own range with no cycle stated, nothing announces: the run says which members
+  would have.
+
+So a DBC that carries the four attributes needs nothing in the project: the nodes a row simulates
+announce as the file says (`projects/nm-demo/nm-dbc.blobnet`).
 
 At Start the Log (headless: stdout) names each node announcing, its id, NID and cycle, and says why
 a node meant to announce does not. Both keys need schema v13: an older build refuses a range-less

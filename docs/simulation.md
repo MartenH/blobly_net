@@ -190,8 +190,11 @@ control bit vector of 0x00 — on the cluster's cycle while the run is up, whate
 about its NM message's cycle time (CanNm takes the cycle from the NM configuration, so an NM
 message usually carries none): a DBC message on the id the node announces on is not sent
 cyclically beside the announcement, so a release silences that id. Its id and NID come from the cluster's declaration of it (the
-system model, an ARXML), else from its own entry; the cycle from the system bus's `msg_cycle_ms`,
-else the row's `nm:` `cycle_ms`, else blobly_emb's 100 ms for a system model's cluster:
+system model, an ARXML, a DBC's NM attributes), else from its own entry; the cycle from the system
+bus's `msg_cycle_ms` or the DBC's `NmAsrCanMsgCycleTime`, else the row's `nm:` `cycle_ms`, else
+blobly_emb's 100 ms for a system model's cluster. A DBC that marks its NM messages
+(`NmAsrMessage`), gives its nodes their `NmAsrNodeIdentifier` and states the cycle needs nothing
+in the project ([nm.md](nm.md#where-the-nm-configuration-comes-from)); otherwise:
 
 ```yaml
     nm: { lo: 0x500, hi: 0x53F, timeout_ms: 2000, cycle_ms: 200 }
@@ -200,10 +203,11 @@ else the row's `nm:` `cycle_ms`, else blobly_emb's 100 ms for a system model's c
         nm: { id: 0x511, nid: 0x11 }
 ```
 
-On an ARXML's cluster or a row's own range, no cycle stated is no announcements. A script releases the network for the row's simulated nodes
+On an ARXML's cluster, a DBC's or a row's own range, no cycle stated is no announcements. A script releases the network for the row's simulated nodes
 (Python `ch.nm().release()`, Lua `nm.release(ch)`), which then fall silent, and requests it again.
 A `drop` fault on the DBC message of the announced id drops the announcement; any other fault
-there is refused, since the announcement goes out in that message's place. An ARXML frame keeps
+there is refused, and so is a value set on one of its signals, since the announcement goes out
+in that message's place. An ARXML frame keeps
 its `FRAME-LENGTH`, the PDU placed at its byte.
 [nm.md](nm.md#simulated-nodes-announce) has the rules.
 

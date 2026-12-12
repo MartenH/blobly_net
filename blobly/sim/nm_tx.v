@@ -6,6 +6,7 @@ module sim
 import sync
 import blobly.candb
 import blobly.nm
+import blobly.project
 import blobly.transport
 
 // NmTx is one node's announcement in the engine: its PDU, when it is next due, and whether the
@@ -51,6 +52,18 @@ fn (ecu SimEcu) announces(id u32, ext bool) bool {
 	return false
 }
 
+// announcement_frame is the announcement as the ECU sends it: in the format its database states
+// for the message of that frame (project.declared_format), as that message would go out.
+fn (ecu SimEcu) announcement_frame(t NmTx) transport.CanFrame {
+	f := t.frame()
+	for m in ecu.messages {
+		if m.msg.id == t.ann.id && m.msg.ext == t.ann.ext {
+			return project.declared_format(m.msg).stamp(f) or { f }
+		}
+	}
+	return f
+}
+
 // announcement_dropped: a drop fault is armed on the ECU's database message of the announced frame,
 // which the announcement goes out in place of, so the announcement is what the drop holds back.
 fn (ecu SimEcu) announcement_dropped(t NmTx) bool {
@@ -77,7 +90,7 @@ fn (mut e Engine) step_nm(now_ms f64, send fn (f transport.CanFrame) bool) {
 				continue
 			}
 			if !e.ecus[i].announcement_dropped(*t) {
-				send(t.frame())
+				send(e.ecus[i].announcement_frame(*t))
 			}
 			t.next_ms += f64(t.ann.cycle_ms)
 			if t.next_ms <= now_ms {
@@ -146,14 +159,16 @@ pub fn announced_frame(anns []nm.Announce, node string, msg candb.Message) bool 
 	return anns.any(it.node == node && it.id == msg.id && it.ext == msg.ext)
 }
 
+// announces_on: `msg` is the frame `node` announces NM on, on this row's wire.
+fn (t FaultTarget) announces_on(node string, msg candb.Message) bool {
+	anns, _ := nm.announcements(t.nm, t.nodes)
+	return announced_frame(anns, node, msg)
+}
+
 // announced_refusal refuses a fault `kind` other than drop on `msg`, a frame `node` announces NM
 // on.
 fn (t FaultTarget) announced_refusal(node string, msg candb.Message, kind FaultKind) ! {
-	if kind == .drop {
-		return
-	}
-	anns, _ := nm.announcements(t.nm, t.nodes)
-	if announced_frame(anns, node, msg) {
+	if kind != .drop && t.announces_on(node, msg) {
 		return error('"${msg.name}" is the frame "${node}" announces NM on, sent as its NM PDU — only drop applies to it')
 	}
 }

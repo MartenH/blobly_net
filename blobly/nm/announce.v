@@ -16,10 +16,11 @@ pub:
 }
 
 // payload is the frame's bytes: the PDU at its byte — the NID, then a control bit vector of 0x00
-// (the network requested, nothing else said) — zeros elsewhere. As long as the ARXML's frame where
-// it states one (FRAME-LENGTH), else to the end of its PDU where it states that, else 8 bytes (the
-// frame blobly_emb's comm/nm sends and the shortest it reads), or to the control bit vector's byte
-// where the PDU starts too late for that.
+// (the network requested, nothing else said) — zeros elsewhere. As long as the database's frame
+// where it states one (an ARXML's FRAME-LENGTH, a DBC NM message's length: one byte is the NID
+// alone), else to the end of its PDU where it states that, else 8 bytes (the frame blobly_emb's
+// comm/nm sends and the shortest it reads), or to the control bit vector's byte where the PDU
+// starts too late for that.
 pub fn (a Announce) payload() []u8 {
 	n := if a.at.frame > a.at.byte {
 		a.at.frame
@@ -38,8 +39,9 @@ pub fn (a Announce) payload() []u8 {
 // announcements is which of a row's simulated `nodes` announce on the wire's NM cluster `cfg`,
 // and the notes saying why one that looks meant to announce does not. A node announces when the
 // cluster states a cycle and gives it an id and a NID: the cluster's declaration of it (the
-// system model, the ARXML) where there is one, else its own `nm:` entry, field by field. An id
-// that is not one of the cluster's NM frames announces nothing, since nothing would read it.
+// system model, the ARXML, the DBC) where there is one, else its own `nm:` entry, field by
+// field. An id that is not one of the cluster's NM frames announces nothing, since nothing
+// would read it.
 pub fn announcements(cfg ?Config, nodes []project.NodeCfg) ([]Announce, []string) {
 	mut out := []Announce{}
 	mut notes := []string{}
