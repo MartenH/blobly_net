@@ -4,7 +4,8 @@
 # and `learned:` naming a file beside the project that holds what a recording of the real bus
 # showed and the database does not state: LaneHeader's cycle (the database gives it none, so
 # without the file Camera would never send it) and the values its signals held.
-# docs/rest_bus.md says how the file is written and what it changes.
+# docs/rest_bus.md says what the file changes. It is what `restbus --create` wrote from the
+# recording beside it (restbus-learned/drive.log, four seconds of the bus), which a run never opens.
 #
 # tests/rest_bus_learned.lua runs against it.
 project:

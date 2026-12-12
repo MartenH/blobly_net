@@ -37,6 +37,13 @@
 // --name names the project, --force overwrites an existing file; the buses are the project's
 // rows in the order given. The rule is blobly/restbus's `create`, which Python calls too.
 //
+// AND WHAT A RECORDING TEACHES IT — with --source, each bus is read from the recorded bus its
+// databases define the ids of (or the one --recorded <bus>=<recorded bus> names), and what the
+// databases do not state — a cycle, a signal's usual value — is written beside the project, a
+// file per bus the row names as `learned:`:
+//
+//   restbus --create bench.blobnet --exclude SUT_ECU --dbc com/CAN01.dbc --source capture.mf4
+//
 //   --list                 show the recording's buses and stop
 //   --dry-run              do the subtraction and report it, transmit nothing
 //   --speed 1.0            playback rate; --loop to repeat
@@ -74,6 +81,7 @@ struct Opts {
 	buses         []restbus.BusPlan // --create: a bus per --dbc and per --map, in the order given
 	name          string   // --name: the created project's name
 	force         bool     // --force: overwrite the file --create names
+	recorded      []string // --create: raw --recorded values, <bus>=<recorded bus>
 }
 
 fn main() {
@@ -606,10 +614,23 @@ fn hex_ids(ids []string) string {
 
 // run_create writes the project of a rest bus: one bus per --dbc and per --map.
 fn run_create(o Opts) {
+	mut buses := o.buses.clone()
+	for r in o.recorded {
+		name, bus := r.split_once('=') or {
+			eprintln('restbus: --recorded takes <bus>=<recorded bus> — got "${r}"')
+			exit(2)
+		}
+		at := restbus.bus_named(buses, name.trim_space()) or {
+			eprintln('restbus: --recorded ${r}: ${err.msg()}')
+			exit(2)
+		}
+		buses[at].recorded = bus.trim_space()
+	}
 	plan := restbus.Plan{
 		name:       o.name
 		under_test: o.exclude
-		buses:      o.buses
+		buses:      buses
+		recording:  o.source
 	}
 	c := restbus.create_file(o.create, plan, o.force) or {
 		eprintln('restbus: ${err}')
@@ -640,6 +661,7 @@ fn parse_args() !Opts {
 	mut buses := []restbus.BusPlan{}
 	mut name := ''
 	mut force := false
+	mut recorded := []string{}
 	mut i := 1
 	for i < os.args.len {
 		a := os.args[i]
@@ -696,6 +718,7 @@ fn parse_args() !Opts {
 					}
 					'--create' { create = v }
 					'--name' { name = v }
+					'--recorded' { recorded << v }
 					else { return error('unknown argument ${a}') }
 				}
 
@@ -711,20 +734,22 @@ fn parse_args() !Opts {
 				return error('--map takes <name>,<interface>,<dbc> — got "${m}"')
 			}
 		}
-		if source != '' || list || dry || loop || !replay_unattr || bus != '' || iface != ''
-			|| speed != 1.0 || coverage || detail {
-			return error('--create takes --exclude, --dbc, --map, --name and --force only')
+		if list || dry || loop || !replay_unattr || bus != '' || iface != '' || speed != 1.0
+			|| coverage || detail {
+			return error('--create takes --exclude, --dbc, --map, --name, --force, --source and --recorded only')
 		}
 		return Opts{
-			create:  create
-			name:    name
-			force:   force
-			exclude: exclude
-			buses:   buses
+			create:   create
+			name:     name
+			force:    force
+			exclude:  exclude
+			buses:    buses
+			source:   source
+			recorded: recorded
 		}
 	}
-	if name != '' || force {
-		return error('--name and --force go with --create')
+	if name != '' || force || recorded.len > 0 {
+		return error('--name, --force and --recorded go with --create')
 	}
 	if source == '' {
 		return error('--source is required')

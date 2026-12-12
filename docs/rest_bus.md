@@ -241,6 +241,8 @@ cabin: its databases state no baudrate; set to 500000
 - **Refused, with nothing written:** a database that does not load, an ECU under test no
   database names (the nodes they name are listed, so a misspelt name is caught here and not on
   the bench), two buses on one wire, and a file that already exists unless `overwrite=True`.
+- **With a recording** (`recording=`), each bus also learns what its database does not state:
+  [written from a recording](#written-from-a-recording).
 - **The notes are worth reading.** They carry per bus which nodes a run will simulate, then a bus
   whose files state no rate or different ones (the first is used), then what the reader said
   about the databases. An ECU under test that only receives on these buses leaves nothing out, which is a
@@ -552,7 +554,10 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
   announce. That is the recorded cycle when the typical recorded gap lies within a fifth of it.
   A message the database gives no cycle — none stated, or a send type that is not cyclic — is
   never sent on its own; the recording says whether it came on a period all the same (eight gaps
-  in ten within a quarter of the typical one) or not.
+  in ten within a quarter of the typical one, and at that gap for at least half of the bus's
+  recording) or not. A burst now and then — a list's pages back to back, a message repeated
+  while something is active — is not periodic: sent on its gap throughout, it would be many
+  times the traffic recorded.
 - **Protection.** Each E2E window a database declares is read against the recorded frames: the
   checksum computed again, the counter followed. A window reads as declared when no more than
   one frame in a hundred disagrees. A declaration that cannot be applied leaves its message
@@ -633,9 +638,73 @@ the project for either, and for a key the file carries that is not read. The fil
 project with the key declares `version: 16`; an older build would drop it on its next Save. The Configuration panel shows the row's file; the File tab is where it is named.
 
 [`projects/restbus-learned.blobnet`](../projects/restbus-learned.blobnet) is the example, run by
-[`tests/rest_bus_learned.lua`](../tests/rest_bus_learned.lua). The file is written by hand so far.
-Reading it out of a recording is the next step of [the plan](rest_bus_design.md#phases), and the
-coverage report above still measures the databases alone.
+[`tests/rest_bus_learned.lua`](../tests/rest_bus_learned.lua).
+
+### Written from a recording
+
+Nobody types that file. Creating the rest bus ([above](#or-have-the-project-written)) with a
+recording of the real network writes one per bus:
+
+```python
+import os
+import tempfile
+
+import blobly
+
+path = os.path.join(tempfile.mkdtemp(), "bench.blobnet")
+notes = blobly.restbus.create(
+    path, under_test="Body", buses={"cabin": "dbc/restbus_learned.dbc"},
+    recording="projects/restbus-learned/drive.log")
+print("\n".join(notes))
+```
+
+```text
+cabin on inproc:cabin (500000): simulates Camera, Door; Body left out
+cabin: learned from recorded bus can1 (3.9 s, 160 frames): 1 cycle its databases do not state, 3 signal values, in bench/cabin.yaml
+cabin: its databases state no baudrate; set to 500000
+```
+
+From a source checkout
+([source checkout only](building.md#command-line-tools-source-checkout-only)), `--source` on the
+same command:
+
+```sh
+restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
+    --source projects/restbus-learned/drive.log
+```
+
+- **Which recorded bus.** Each bus is read from the recorded bus whose ids its databases define,
+  as the coverage report matches them. Name it where that is not the one you mean:
+  `recorded={"cabin": "can1"}`, `--recorded cabin=can1`. Where several recorded buses read
+  through one bus's databases, the one with the most frames is learned from and the others are
+  said; a recorded bus no database reads is said too.
+- **A cycle** is learned for a message the database gives none and that came periodically, as
+  the coverage report reads it, and for one whose recorded cycle lies more than a fifth from the
+  database's. It is written to the
+  millisecond, or as the round number it lies within a hundredth of: a message recorded every
+  1002 ms is sent every 1000.
+- **A value** is learned for each signal of another node's message, where it is not the
+  database's start value: the value it held most, for a signal that held a few (up to
+  sixteen); for one that moved, one from the middle of where it was (its median, to a
+  sixty-fourth of the signal's range). A multiplexor or a signal with named values that held
+  more than sixteen learns none, since the middle of names is no name.
+- **Not learned:** the messages of the ECU under test; a declared E2E counter and checksum, which
+  the simulated node stamps live; the frame a node announces network management on. A message
+  that came on no cycle is not sent by the result, and the note counts those
+  (`...; 5 messages of other nodes came on no cycle and are not sent`): sending them as recorded
+  is the next step of [the plan](rest_bus_design.md#phases), and until then they are a
+  [replay row](#from-a-recording-instead)'s.
+- **Where the files go.** A folder beside the project named after it (`bench.blobnet`:
+  `bench/cabin.yaml`). A bus that learned nothing gets no file. A file in the way is refused like
+  the project's own, unless `overwrite=True` (`--force`).
+- **The recording is not kept.** The project does not name it and a run never opens it; the file
+  records its name and the recorded bus as a remark. Read the file, edit it, keep it in version
+  control: it is the rest bus's own from then on.
+
+The example's `restbus-learned/cabin.yaml` is what that command wrote from the four-second
+recording beside it. The **New rest bus...** dialog does not take a recording yet, and the
+coverage report above measures the databases alone: the notes of a create are what say how much
+a recording added.
 
 ## Running it
 

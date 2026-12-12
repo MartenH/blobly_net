@@ -28,6 +28,8 @@ pub:
 	under_test []string // the nodes that are the ECU under test
 	sources    []Source
 	pins       []Pin
+	// also take, per bus, what its profile holds (BusReport.learnt)
+	learn bool
 }
 
 // Report is the coverage of a recording.
@@ -134,7 +136,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	for m in plan {
 		if m.database >= 0 {
 			sink.of[m.bus] = sink.meters.len
-			sink.meters << new_meter(o.sources[m.database].db, o.under_test)
+			sink.meters << meter_of(o.sources[m.database].db, o.under_test, o.learn)
 		}
 	}
 	if streamed {
@@ -151,7 +153,10 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			unread << m
 			continue
 		}
-		out << sink.meters[sink.of[m.bus]].done(m.bus, buses[i].name, o.sources[m.database].name)
+		out << BusReport{
+			...sink.meters[sink.of[m.bus]].done(m.bus, buses[i].name, o.sources[m.database].name)
+			pinned: m.pinned
+		}
 	}
 	return Report{
 		source:     os.base(path)
@@ -186,6 +191,7 @@ fn plan_of(carried []BusIds, buses []mf4.BusInfo, o Options) ![]Match {
 				ids:      m.ids
 				database: p.source
 				defined:  defined
+				pinned:   true
 			}
 		}
 	}

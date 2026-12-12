@@ -143,7 +143,13 @@ and need extracting again.
    *Built:* the `learned:` key and its file
    ([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)): per message by name a cycle and
    the values its signals start from, put onto the database a bus builds its frames from, so the
-   simulated nodes send by it. The file is written by hand; the extract is next.
+   simulated nodes send by it.
+   *Built:* the extract ([rest_bus.md](rest_bus.md#written-from-a-recording)): creating a rest bus
+   with a recording reads each bus from the recorded bus its databases define and writes its
+   file — a cycle the database does not state or states otherwise, and each signal's usual value
+   where that is not its start value. `restbus --create --source` and Python's
+   `blobly.restbus.create(recording=)`; the recording in the dialog and the unpopulated window
+   are next.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the

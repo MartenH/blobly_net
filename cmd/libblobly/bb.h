@@ -1982,13 +1982,23 @@ int bb_lin_close(int h);
  *                                                   database's file name, an empty interface an
  *                                                   in-process bus named after the bus
  *   name=<the project's name>                       optional
+ *   recording=<file>                                optional: a recording (.mf4, candump .log) each
+ *                                                   bus learns from what its databases do not
+ *                                                   state — a cycle, a signal's usual value
+ *   recorded=<bus name>|<recorded bus>              optional, after that bus's line: the recorded
+ *                                                   bus it learns from; else the one whose ids its
+ *                                                   databases define
  * A database is a .dbc or an .arxml[#Cluster], as the caller reaches it; the file holds references
- * to them from its own directory. Refused (BB_ERR) with nothing written: no bus, no ECU under
+ * to them from its own directory. With a recording, what a bus learned is a file of its own in a
+ * folder beside the project named after it (bench.blobnet: bench/<bus>.yaml), which the bus's
+ * row names as `learned:`. Refused (BB_ERR) with nothing written: no bus, no ECU under
  * test, a database that does not load, an ECU under test no database names, two buses of one
- * name or on one wire, an interface that is not a CAN one or carries a rate, and a file that
- * exists unless `overwrite`. No loaded project and no run is touched; called from one thread
- * at a time. bb_restbus_note is what the last call said, one line each (what the reader said of
- * a database, a rate none states, what each bus simulates), valid until the next call. */
+ * name or on one wire, an interface that is not a CAN one or carries a rate, a recording that
+ * cannot be read, a `recorded=` naming no bus of the plan or of the recording, and a file
+ * that exists — the project's or a learned one's — unless `overwrite`. No loaded project and no
+ * run is touched; called from one thread at a time. bb_restbus_note is what the last call said,
+ * one line each (what the reader said of a database, a rate none states, what each bus simulates,
+ * what it learned and from which recorded bus), valid until the next call. */
 #ifndef BB_FROM_V
 int         bb_restbus_create(const char *path, const char *plan, int overwrite);
 int         bb_restbus_note_count(void);

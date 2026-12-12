@@ -2,7 +2,9 @@
 // the C ABI's `bb_restbus_create` and Python's `blobly.restbus.create` all get from `create`. One bus
 // per plan entry, its rates and CAN-FD setting as its databases state them, the ECU under test
 // named once (`under_test:`) so every bus simulates each other node its database gives a
-// message to send. It writes references, never a copy of a database.
+// message to send. It writes references, never a copy of a database. With a recording, each bus
+// also gets the profile the recording teaches (learn.v), a file beside the project its row names
+// with `learned:`.
 module restbus
 
 import arrays
@@ -25,6 +27,29 @@ pub mut:
 	// caller asking about a plan again as it is edited does not read the files again. Empty:
 	// read here
 	loaded []candb.Loaded
+	// with a recording: the recorded bus this one's profile is learned from, by its label or the
+	// recording's own name for it; '' is the one whose ids its databases define (match_buses)
+	recorded string
+}
+
+// called is the bus's name: the one given, else its first database's file name without its
+// extension ('' for a bus with no database).
+pub fn (bp BusPlan) called() string {
+	if bp.name.trim_space() != '' {
+		return bp.name.trim_space()
+	}
+	refs := bp.databases.map(it.trim_space()).filter(it != '')
+	return if refs.len > 0 { stem(refs[0]) } else { '' }
+}
+
+// bus_named is where the bus of that name is among `buses`.
+pub fn bus_named(buses []BusPlan, name string) !int {
+	names := buses.map(it.called())
+	i := names.index(name)
+	if i < 0 {
+		return error('no bus ${name} (buses: ${names.join(', ')})')
+	}
+	return i
 }
 
 // Plan is what a rest bus is created from.
@@ -33,21 +58,38 @@ pub mut:
 	name       string // the project's name; '' is 'Rest bus'
 	under_test []string
 	buses      []BusPlan
+	// a recording of the buses (an `.mf4` or a candump `.log`) each bus's profile is learned
+	// from; '' for none
+	recording string
+	// the folder beside the project the profiles go in; '' is `restbus` (create_file: the
+	// project file's name without its extension)
+	profiles_dir string
+}
+
+// Profile is one bus's profile as a recording taught it.
+pub struct Profile {
+pub:
+	row     int    // the bus, by its place in the project
+	file    string // where it goes, as the row's `learned:` names it from the project
+	learned project.Learned
 }
 
 // Created is the project and what there is to say about it: what each bus simulates and leaves
-// out, then what was chosen where its databases do not settle it, then what the reader said
-// about the files.
+// out, then what the recording taught each, then what was chosen where its databases do not
+// settle it, then what the reader said about the files. `profiles` are the files the rows name
+// with `learned:`, to be written beside the project (create_file does).
 pub struct Created {
 pub:
-	project project.Project
-	notes   []string
+	project  project.Project
+	notes    []string
+	profiles []Profile
 }
 
 // parse_plan reads a plan written a line at a time, the form a C or Python caller hands over:
-// `name=<project name>`, `under_test=<ECU>` (repeatable), and per bus
+// `name=<project name>`, `under_test=<ECU>` (repeatable), per bus
 // `bus=<name>|<interface>|<database>[|<database>...]`, name and interface each empty for its
-// default.
+// default, and for a rest bus that learns from a recording `recording=<file>` and, where a
+// bus's recorded bus is to be named, `recorded=<bus name>|<recorded bus>` after that bus's line.
 pub fn parse_plan(text string) !Plan {
 	mut plan := Plan{}
 	for raw in text.split_into_lines() {
@@ -74,8 +116,20 @@ pub fn parse_plan(text string) !Plan {
 					databases: parts[2..].clone()
 				}
 			}
+			'recording' {
+				plan.recording = value.trim_space()
+			}
+			'recorded' {
+				bus, recorded := value.split_once('|') or {
+					return error('recorded=<bus name>|<recorded bus>, got: ${value}')
+				}
+				i := bus_named(plan.buses, bus.trim_space()) or {
+					return error('recorded=${value}: ${err.msg()}')
+				}
+				plan.buses[i].recorded = recorded.trim_space()
+			}
 			else {
-				return error('unknown key `${key.trim_space()}` (name, under_test, bus)')
+				return error('unknown key `${key.trim_space()}` (name, under_test, bus, recording, recorded)')
 			}
 		}
 	}
@@ -90,6 +144,122 @@ fn stem(ref string) string {
 		return cluster
 	}
 	return os.file_name(file).all_before_last('.')
+}
+
+// file_stem is a bus's name as a file's: every character but ASCII letters, digits, `.`, `_`
+// and `-` an underscore.
+fn file_stem(name string) string {
+	mut out := []u8{cap: name.len}
+	for c in name.bytes() {
+		out << if c.is_alnum() || c in [`.`, `_`, `-`] { c } else { `_` }
+	}
+	return out.bytestr()
+}
+
+// profile_file is the file a bus's profile goes in under `folder`: the bus's name as a file's,
+// numbered where that is one of `taken` — lower-cased, since a file system may fold case.
+fn profile_file(folder string, name string, taken []string) string {
+	mut file := '${folder}/${file_stem(name)}.yaml'
+	for n := 2; file.to_lower() in taken; n++ {
+		file = '${folder}/${file_stem(name)}_${n}.yaml'
+	}
+	return file
+}
+
+// counted is `n` of a thing, in the singular for one.
+fn counted(n int, one string, many string) string {
+	return '${n} ${if n == 1 { one } else { many }}'
+}
+
+// learn reads the plan's recording through each row's databases and gives the rows their
+// profiles (the project's `learned:` references, under `folder`) and the notes: per bus, the
+// recorded bus it learned from and what it learned; the recorded buses read through no
+// database; and what cover_file says of the whole. A bus is learned from the recorded bus its
+// plan names, else the one whose ids its databases define — of several, the one with the most
+// frames, the rest said. A bus that learns nothing gets no file.
+fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder string) !([]Profile, []string) {
+	recording := plan.recording.trim_space()
+	mut pins := []Pin{}
+	for i, bp in plan.buses {
+		if bp.recorded.trim_space() != '' {
+			pins << Pin{
+				bus:    bp.recorded.trim_space()
+				source: i
+			}
+		}
+	}
+	mut sources := []Source{}
+	for i, db in row_dbs {
+		sources << Source{
+			name: p.channels[i].name
+			db:   db
+		}
+	}
+	rep := cover_file(recording, Options{
+		under_test: p.under_test
+		sources:    sources
+		pins:       pins
+		learn:      true
+	}) or { return error('${recording}: ${err.msg()}') }
+	mut profiles := []Profile{}
+	mut notes := []string{}
+	mut files := []string{}
+	for i, row in p.channels {
+		read := rep.buses.filter(it.database == row.name)
+		if read.len == 0 {
+			continue // cover_file's own note says no recorded bus is read through it
+		}
+		mut b := read[0]
+		for other in read {
+			if (other.pinned && !b.pinned) || (other.pinned == b.pinned && other.frames > b.frames) {
+				b = other
+			}
+		}
+		l := b.learnt
+		mut what := []string{}
+		if l.cycles > 0 {
+			what << counted(l.cycles, 'cycle its databases do not state', 'cycles its databases do not state')
+		}
+		if l.changed > 0 {
+			what << counted(l.changed, 'cycle they state otherwise', 'cycles they state otherwise')
+		}
+		if l.values > 0 {
+			what << counted(l.values, 'signal value', 'signal values')
+		}
+		mut line := '${row.name}: learned from recorded bus ${b.bus} (${b.span_s:.1f} s, ${b.frames} frames): '
+		if l.messages.len == 0 {
+			line += 'nothing its databases do not state'
+		} else {
+			file := profile_file(folder, row.name, files)
+			files << file.to_lower()
+			profile := project.Learned{
+				recording: os.file_name(recording)
+				bus:       b.bus
+				messages:  l.messages
+			}
+			p.channels[i].learned = file
+			p.channels[i].profile = profile
+			profiles << Profile{
+				row:     i
+				file:    file
+				learned: profile
+			}
+			line += '${what.join(', ')}, in ${file}'
+		}
+		if l.unsent > 0 {
+			line += '; ${counted(l.unsent, 'message of other nodes came on no cycle and is', 'messages of other nodes came on no cycle and are')} not sent'
+		}
+		notes << line
+		rest := read.filter(it.bus != b.bus).map(it.bus)
+		if rest.len > 0 {
+			notes << '${row.name}: recorded bus ${rest.join(', ')} reads through its databases too; not learned from'
+		}
+	}
+	for m in rep.unread {
+		notes << 'recorded bus ${m.bus}: read through no database: ${m.why}'
+	}
+	notes << rep.notes
+	return profiles, notes
 }
 
 // create builds the project of a rest bus. `dir` is the directory its file will be in, which the
@@ -118,7 +288,7 @@ pub fn create(plan Plan, dir string) !Created {
 		if refs.len == 0 {
 			return error('${if bp.name != '' { bp.name } else { 'a bus' }} has no database')
 		}
-		name := if bp.name.trim_space() != '' { bp.name.trim_space() } else { stem(refs[0]) }
+		name := bp.called()
 		if rows.any(it.name == name) {
 			return error('two buses are named ${name}')
 		}
@@ -234,21 +404,60 @@ pub fn create(plan Plan, dir string) !Created {
 		p.channels[i].rest = []
 	}
 	made << project.under_test_notes(under_test, row_dbs)
+	// what the recording teaches each bus
+	mut profiles := []Profile{}
+	if plan.recording.trim_space() == '' {
+		for bp in plan.buses {
+			if bp.recorded.trim_space() != '' {
+				return error('${bp.called()}: recorded bus ${bp.recorded.trim_space()} is named and no recording is given')
+			}
+		}
+	} else {
+		folder := if plan.profiles_dir.trim_space() != '' {
+			plan.profiles_dir.trim_space()
+		} else {
+			'restbus'
+		}
+		learnt, taught := learn(plan, mut p, row_dbs, folder)!
+		profiles = learnt.clone()
+		made << taught
+		p.version = project.version_for(p)
+	}
 	return Created{
-		project: p
-		notes:   arrays.append(arrays.append(made, notes), said)
+		project:  p
+		notes:    arrays.append(arrays.append(made, notes), said)
+		profiles: profiles
 	}
 }
 
-// create_file creates the rest bus and writes its project to `path`, refused where the file
-// exists unless `overwrite`.
+// create_file creates the rest bus and writes its project to `path` — and, where the plan names
+// a recording, each bus's profile into a folder beside it named as the project file is, without
+// its extension. Refused, with nothing written, where the project file or a profile's exists
+// unless `overwrite`.
 pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 	if os.exists(path) && !overwrite {
 		return error('${path} exists; name another file, or say to overwrite it')
 	}
+	mut named := plan
+	if named.profiles_dir.trim_space() == '' {
+		file := os.file_name(path)
+		// a project file with no extension is not its own folder
+		named.profiles_dir = if file.contains('.') { file.all_before_last('.') } else { '${file}_learned' }
+	}
 	// the directory as named: asset_ref resolves it through its links, which abs_path's
 	// collapsing of `..` on paper would get wrong
-	c := create(plan, os.dir(path))!
+	dir := os.dir(path)
+	c := create(named, dir)!
+	for pr in c.profiles {
+		if os.exists(os.join_path(dir, pr.file)) && !overwrite {
+			return error('${os.join_path(dir, pr.file)} exists; name another project file, or say to overwrite it')
+		}
+	}
+	for pr in c.profiles {
+		file := os.join_path(dir, pr.file)
+		os.mkdir_all(os.dir(file))!
+		os.write_file(file, pr.learned.to_yaml())!
+	}
 	c.project.save(path)!
 	return c
 }

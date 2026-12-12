@@ -68,3 +68,51 @@ def test_what_cannot_be_a_rest_bus_is_refused_and_nothing_written(tmp_path, dbs)
     with pytest.raises(blobly.Refused, match="exists"):
         blobly.restbus.create(path, "Body", [dbs / "nm_attrs.dbc"])
     blobly.restbus.create(path, "Body", [dbs / "nm_attrs.dbc"], overwrite=True)
+
+
+def test_a_recording_teaches_each_bus_what_its_database_does_not_state(tmp_path):
+    db = tmp_path / "cabin.dbc"
+    shutil.copy(os.path.join(REPO, "dbc", "restbus_learned.dbc"), db)
+    drive = os.path.join(REPO, "projects", "restbus-learned", "drive.log")
+    path = tmp_path / "bench.blobnet"
+    notes = blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
+                                  recorded={"cabin": "can1"})
+    assert ("cabin: learned from recorded bus can1 (3.9 s, 160 frames): 1 cycle its databases "
+            "do not state, 3 signal values, in bench/cabin.yaml") in notes
+    learned = (tmp_path / "bench" / "cabin.yaml").read_text()
+    assert "cycle_ms: 50" in learned and "Quality: 87.5" in learned
+    assert "learned: bench/cabin.yaml" in path.read_text()
+    with blobly.Project(path) as net:
+        assert net.notes == []
+        net.wait_ready(5000)
+        cabin = net.channels.cabin
+        # the database gives LaneHeader no cycle: it is sent because the recording showed one
+        frame = cabin.expect(cabin.messages.LaneHeader, 1000)
+        assert cabin.decode(frame) == {"LaneCount": 2, "Quality": 87.5}
+        assert cabin.decode(cabin.expect(cabin.messages.DoorState, 1000))["Angle"] == 35
+
+
+def test_a_recording_that_cannot_teach_is_refused_and_nothing_written(tmp_path):
+    db = tmp_path / "cabin.dbc"
+    shutil.copy(os.path.join(REPO, "dbc", "restbus_learned.dbc"), db)
+    drive = os.path.join(REPO, "projects", "restbus-learned", "drive.log")
+    path = tmp_path / "bench.blobnet"
+    with pytest.raises(blobly.Refused, match="nowhere.mf4"):
+        blobly.restbus.create(path, "Body", {"cabin": db}, recording=tmp_path / "nowhere.mf4")
+    with pytest.raises(blobly.Refused, match="no bus rear .buses: cabin."):
+        blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
+                              recorded={"rear": "can1"})
+    with pytest.raises(blobly.Refused, match="can9"):
+        blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive,
+                              recorded={"cabin": "can9"})
+    with pytest.raises(blobly.Refused, match="cabin: recorded bus can1 is named and no recording"):
+        blobly.restbus.create(path, "Body", {"cabin": db}, recorded={"cabin": "can1"})
+    assert not path.exists() and not (tmp_path / "bench").exists()
+    # a learned file in the way is not overwritten unasked
+    (tmp_path / "bench").mkdir()
+    (tmp_path / "bench" / "cabin.yaml").write_text("mine\n")
+    with pytest.raises(blobly.Refused, match="cabin.yaml exists"):
+        blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive)
+    assert not path.exists() and (tmp_path / "bench" / "cabin.yaml").read_text() == "mine\n"
+    blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive, overwrite=True)
+    assert "cycle_ms: 50" in (tmp_path / "bench" / "cabin.yaml").read_text()

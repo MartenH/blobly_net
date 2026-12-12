@@ -7,7 +7,10 @@ simulates every node of each bus but the ECU under test.
         buses={"chassis": "com/chassis.dbc", "cabin": "com/cabin.dbc"},
         interfaces={"cabin": "can0"})
     with blobly.Project("bench.blobnet") as net:
-        ..."""
+        ...
+
+With `recording=`, each bus also learns from a recording what its databases do not state (a
+cycle, a signal's usual value), into a file per bus beside the project."""
 import os
 from collections.abc import Iterable, Mapping
 
@@ -37,6 +40,7 @@ def _databases(dbs: _Path | Iterable[_Path]) -> list[str]:
 def create(path: _Path, under_test: str | Iterable[str],
            buses: Mapping[str, _Path | Iterable[_Path]] | Iterable[_Path] | _Path, *,
            interfaces: Mapping[str, str] | None = None, name: str | None = None,
+           recording: _Path | None = None, recorded: Mapping[str, str] | None = None,
            overwrite: bool = False) -> list[str]:
     """Writes the project of a rest bus to `path` and returns what there is to say about it, one
     line each (what each bus simulates, a rate no database states).
@@ -47,9 +51,19 @@ def create(path: _Path, under_test: str | Iterable[str],
     attaches it ({"cabin": "can0"}, an interface as a project row names it, without a rate); its
     rates and CAN-FD setting are the database's. `name` is the project's name.
 
+    `recording` is a recording of the real network (.mf4 or a candump .log). Each bus is read
+    from the recorded bus whose ids its databases define — or the one `recorded` names for it
+    ({"cabin": "CAN2"}, by the recording's name for the bus) — and what its databases do not state
+    is written to a file of its own in a folder beside the project named after it
+    (bench.blobnet: bench/cabin.yaml), which the bus's row names as `learned:`: the cycle of a
+    message the databases give none, or another one than was recorded, and each signal's usual
+    value where that is not its start value. The returned lines say what each bus learned.
+
     Raises Refused with nothing written: a database that does not load, an ECU under test no
     database names (the nodes they name are listed), two buses of one name or on one wire, an
-    interface that is not a CAN one, and a file that exists unless `overwrite`."""
+    interface that is not a CAN one, a recording that cannot be read, a `recorded` naming no bus
+    of the plan or of the recording, and a file that exists — the project's or a learned one's
+    — unless `overwrite`."""
     ecus = [under_test] if isinstance(under_test, str) else list(under_test)
     lines = [f"under_test={_field('under_test', e)}" for e in ecus]
     if name is not None:
@@ -68,6 +82,10 @@ def create(path: _Path, under_test: str | Iterable[str],
             raise ValueError(f"interfaces: no bus {n!r} (buses: {', '.join(b for b, _ in named)})")
     for n, dbs in named:
         lines.append("|".join(["bus=" + n, _field("interface", attach.get(n, "")), *dbs]))
+    if recording is not None:
+        lines.append("recording=" + _field("recording", os.fspath(recording)))
+    for n, bus in (recorded or {}).items():
+        lines.append(f"recorded={_field('bus', n)}|{_field('recorded bus', bus)}")
     out = os.fspath(path)
     if "\0" in out:  # a C string would end there and name another file
         raise ValueError(f"a path has no NUL: {out!r}")
