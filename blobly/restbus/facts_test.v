@@ -19,7 +19,7 @@ fn test_a_bus_is_described_by_its_databases() {
 			loaded:    f.loaded
 		}]
 	}, '')!
-	assert c.notes.last() == 'gone on inproc:gone (500000): simulates Door, Seat; Body left out'
+	assert c.notes.first() == 'gone on inproc:gone (500000): simulates Door, Seat; Body left out'
 	if _ := bus_facts(['nowhere.dbc']) {
 		assert false, 'no such file'
 	}
