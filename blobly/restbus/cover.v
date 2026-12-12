@@ -5,6 +5,7 @@
 module restbus
 
 import blobly.candb
+import blobly.j1939
 import blobly.player
 import blobly.sim
 import blobly.transport
@@ -72,7 +73,9 @@ pub mut:
 	owner   Owner
 	name    string // the database's message; '' where it defines none
 	senders []string
-	by_pgn  bool // attributed by its J1939 parameter group, the database spelling another address
+	// attributed by its J1939 parameter group, the database spelling it at another source
+	// address: a simulated node sends it under the database's id, not this one
+	by_pgn bool
 	// what the simulation sends it on (candb.Message.cyclic_period): 0 for no cycle
 	cycle_ms  int
 	send_type string // the file's GenMsgSendType as spelled, '' for none
@@ -191,6 +194,14 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 	}
 	if dec.tp {
 		m.transfers++
+		// the message a transfer carries was recorded, though its frames are not judged
+		if j1939.announces_session(f) {
+			if cm := j1939.parse_cm_of(f) {
+				if msg := m.message_at(cm.pgn, u8(f.id & 0xFF)) {
+					m.recorded[wire_key(msg.id, msg.ext)] = true
+				}
+			}
+		}
 		return
 	}
 	k := wire_key(f.id, f.extended)
@@ -213,8 +224,13 @@ fn (m &Meter) message_of(f transport.CanFrame, dec player.Decision) ?candb.Messa
 	if !dec.by_pgn {
 		return none
 	}
-	pgn := candb.j1939_pgn(f.id)
-	return m.db.lookup_pgn_sa(pgn, u8(f.id & 0xFF)) or { m.db.lookup_pgn(pgn)? }
+	return m.message_at(j1939.pgn(f.id), u8(f.id & 0xFF))
+}
+
+// message_at is the database's message of a parameter group from a source address: the one it
+// spells at that address, else one of the group.
+fn (m &Meter) message_at(pgn u32, sa u8) ?candb.Message {
+	return m.db.lookup_pgn_sa(pgn, sa) or { m.db.lookup_pgn(pgn)? }
 }
 
 // track_of opens the track of a wire identity at its first frame.

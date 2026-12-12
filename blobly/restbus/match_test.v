@@ -33,7 +33,7 @@ fn test_no_database_is_guessed_between_two_or_from_a_few_ids() {
 	sources := [source_of('a.dbc', [u32(1), 2, 3]), source_of('b.dbc', [u32(1), 2, 3, 8])]
 	tied := match_buses([bus_of('can0', [u32(1), 2, 3])], sources)[0]
 	assert tied.database == -1
-	assert tied.why == 'a.dbc and b.dbc define equally many of its ids (3 of 3)'
+	assert tied.why == 'a.dbc and b.dbc define equally many of its ids (3)'
 	few := match_buses([bus_of('can0', [u32(8), 20, 21, 22, 23])], sources)[0]
 	assert few.database == -1
 	assert few.why == 'the nearest database, b.dbc, defines 1 of its 5 ids'

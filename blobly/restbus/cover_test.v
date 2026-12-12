@@ -62,6 +62,7 @@ BO_ 771 Loose: 6 Right
  SG_ LooseValue : 0|16@1+ (1,0) [0|65535] "" SUT
 
 BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_ "GenMsgSendType" ENUM "Cyclic","OnChange";
 BA_DEF_ BO_ "E2ECounterSignal" STRING;
 BA_DEF_ BO_ "E2ECrcSignal" STRING;
 BA_DEF_ BO_ "E2EProfile" STRING;
@@ -71,6 +72,7 @@ BA_DEF_DEF_ "E2ECounterSignal" "";
 BA_DEF_DEF_ "E2ECrcSignal" "";
 BA_DEF_DEF_ "E2EProfile" "";
 BA_DEF_DEF_ "E2EDataId" 0;
+BA_ "GenMsgSendType" BO_ 260 1;
 BA_ "GenMsgCycleTime" BO_ 256 10;
 BA_ "GenMsgCycleTime" BO_ 257 100;
 BA_ "GenMsgCycleTime" BO_ 258 1000;
@@ -256,6 +258,58 @@ fn test_the_tally_counts_the_other_nodes_frames_by_fit() {
 	assert t.unattributed.frames == 12 && t.unknown.frames == 12
 }
 
+fn test_a_message_recorded_as_a_j1939_transfer_was_recorded() {
+	db := candb.load_dbc_file(os.join_path(repo, 'dbc', 'j1939_demo.dbc')) or { panic(err) }
+	mut m := new_meter(db, ['Tester'])
+	// BodyStatus, 20 bytes of parameter group 0xFF10, from address 0x21 as a BAM
+	m.add(transport.CanFrame{
+		id:       0x1CECFF21
+		extended: true
+		data:     [u8(0x20), 20, 0, 3, 0xFF, 0x10, 0xFF, 0x00]
+	}, 0.0)
+	for i in 1 .. 4 {
+		m.add(transport.CanFrame{
+			id:       0x1CEBFF21
+			extended: true
+			data:     [u8(i), 1, 2, 3, 4, 5, 6, 7]
+		}, 0.05 * f64(i))
+	}
+	b := m.done('can0', '', 'j1939_demo.dbc')
+	assert b.transfers == 4 && b.streams.len == 0
+	assert 'BodyStatus' !in b.missing.map(it.name)
+	assert 'Body' !in b.silent
+}
+
+fn test_a_j1939_bus_is_matched_and_read_by_parameter_group() {
+	db := candb.load_dbc_file(os.join_path(repo, 'dbc', 'j1939_demo.dbc')) or { panic(err) }
+	r := cover_file(os.join_path(samples, 'j1939-bam.log'), Options{
+		under_test: ['Tester']
+		sources:    [Source{'j1939_demo.dbc', db}]
+	}) or { panic(err) }
+	// the database spells EEC1 at one source address; the bus carries it from two, a transfer's
+	// frames, a request and an address claim
+	assert r.buses.len == 1 && r.unread.len == 0
+	b := r.buses[0]
+	eec1 := b.streams.filter(it.name == 'EEC1')
+	assert eec1.map(it.id) == [u32(0x0CF00400), 0x0CF00421]
+	assert eec1.map(it.by_pgn) == [false, true]
+	assert b.tally().by_pgn.messages == 1
+	assert b.transfers == 4
+	text := words(r.lines(true))
+	assert text.contains('1 message of them from a source address the database does not spell')
+	assert text.contains('0x0CF00421 EEC1 (Engine, by its parameter group)')
+}
+
+fn test_a_remote_frame_is_not_an_identity_a_bus_carries() {
+	mut s := IdSink{}
+	labels := canlog.Log{
+		labels: ['can0']
+	}
+	s.row(&labels, canlog.Row{ id: 0x100, flags: 2 })
+	s.row(&labels, canlog.Row{ id: 0x101 })
+	assert s.by[0].ids.len == 1 && wire_key(0x101, false) in s.by[0].ids
+}
+
 fn test_a_remote_frame_is_nobodys_message() {
 	mut m := new_meter(demo_db(), ['SUT'])
 	m.add(transport.CanFrame{ id: 256, rtr: true }, 0.0)
@@ -281,7 +335,7 @@ fn test_the_report_says_the_bus_in_words() {
 	assert text.contains('can0 through demo.dbc: 1.2 s, 596 frames, 11 of 12 ids defined')
 	assert text.contains('other nodes sent 9 messages, 452 frames')
 	assert text.contains('sends at the recorded cycle 5 79.6 % of the frames')
-	assert text.contains('never sends: no cycle stated, not periodic in the recording 1 1.5 % of the frames')
+	assert text.contains('never sends, and not periodic in the recording 1 1.5 % of the frames')
 	assert text.contains('their protection: 4 windows declared')
 	assert text.contains('stamped, and the recording reads otherwise 2 (checksum 1, counter 1)')
 	assert text.contains('1 x it names neither a counter nor a crc signal')
@@ -292,7 +346,7 @@ fn test_the_report_says_the_bus_in_words() {
 	assert !text.contains('Drift'), 'no message is named without detail'
 	detail := words(r.lines(true))
 	assert detail.contains('0x101 Drift (Left): 100 ms in the database, 20.0 ms recorded (20.0 .. 20.0), 60 frames')
-	assert detail.contains('0x104 Event (Right): 7 frames over 1.1 s')
+	assert detail.contains('0x104 Event (Right): 7 frames over 1.1 s, send type OnChange')
 	assert detail.contains('0x301 Mislabelled (Right) [Mislabelled, autosar_p01]: of 60 frames, 60 checksums off, 0 counter steps off')
 	assert detail.contains('Loose: it names neither a counter nor a crc signal')
 	assert detail.contains('0x700: 12 frames')
@@ -392,7 +446,8 @@ fn test_a_pin_decides_over_the_ids_and_a_bad_one_is_refused() {
 	assert one.notes == ['spare.dbc: no recorded bus is read through it']
 }
 
-const samples = os.join_path(os.dir(@FILE), '..', '..', 'samples')
+const repo = os.join_path(os.dir(@FILE), '..', '..')
+const samples = os.join_path(repo, 'samples')
 
 fn test_a_streamed_recording_reads_as_a_loaded_one() {
 	for name in ['two_buses.mf4', 'both_dirs.mf4', 'demo.mf4'] {

@@ -342,6 +342,9 @@ fn run_coverage(o Opts) {
 			eprintln('restbus: ${path}: ${err}')
 			exit(1)
 		}
+		for n in loaded.notes {
+			eprintln('restbus: ${n}')
+		}
 		place[real] = sources.len
 		sources << restbus.Source{
 			name: path
@@ -658,6 +661,9 @@ fn parse_args() !Opts {
 		}
 		if dbcs.len + maps.len == 0 {
 			return error('--coverage needs a database: --dbc, once per bus')
+		}
+		if list || dry || loop || !replay_unattr || bus != '' || iface != '' || speed != 1.0 {
+			return error('--coverage takes --source, --exclude, --dbc, --map and --detail only')
 		}
 		return Opts{
 			source:   source

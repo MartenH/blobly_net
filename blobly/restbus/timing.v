@@ -107,8 +107,8 @@ pub enum Fit {
 	right    // sent on the database's cycle, which is the recorded one
 	differs  // sent on the database's cycle; the recording shows another
 	unjudged // sent on the database's cycle; recorded once, so there is no gap to compare
-	periodic // never sent, the database stating no cycle; periodic in the recording
-	sporadic // never sent, the database stating no cycle; not periodic in the recording
+	periodic // never sent, the database giving it no cycle to send on; periodic in the recording
+	sporadic // never sent, the database giving it no cycle to send on; not periodic in the recording
 }
 
 // cycle_tolerance is how far a recorded period may lie from the database's cycle and be it.
@@ -138,7 +138,7 @@ pub fn (f Fit) words() string {
 		.right { 'sends at the recorded cycle' }
 		.differs { 'sends at another cycle than recorded' }
 		.unjudged { 'sends on a cycle, recorded once' }
-		.periodic { 'never sends: no cycle stated, periodic in the recording' }
-		.sporadic { 'never sends: no cycle stated, not periodic in the recording' }
+		.periodic { 'never sends, though periodic in the recording' }
+		.sporadic { 'never sends, and not periodic in the recording' }
 	}
 }

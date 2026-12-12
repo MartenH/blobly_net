@@ -1,6 +1,7 @@
 // The coverage of a whole recording: each recorded bus read through its database.
 module restbus
 
+import arrays
 import blobly.candb
 import blobly.canlog
 import blobly.mf4
@@ -18,7 +19,7 @@ pub:
 // Pin reads a recorded bus through one source whatever its ids say.
 pub struct Pin {
 pub:
-	bus    string // the recorded bus: its label, its own name or its number (replay.resolve_bus)
+	bus    string // the recorded bus: its label or the recording's own name (replay.resolve_bus)
 	source int    // the source's place in Options.sources
 }
 
@@ -52,7 +53,10 @@ fn (mut s IdSink) row(labels &canlog.Log, r canlog.Row) bool {
 		s.by << BusIds{}
 	}
 	s.labels = labels.labels
-	s.by[b].ids[wire_key(r.id, r.flags & 1 != 0)] = true
+	// a remote frame is a request for a message, not one
+	if r.flags & 2 == 0 {
+		s.by[b].ids[wire_key(r.id, r.flags & 1 != 0)] = true
+	}
 	return true
 }
 
@@ -95,17 +99,20 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	mut buses := []mf4.BusInfo{}
 	mut log := canlog.Log{}
 	mut streamed := replay.streams(replay.is_mdf(path), os.file_size(path), mb)
+	mut notes := []string{}
 	if streamed {
 		sv := mf4.survey_file_into(path, mut ids)!
 		if sv.frames == 0 {
 			return error('${os.base(path)} holds no frames')
 		}
 		// a meter reads gaps, so rows out of time order are read from memory, sorted
-		if replay.stream_differs(sv) == '' {
+		differs := replay.stream_differs(sv)
+		if differs == '' {
 			buses = sv.buses.clone()
 		} else {
 			streamed = false
 			ids = IdSink{}
+			notes << '${differs}: read from memory'
 		}
 	}
 	if !streamed {
@@ -151,7 +158,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		under_test: o.under_test
 		buses:      out
 		unread:     unread
-		notes:      notes_of(plan, o)
+		notes:      arrays.append(notes, notes_of(plan, o))
 	}
 }
 
@@ -170,13 +177,7 @@ fn plan_of(carried []BusIds, buses []mf4.BusInfo, o Options) ![]Match {
 			if m.bus != label {
 				continue
 			}
-			db := o.sources[p.source].db
-			mut defined := 0
-			for id, _ in carried[i].ids {
-				if _ := db.message_index(u32(id >> 1), id & 1 != 0) {
-					defined++
-				}
-			}
+			defined, _ := definer_of(o.sources[p.source].db).count(carried[i].ids)
 			plan[i] = Match{
 				bus:      label
 				ids:      m.ids

@@ -49,6 +49,7 @@ pub struct Tally {
 pub mut:
 	others       Count    // what the nodes not under test sent: the rest bus's to send
 	by_fit       [5]Count // the same, by Fit
+	by_pgn       Count    // of them, recorded from a source address the database does not spell
 	ours         Count    // what the ECU under test sent
 	unattributed Count    // defined, with no transmitter
 	unknown      Count    // not in the database
@@ -65,6 +66,9 @@ pub fn (mut t Tally) take(b BusReport) {
 			.others {
 				t.others.take(s)
 				t.by_fit[int(s.fit)].take(s)
+				if s.by_pgn {
+					t.by_pgn.take(s)
+				}
 				t.protection.take(s)
 			}
 			.ours {
@@ -122,6 +126,15 @@ fn plural(n int, one string) string {
 	return if n == 1 { '1 ${one}' } else { '${n} ${one}s' }
 }
 
+// label_width is the column the counts of a block start after: the longest label's width.
+const label_width = 46
+
+// row is a label and its count, the counts of a block in one column.
+fn row(pad string, label string, n int) string {
+	gap := if label.len < label_width { label_width - label.len } else { 0 }
+	return '${pad}  ${label}${' '.repeat(gap)} ${n:5}'
+}
+
 // lines is the tally as the report's block, each line behind `pad`.
 fn (t Tally) lines(pad string) []string {
 	mut out := []string{}
@@ -131,21 +144,24 @@ fn (t Tally) lines(pad string) []string {
 		if c.messages == 0 && f != .right {
 			continue
 		}
-		out << '${pad}  ${f.words():-58} ${c.messages:5}  ${percent(c.frames, t.others.frames):5.1f} % of the frames'
+		out << '${row(pad, f.words(), c.messages)}  ${percent(c.frames, t.others.frames):5.1f} % of the frames'
+	}
+	if t.by_pgn.messages > 0 {
+		out << '${pad}  ${plural(t.by_pgn.messages, 'message')} of them from a source address the database does not spell: sent under the database\'s id'
 	}
 	p := t.protection
 	if p.windows + p.refused > 0 {
 		out << '${pad}their protection: ${plural(p.windows + p.refused, 'window')} declared'
-		out << '${pad}  ${'stamped, and the recording reads as declared':-58} ${p.as_declared:5}'
+		out << row(pad, 'stamped, and the recording reads as declared', p.as_declared)
 		if p.crc_off + p.counter_off > 0 {
-			out << '${pad}  ${'stamped, and the recording reads otherwise':-58} ${p.crc_off +
-				p.counter_off:5}  (checksum ${p.crc_off}, counter ${p.counter_off})'
+			out << '${row(pad, 'stamped, and the recording reads otherwise', p.crc_off +
+				p.counter_off)}  (checksum ${p.crc_off}, counter ${p.counter_off})'
 		}
 		if p.unjudged > 0 {
-			out << '${pad}  ${'stamped, with no recorded frame to judge by':-58} ${p.unjudged:5}'
+			out << row(pad, 'stamped, with no recorded frame to judge by', p.unjudged)
 		}
 		if p.refused > 0 {
-			out << '${pad}  ${'not stamped: the declaration cannot be applied':-58} ${p.refused:5}'
+			out << row(pad, 'not stamped: the declaration cannot be applied', p.refused)
 			out << reasons(p.reasons, '${pad}    ')
 		}
 	}
@@ -191,7 +207,8 @@ fn reasons(by map[string]int, pad string) []string {
 
 fn (s Stream) who() string {
 	name := if s.name == '' { '' } else { ' ${s.name}' }
-	from := if s.senders.len == 0 { '' } else { ' (${s.senders.join(', ')})' }
+	by := if s.by_pgn { ', by its parameter group' } else { '' }
+	from := if s.senders.len == 0 { '' } else { ' (${s.senders.join(', ')}${by})' }
 	return '${id_text(s.id, s.ext)}${name}${from}'
 }
 
@@ -214,7 +231,7 @@ fn (b BusReport) detail(pad string) []string {
 				.differs { '${s.cycle_ms} ms in the database, ${s.timing.text()}, ${s.frames} frames' }
 				.periodic { '${s.timing.text()}, ${s.frames} frames' }
 				else { '${plural(int(s.frames), 'frame')} over ${s.last_s - s.first_s:.1f} s' }
-			}
+			} + if !f.sent() && s.send_type != '' { ', send type ${s.send_type}' } else { '' }
 		}
 	}
 	mut windows := []string{}
