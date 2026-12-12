@@ -312,12 +312,20 @@ pub fn (s Signal) byte_range() (int, int) {
 	if s.byte_order == .little_endian {
 		return s.start_bit / 8, (s.start_bit + s.length - 1) / 8
 	}
+	return s.start_bit / 8, s.lowest_bit() / 8
+}
+
+// lowest_bit is the payload bit holding the signal's least significant bit.
+pub fn (s Signal) lowest_bit() int {
+	if s.byte_order == .little_endian {
+		return s.start_bit
+	}
 	// Motorola: the MSB at start_bit, the bits after it walking down a byte and on to the next
 	mut pos := s.start_bit
 	for _ in 1 .. s.length {
 		pos = if pos % 8 == 0 { pos + 15 } else { pos - 1 }
 	}
-	return s.start_bit / 8, pos / 8
+	return pos
 }
 
 // group_window is the bytes a group's member signals span, the first to the last.
@@ -449,6 +457,9 @@ pub mut:
 	timeout_ms  u32
 	has_timeout bool   // stated per message (0 included)
 	bad_timeout string // an E2ETimeout the file wrote that is not a number of ms
+	// why the counter and CRC of a declaration that names neither could not be found at the
+	// file's places (e2e_places.v) — never read as a declaration with no signals
+	unplaced string
 }
 
 // e2e_p01_dbc is how a DBC spells AUTOSAR E2E Profile 1 in `E2EProfile` (docs/dbc_attributes.md).

@@ -1,0 +1,52 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Brake Body
+
+BO_ 291 Chassis: 8 Brake
+ SG_ Speed_CRC : 0|8@1+ (1,0) [0|255] "" Body
+ SG_ Speed_Counter : 8|4@1+ (1,0) [0|14] "" Body
+ SG_ Speed : 16|16@1+ (0.01,0) [0|655] "km/h" Body
+ SG_ Torque_CRC : 32|8@1+ (1,0) [0|255] "" Body
+ SG_ Torque_Counter : 40|4@1+ (1,0) [0|14] "" Body
+ SG_ Torque : 48|16@1+ (1,0) [0|65535] "Nm" Body
+
+BO_ 292 Turning: 8 Brake
+ SG_ Free : 0|8@1+ (1,0) [0|255] "" Body
+ SG_ Yaw_CRC : 8|16@1+ (1,0) [0|65535] "" Body
+ SG_ Yaw_Counter : 24|8@1+ (1,0) [0|255] "" Body
+ SG_ Yaw : 32|16@1+ (1,0) [0|65535] "" Body
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ SG_ "E2EProfile" STRING ;
+BA_DEF_ SG_ "E2EDataLength" INT 0 65535;
+BA_DEF_ SG_ "E2EDataId" INT 0 65535;
+BA_DEF_ "E2EP01CrcOffset" INT 0 65535;
+BA_DEF_ "E2EP01CounterOffset" INT 0 65535;
+BA_DEF_ "E2EP01DataIdMode" ENUM "all16Bit","alternating8Bit","lower12Bit","lower8Bit";
+BA_DEF_ "E2EP05Offset" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_DEF_DEF_ "E2EProfile" "none";
+BA_DEF_DEF_ "E2EDataLength" 0;
+BA_DEF_DEF_ "E2EDataId" 0;
+BA_DEF_DEF_ "E2EP01CrcOffset" 0;
+BA_DEF_DEF_ "E2EP01CounterOffset" 8;
+BA_DEF_DEF_ "E2EP01DataIdMode" "all16Bit";
+BA_DEF_DEF_ "E2EP05Offset" 0;
+BA_ "GenMsgCycleTime" BO_ 291 20;
+BA_ "GenMsgCycleTime" BO_ 292 50;
+BA_ "E2EProfile" SG_ 291 Speed_CRC "P01";
+BA_ "E2EDataLength" SG_ 291 Speed_CRC 32;
+BA_ "E2EDataId" SG_ 291 Speed_CRC 68;
+BA_ "E2EProfile" SG_ 291 Torque_CRC "P01";
+BA_ "E2EDataLength" SG_ 291 Torque_CRC 32;
+BA_ "E2EDataId" SG_ 291 Torque_CRC 69;
+BA_ "E2EProfile" SG_ 292 Yaw_CRC "P05";
+BA_ "E2EDataLength" SG_ 292 Yaw_CRC 40;
+BA_ "E2EDataId" SG_ 292 Yaw_CRC 500;
+SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;
+SIG_GROUP_ 291 TorqueGroup 1 : Torque_CRC Torque_Counter Torque;
+SIG_GROUP_ 292 YawGroup 1 : Yaw_CRC Yaw_Counter Yaw;

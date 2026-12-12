@@ -32,6 +32,9 @@ pub mut:
 	// the E2E attributes the reader did not take — at a scope other than BO_ and SG_, or naming a
 	// message the file does not define — one line each, said by e2e_notes and save_drops
 	e2e_unread []string
+	// how many E2E declarations took their signals at the file's places (e2e_places.v): a Save
+	// writes them by name and leaves the places out, which save_drops says
+	e2e_placed int
 	// the fill a row states (`fill:`), which replaces each message's own (filled); none where the
 	// row states none
 	fill ?u8
@@ -466,8 +469,11 @@ mut:
 	fmt_value string
 	brs_value string
 	e2e       []E2eDecl
-	groups    []SignalGroup
-	sigs      []SigBuilder
+	// the E2EDataLength each signal states, as written: what a declaration naming no signals is
+	// held to (e2e_places.v)
+	e2e_bits map[string]string
+	groups   []SignalGroup
+	sigs     []SigBuilder
 }
 
 // CAN_EFF_FLAG marks an extended (29-bit) id in a DBC BO_ record.
@@ -494,6 +500,7 @@ pub fn parse_dbc(text string) !Database {
 	mut cur := -1 // index of the message SG_ lines attach to
 	mut nodes := []string{}
 	mut e2e_defaults := []string{}
+	mut places := E2ePlaces{}
 	mut send := SendAttrs{} // the send attributes and start values, resolved after the loop
 	mut e2e_unread := []string{}
 	mut unread := Unread{}
@@ -528,7 +535,11 @@ pub fn parse_dbc(text string) !Database {
 		} else if line.starts_with('BA_ "GenMsgCycleTime"') {
 			apply_cycle_time(mut msgs, by_id, line)
 		} else if line.starts_with('BA_ "E2E') {
-			if why := apply_e2e_attr(mut msgs, by_id, line) {
+			if places.take_stated(line) {
+				// the network's own place of a profile's fields, read below
+			} else if !e2e_attr_read(line) {
+				unread.see(line)
+			} else if why := apply_e2e_attr(mut msgs, by_id, line) {
 				e2e_unread << why
 			}
 		} else if line.starts_with('BA_REL_ "E2E') {
@@ -542,6 +553,9 @@ pub fn parse_dbc(text string) !Database {
 			// a file-wide default is a declaration too, as for VFrameFormat: applied below to
 			// every message that states any E2E attribute of its own
 			e2e_defaults << line
+			places.take_default(line)
+		} else if line.starts_with('BA_DEF_ "E2EP01DataIdMode"') {
+			places.modes = frame_format_choices(line)
 		} else if line.starts_with('BA_ "VFrameFormat"') || line.starts_with('BA_ "CANFD_BRS"') {
 			fmt_lines << line
 		} else if line.starts_with('BA_DEF_DEF_ "CANFD_BRS"') {
@@ -644,12 +658,15 @@ pub fn parse_dbc(text string) !Database {
 			signals: sigs
 			groups:  mb.groups.clone()
 		}
+		out[out.len - 1].place_e2e(mut places, mb.e2e_bits)
 	}
+	e2e_unread << places.unused()
 	return Database{
 		messages:   out
 		nodes:      nodes
 		read_notes: read_notes
 		e2e_unread: e2e_unread
+		e2e_placed: places.placed
 		unread:     unread.lines()
 	}
 }
@@ -675,8 +692,9 @@ fn apply_tx_bu(mut msgs []MsgBuilder, by_id map[u32]int, line string) {
 // "<signal>";`, likewise E2ECrcSignal and E2EProfile, and `BA_ "E2EDataId" BO_ <id> <n>;` — onto
 // its message, or at SG_ scope (`BA_ "E2EDataId" SG_ <id> <signal> <n>;`) onto the declaration of
 // the signal group holding that signal (#615). A value that is not what the attribute holds is
-// left unset rather than guessed. Answers why a record was not read: another scope, or a message
-// the file does not define.
+// left unset rather than guessed. An E2EDataLength at SG_ scope is kept as written for the
+// declaration it sits on (e2e_places.v). Answers why a record was not read: another scope, or a
+// message the file does not define.
 fn apply_e2e_attr(mut msgs []MsgBuilder, by_id map[u32]int, line string) ?string {
 	f := line.trim_right(';').fields()
 	// f: BA_ "<name>" BO_ <id> <value…> — the value may be missing, which is malformed, not absent
@@ -707,10 +725,16 @@ fn apply_e2e_attr(mut msgs []MsgBuilder, by_id map[u32]int, line string) ?string
 		signal = f[4]
 		at = 5
 	}
+	value := if f.len > at { f[at..].join(' ').trim_space() } else { '' }
+	if f[1] == '"E2EDataLength"' {
+		if scope == 'BO_' {
+			return '${f[1]} at BO_ scope is not read (a data length is read on a signal group\'s declaration) — not applied, and a Save drops it'
+		}
+		msgs[idx].e2e_bits[signal] = value
+		return none
+	}
 	i := decl_index(mut msgs[idx].e2e, signal)
-	set_e2e_field(mut msgs[idx].e2e[i], f[1], if f.len > at { f[at..].join(' ').trim_space() } else {
-		''
-	}, true)
+	set_e2e_field(mut msgs[idx].e2e[i], f[1], value, true)
 	return none
 }
 

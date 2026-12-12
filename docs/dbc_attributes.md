@@ -43,7 +43,7 @@ BA_ "E2ETimeout" BO_ 769 300;
 
 | attribute | type | meaning |
 |---|---|---|
-| `E2ECounterSignal` | STRING | the signal holding the alive counter: for Profile 1, 4 bits — AUTOSAR lets it sit in either nibble, and blobly_net stamps it wherever its signal is; blobly_emb requires the low nibble of a byte other than the CRC's. For Profile 5, a whole byte, the one after the CRC's two |
+| `E2ECounterSignal` | STRING | the signal holding the alive counter: for Profile 1, 4 bits — AUTOSAR lets it sit in either nibble, and blobly_net stamps it wherever its signal is, outside the CRC's byte; blobly_emb requires the low nibble of a byte other than the CRC's. For Profile 5, a whole byte, the one after the CRC's two |
 | `E2ECrcSignal` | STRING | the signal holding the CRC: for Profile 1, 8 bits, exactly one byte; for Profile 5, 16 bits little-endian (Intel) on a byte boundary, so its low byte comes first |
 | `E2EProfile` | STRING | the profile. `"P01"` is AUTOSAR E2E Profile 1. `"PROFILE_01"` (AUTOSAR's name) and `"autosar_p01"` (blobly_net's internal name, written by builds before the `P01` spelling) read the same. `"P05"` is AUTOSAR E2E Profile 5 (CRC-16/CCITT-FALSE, an 8-bit counter 0..255), `"PROFILE_05"` and `"autosar_p05"` read the same. Both sides implement P01 and P05 on CAN frames. blobly_net's simulation also knows the checksum primitives `crc8_j1850`, `crc8_autosar`, `sum8` and `xor8`, which no AUTOSAR receiver accepts and blobly_emb refuses |
 | `E2EDataId` | INT | the 16-bit Data ID that goes into the CRC. 0 is a valid Data ID, so a message without this attribute has none, and Profiles 1 and 5 refuse it |
@@ -88,13 +88,74 @@ SIG_GROUP_ 291 TorqueGroup 1 : Torque_CRC Torque_Counter Torque;
 - blobly_net writes the attributes back where it read them, `SG_`-scope ones with a `BA_DEF_ SG_`
   definition, and every `SIG_GROUP_` record. A file using both scopes gets a definition for each.
 - An `E2E*` attribute at any other scope (`BU_`, `EV_`, a relation, the whole network) or naming a
-  message the file does not define is not read, and the load notes say so; a Save drops it.
+  message the file does not define is not read, and the load notes say so; a Save drops it. The
+  four network attributes [below](#a-groups-declaration-that-names-no-signals) are the exception.
+  An attribute named `E2E…` that is none of this page's (a converter's receiver tolerances,
+  `E2EP01MaxDeltaCounter` and the like) is counted with the records the reader does not take.
 - blobly_emb reads the `BO_` scope only.
+
+### A group's declaration that names no signals
+
+A DBC converted from an AUTOSAR system description often names neither signal. It states the
+profile, the Data ID and the data length on the group's CRC signal, and says once for the whole
+file where a profile's fields sit, in network attributes ([`dbc/e2e_places.dbc`](../dbc/e2e_places.dbc)
+is a small one):
+
+```
+BA_DEF_ SG_ "E2EProfile" STRING ;
+BA_DEF_ SG_ "E2EDataId" INT 0 65535;
+BA_DEF_ SG_ "E2EDataLength" INT 0 65535;
+BA_DEF_ "E2EP01CrcOffset" INT 0 65535;
+BA_DEF_ "E2EP01CounterOffset" INT 0 65535;
+BA_DEF_ "E2EP01DataIdMode" ENUM "all16Bit","alternating8Bit","lower12Bit","lower8Bit";
+BA_DEF_ "E2EP05Offset" INT 0 65535;
+BA_DEF_DEF_ "E2EP01CrcOffset" 0;
+BA_DEF_DEF_ "E2EP01CounterOffset" 8;
+BA_DEF_DEF_ "E2EP01DataIdMode" "all16Bit";
+BA_DEF_DEF_ "E2EP05Offset" 0;
+BA_ "E2EProfile" SG_ 291 Speed_CRC "P01";
+BA_ "E2EDataId" SG_ 291 Speed_CRC 68;
+BA_ "E2EDataLength" SG_ 291 Speed_CRC 32;
+SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;
+```
+
+blobly_net reads an `SG_`-scope declaration of Profile 1 or 5 that names neither signal by
+finding them, in a file that states where the profile's fields sit — `E2EP05Offset` for Profile
+5; `E2EP01CrcOffset`, `E2EP01CounterOffset` and `E2EP01DataIdMode` for Profile 1 — each as the
+file's default (`BA_DEF_DEF_`) or the network's own value (`BA_ "E2EP05Offset" 8;`), which wins.
+Nothing is guessed: in a file that leaves one out, the declaration stays one that names no
+signals.
+
+- The window is the signal group's, as above, and the offsets are bits from its first byte.
+- **The CRC is the signal the attributes sit on.** It must be the signal at the profile's place:
+  8 bits at `E2EP01CrcOffset` for Profile 1, 16 bits at `E2EP05Offset` for Profile 5.
+- **The counter is the signal of the same group at the profile's place**: 4 bits at
+  `E2EP01CounterOffset` for Profile 1, the 8 bits after the CRC's 16 for Profile 5.
+- `E2EDataLength`, in bits, must be the window's length where it is stated, on the signal or as
+  the file's default (0 states nothing). It is read at `SG_` scope only.
+- `E2EP01DataIdMode` must be `all16Bit`, the one mode these declarations are computed in: the
+  choice itself, or an index into the file's own `ENUM`.
+
+A declaration whose signals are not found so — a data length that is not the group's, a signal
+that is not at the CRC's place, no signal of the group at the counter's, another Data ID mode,
+an offset that is not a number — is not applied, and the load notes say why. Once found, the
+declaration is the same as one that names its signals: a Save writes `E2ECrcSignal` and
+`E2ECounterSignal` on it, and says that it leaves out the offsets and the data length, which the
+saved file no longer needs. A declaration that was not placed is dropped by a Save, which says
+so: written back without the attributes it was held to, a reload would place it by other rules.
+The signals are found once, when the file is read; an edit in the DBC editor does not place a
+declaration again. A network value (`BA_ "E2EP05Offset" 8;`) in a file with no declaration to
+hold to it is a load note, since a Save drops it.
+
+The place attributes say nothing about a declaration that names its signals: its Data ID goes
+into the CRC low byte then high, as [above](#ours-the-e2e-contract), whatever `E2EP01DataIdMode`
+the file states.
 
 Rules both readers follow:
 
 - **Positions come from the signals**, never from numbers in the attributes, so the layout is
-  stated once, in the `SG_` lines. For Profile 1 the CRC must be one whole byte and the counter 4
+  stated once, in the `SG_` lines. (The offsets above only say WHICH signals; a file that names
+  them needs none.) For Profile 1 the CRC must be one whole byte and the counter 4
   bits; for Profile 5 the CRC two bytes (low first) and the counter the byte after them. Neither
   may be a multiplexed signal: it would be stamped into every frame, over another mux branch's
   bits.
@@ -162,4 +223,5 @@ UNUSED-BIT-PATTERN, too); re-run the export to see what was left out. Nothing re
 | `GenMsgCycleTimeFast`, `GenMsgNrOfRepetition`, `GenMsgDelayTime`, `GenMsgStartDelayTime` (INT, ms or a count) | Vector | an event send's repetitions (after the first, a fast cycle apart), the least time between two sends of an event or mixed message (cyclic ones included), and the time from a simulated node's start to its first send. `arxml2dbc` writes these and `GenMsgSendType` from an ARXML PDU's transmission timing: its mode (`cyclic`; event `spontaneous`, `spontaneousWithRepetition` where it states repetitions, else `spontaneousWithDelay` where it states a minimum delay; mixed `cyclicAndSpontaneous`, `cyclicAndSpontaneousWithDelay` where it states a minimum delay), `NUMBER-OF-REPETITIONS`, `REPETITION-PERIOD` and `MINIMUM-DELAY`. Vector's enum has no choice for a delay beside repetitions or for repetitions on a mixed PDU: those are carried by `GenMsgDelayTime` / `GenMsgNrOfRepetition` alone |
 | `GenSigStartValue` (INT, raw; a `BA_DEF_ SG_` attribute) | Vector | the raw value a node sends before anything sets the signal — a negative one two's complement for a signed signal. A simulated node and a `senders:` generator send it for a signal they do not set; a script's `encode` / `send_message` start at raw 0. The file-wide `BA_DEF_DEF_` is the start value of every signal that states none (0 included); a Save writes a default of 0 and a record per signal starting elsewhere |
 | `VFrameFormat` (ENUM) | Vector | The message's frame format, read against the file's own enum (an index, or the quoted choice), per message or from `BA_DEF_DEF_`: `StandardCAN` / `ExtendedCAN` / `J1939PG` classic (`J1939PG` also marks a J1939 message, whose PGN blobly_net reads), `StandardCAN_FD` / `ExtendedCAN_FD` CAN-FD. blobly_net sends a message built by name — a simulated node, a generator, a script's send by name — in the format stated; written back on Save, and by `arxml2dbc`'s export. Read however the record's whitespace is spelled (CANdb++ writes `BA_DEF_DEF_  "VFrameFormat"` with two spaces) |
+| `E2EDataLength` (INT, bits; `SG_`), `E2EP01CrcOffset`, `E2EP01CounterOffset`, `E2EP05Offset` (INT, bits; network), `E2EP01DataIdMode` (ENUM or STRING; network) | AUTOSAR-converted databases | where the CRC and counter of a group's E2E declaration sit, for one that names neither signal ([above](#a-groups-declaration-that-names-no-signals)). Not written back on Save |
 | `CANFD_BRS` (ENUM `"0","1"`) | Vector | Whether a CAN-FD message switches its bit rate; unstated, `"1"` (the default of Vector's CAN-FD templates). Written back on Save for every CAN-FD message |
