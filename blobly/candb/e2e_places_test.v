@@ -27,7 +27,7 @@ fn test_a_declaration_naming_no_signals_takes_them_at_the_files_places() {
 fn test_the_networks_own_place_wins_over_the_default() {
 	moved := places_dbc.replace('Speed_Counter : 8|4@1+', 'Speed_Counter : 12|4@1+').replace('Torque_Counter : 40|4@1+',
 		'Torque_Counter : 44|4@1+')
-	// by the default the counter is looked for at bit 8 of the window
+	// by the file's default the counter is looked for at bit 8 of the window
 	assert parse_dbc(moved)!.e2e_notes().len == 2
 	db := parse_dbc(moved + 'BA_ "E2EP01CounterOffset" 12;\n')!
 	assert named(db, 'Chassis') == ['Speed_CRC: Speed_CRC/Speed_Counter',
@@ -42,23 +42,56 @@ fn test_a_declaration_whose_signals_are_not_found_is_said_and_not_applied() {
 	assert short.e2e_notes() == [
 		'Chassis.Speed_CRC: E2EDataLength is 24 bits, and its signal group SpeedGroup spans 32 — its E2E declaration is not applied, and a Save drops it',
 	]
-	// no signal of the counter's width where the file puts it
+	// no signal of the group, of the counter's width, where the file puts it
 	wide := parse_dbc(places_dbc.replace('Torque_Counter : 40|4@1+', 'Torque_Counter : 40|8@1+'))!
 	assert wide.e2e_notes() == [
-		'Chassis.Torque_CRC: no 4-bit signal at bit 40, where the file puts its profile\'s counter — its E2E declaration is not applied, and a Save drops it',
+		'Chassis.Torque_CRC: signal group TorqueGroup has no 4-bit signal at bit 40, where the file puts its profile\'s counter — its E2E declaration is not applied, and a Save drops it',
 	]
-	// a Data ID mode this app does not compute: Profile 1 only
-	mode := parse_dbc(places_dbc.replace('"all16Bit"', '"lower8Bit"'))!
-	assert named(mode, 'Chassis') == ['Speed_CRC: /', 'Torque_CRC: /']
-	assert named(mode, 'Turning') == ['Yaw_CRC: Yaw_CRC/Yaw_Counter']
-	assert mode.e2e_notes()[0].contains('E2EP01DataIdMode "lower8Bit" is not read (all16Bit is)')
+	other := parse_dbc(places_dbc.replace('TorqueGroup 1 : Torque_CRC Torque_Counter Torque;',
+		'TorqueGroup 1 : Torque_CRC Torque;'))!
+	assert other.e2e_notes().len == 1 && other.e2e_notes()[0].contains('has no 4-bit signal at bit 40')
+	// the declaration sits on a signal that is not at the CRC's place
+	off := parse_dbc(places_dbc.replace('SG_ 292 Yaw_CRC', 'SG_ 292 Yaw'))!
+	assert off.e2e_notes() == [
+		'Turning.Yaw: it is not the 16-bit signal at bit 8, where the file puts its profile\'s CRC — its E2E declaration is not applied, and a Save drops it',
+	]
+}
+
+fn test_profile_1_is_placed_in_the_one_data_id_mode_this_app_computes() {
+	// the default as a choice, the network's own value as an index into the file's ENUM
+	for said in ['BA_DEF_DEF_ "E2EP01DataIdMode" "lower8Bit";', 'BA_ "E2EP01DataIdMode" 3;'] {
+		db := parse_dbc(places_dbc + said + '\n')!
+		assert named(db, 'Chassis') == ['Speed_CRC: /', 'Torque_CRC: /']
+		assert named(db, 'Turning') == ['Yaw_CRC: Yaw_CRC/Yaw_Counter']
+		assert db.e2e_notes()[0].contains('E2EP01DataIdMode "lower8Bit" is not read (all16Bit is)')
+	}
+	assert parse_dbc(places_dbc + 'BA_ "E2EP01DataIdMode" 0;\n')!.e2e_notes() == []
+}
+
+fn test_a_file_that_states_no_places_has_none_guessed() {
+	// without the profile's place attributes the declaration stays one that names no signals
+	bare := parse_dbc(places_dbc.replace('BA_DEF_DEF_ "E2EP01CounterOffset" 8;', '').replace('BA_DEF_DEF_ "E2EP05Offset" 0;',
+		''))!
+	assert named(bare, 'Chassis') == ['Speed_CRC: /', 'Torque_CRC: /']
+	assert named(bare, 'Turning') == ['Yaw_CRC: /']
+	assert bare.e2e_placed == 0 && bare.e2e_notes() == []
+}
+
+fn test_an_e2e_attribute_no_declaration_is_read_from_is_counted_or_said() {
+	db := parse_dbc(places_dbc +
+		'BA_ "E2EP01MaxDeltaCounter" 3;\nBA_ "E2EP05Offset" SG_ 292 Yaw_CRC 8;\nBA_ "E2EDataLength" BO_ 292 64;\n')!
+	assert db.unread == ['attribute "E2EP01MaxDeltaCounter" × 1', 'attribute "E2EP05Offset" × 1']
+	assert db.e2e_notes() == [
+		'"E2EDataLength" at BO_ scope is not read (a data length is read on a signal group\'s declaration) — not applied, and a Save drops it',
+	]
+	assert named(db, 'Turning') == ['Yaw_CRC: Yaw_CRC/Yaw_Counter']
 }
 
 fn test_a_save_writes_the_signals_by_name_and_drops_what_was_not_placed() {
 	db := parse_dbc(places_dbc.replace('SG_ 291 Speed_CRC 32;', 'SG_ 291 Speed_CRC 24;'))!
 	assert db.save_drops() == [
 		'Chassis.Speed_CRC: E2EDataLength is 24 bits, and its signal group SpeedGroup spans 32 — its E2E declaration is not saved',
-		'2 E2E declarations found their signals at the file\'s places: saved naming their signals, without E2EDataLength and the E2EP01 / E2EP05 attributes',
+		'2 E2E declarations that name no signals are saved naming the signals found at the file\'s places, and the attributes they were found by are not written',
 	]
 	back := parse_dbc(db.to_dbc())!
 	assert named(back, 'Chassis') == ['Torque_CRC: Torque_CRC/Torque_Counter']

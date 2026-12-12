@@ -537,6 +537,8 @@ pub fn parse_dbc(text string) !Database {
 		} else if line.starts_with('BA_ "E2E') {
 			if places.take_stated(line) {
 				// the network's own place of a profile's fields, read below
+			} else if !e2e_attr_read(line) {
+				unread.see(line)
 			} else if why := apply_e2e_attr(mut msgs, by_id, line) {
 				e2e_unread << why
 			}
@@ -552,6 +554,8 @@ pub fn parse_dbc(text string) !Database {
 			// every message that states any E2E attribute of its own
 			e2e_defaults << line
 			places.take_default(line)
+		} else if line.starts_with('BA_DEF_ "E2EP01DataIdMode"') {
+			places.modes = frame_format_choices(line)
 		} else if line.starts_with('BA_ "VFrameFormat"') || line.starts_with('BA_ "CANFD_BRS"') {
 			fmt_lines << line
 		} else if line.starts_with('BA_DEF_DEF_ "CANFD_BRS"') {
@@ -688,8 +692,9 @@ fn apply_tx_bu(mut msgs []MsgBuilder, by_id map[u32]int, line string) {
 // "<signal>";`, likewise E2ECrcSignal and E2EProfile, and `BA_ "E2EDataId" BO_ <id> <n>;` — onto
 // its message, or at SG_ scope (`BA_ "E2EDataId" SG_ <id> <signal> <n>;`) onto the declaration of
 // the signal group holding that signal (#615). A value that is not what the attribute holds is
-// left unset rather than guessed. Answers why a record was not read: another scope, or a message
-// the file does not define.
+// left unset rather than guessed. An E2EDataLength at SG_ scope is kept as written for the
+// declaration it sits on (e2e_places.v). Answers why a record was not read: another scope, or a
+// message the file does not define.
 fn apply_e2e_attr(mut msgs []MsgBuilder, by_id map[u32]int, line string) ?string {
 	f := line.trim_right(';').fields()
 	// f: BA_ "<name>" BO_ <id> <value…> — the value may be missing, which is malformed, not absent
@@ -722,6 +727,9 @@ fn apply_e2e_attr(mut msgs []MsgBuilder, by_id map[u32]int, line string) ?string
 	}
 	value := if f.len > at { f[at..].join(' ').trim_space() } else { '' }
 	if f[1] == '"E2EDataLength"' {
+		if scope == 'BO_' {
+			return '${f[1]} at BO_ scope is not read (a data length is read on a signal group\'s declaration) — not applied, and a Save drops it'
+		}
 		msgs[idx].e2e_bits[signal] = value
 		return none
 	}

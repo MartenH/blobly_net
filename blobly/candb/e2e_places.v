@@ -9,19 +9,39 @@ module candb
 
 const e2e_place_names = ['E2EP01CrcOffset', 'E2EP01CounterOffset', 'E2EP01DataIdMode', 'E2EP05Offset']
 
+// the attributes a declaration is read from, at BO_ or SG_ scope
+const e2e_decl_names = ['E2ECounterSignal', 'E2ECrcSignal', 'E2EProfile', 'E2EDataId', 'E2ETimeout',
+	'E2EDataLength']
+
+// e2e_attr_read is whether a `BA_ "E2E…"` record is of an attribute a declaration is read from.
+fn e2e_attr_read(line string) bool {
+	f := line.fields()
+	return f.len > 1 && f[1].trim('"') in e2e_decl_names
+}
+
 // E2ePlaces is the file's network E2E attributes: their defaults, and the network's own values,
-// which win.
+// which win. `modes` is the file's own ENUM of E2EP01DataIdMode, which an index is read against,
+// and `length` the file-wide E2EDataLength, for a declaration that states none.
 struct E2ePlaces {
 mut:
 	defaults map[string]string
 	stated   map[string]string
+	modes    []string
+	length   string
 }
 
-// take_default reads a `BA_DEF_DEF_ "<name>" <value>;` record of a place attribute.
+// take_default reads a `BA_DEF_DEF_ "<name>" <value>;` record of a place attribute or of
+// E2EDataLength.
 fn (mut p E2ePlaces) take_default(line string) {
 	f := line.trim_right(';').fields()
-	if f.len >= 3 && f[1].trim('"') in e2e_place_names {
-		p.defaults[f[1].trim('"')] = f[2..].join(' ')
+	if f.len < 3 {
+		return
+	}
+	name := f[1].trim('"')
+	if name in e2e_place_names {
+		p.defaults[name] = f[2..].join(' ')
+	} else if name == 'E2EDataLength' {
+		p.length = f[2]
 	}
 }
 
@@ -46,9 +66,21 @@ fn (p E2ePlaces) text(name string) ?string {
 	return none
 }
 
-// bits is a place attribute's value, `usual` where the file states none.
-fn (p E2ePlaces) bits(name string, usual int) !int {
-	v := p.text(name) or { return usual }
+// states is whether the file says where `profile` (Profile 1 or 5) puts its fields: every place
+// attribute of the profile, as a default or the network's own value.
+fn (p E2ePlaces) states(profile string) bool {
+	names := if profile == 'autosar_p05' { e2e_place_names[3..] } else { e2e_place_names[..3] }
+	for n in names {
+		if n !in p.stated && n !in p.defaults {
+			return false
+		}
+	}
+	return true
+}
+
+// bits is a place attribute's value.
+fn (p E2ePlaces) bits(name string) !int {
+	v := p.text(name) or { return error('the file states no ${name}') }
 	n := e2e_u32(v) or { return error('${name} ${v} is not a number of bits') }
 	return int(n)
 }
@@ -63,72 +95,69 @@ struct E2eFields {
 }
 
 // fields is where `profile` (Profile 1 or 5) puts its CRC and counter: Profile 1's at the file's
-// two offsets, AUTOSAR's usual 0 and 8 where it states none, in the one Data ID mode this app
-// computes; Profile 5's CRC at the file's offset and its counter in the byte after the CRC's two.
+// two offsets, in the one Data ID mode this app computes (a choice, or an index into the file's
+// own ENUM); Profile 5's CRC at the file's offset and its counter in the byte after the CRC's two.
 fn (p E2ePlaces) fields(profile string) !E2eFields {
 	if profile == 'autosar_p05' {
-		at := p.bits('E2EP05Offset', 0)!
+		at := p.bits('E2EP05Offset')!
 		return E2eFields{at, 16, at + 16, 8}
 	}
-	mode := (p.text('E2EP01DataIdMode') or { 'all16Bit' }).trim('"')
+	raw := p.text('E2EP01DataIdMode') or { '' }
+	mode := frame_enum_choice(raw, p.modes)
 	if mode != 'all16Bit' {
-		return error('E2EP01DataIdMode "${mode}" is not read (all16Bit is)')
+		said := if mode == '' { raw } else { '"${mode}"' }
+		return error('E2EP01DataIdMode ${said} is not read (all16Bit is)')
 	}
-	return E2eFields{p.bits('E2EP01CrcOffset', 0)!, 8, p.bits('E2EP01CounterOffset', 8)!, 4}
-}
-
-// field_at is the signal `bits` wide whose lowest bit is payload bit `at`.
-fn (m Message) field_at(at int, bits int) ?string {
-	for s in m.signals {
-		if s.length == bits && s.lowest_bit() == at {
-			return s.name
-		}
-	}
-	return none
+	return E2eFields{p.bits('E2EP01CrcOffset')!, 8, p.bits('E2EP01CounterOffset')!, 4}
 }
 
 // place_e2e names the counter and CRC of each declaration that names neither — one at SG_ scope
-// under Profile 1 or 5 — as the signals at the file's places in its signal group's window.
-// `lengths` is the E2EDataLength stated on each signal, as written, which must be the window's.
-// A declaration whose signals are not found so is marked `unplaced` with the reason. Answers how
-// many it named.
+// under Profile 1 or 5, in a file that states the profile's places: the CRC is the signal the
+// declaration sits on, the counter the signal of its group at the file's place. `lengths` is the
+// E2EDataLength stated on each signal, as written, which must be the window's. A declaration
+// whose signals are not found so is marked `unplaced` with the reason. Answers how many it named.
 fn (mut m Message) place_e2e(p E2ePlaces, lengths map[string]string) int {
 	mut placed := 0
 	for i, d in m.e2e {
 		if d.signal == '' || d.counter != '' || d.crc != ''
-			|| d.profile !in ['autosar_p01', 'autosar_p05'] {
+			|| d.profile !in ['autosar_p01', 'autosar_p05'] || !p.states(d.profile) {
 			continue
 		}
 		// a signal no group holds is said by e2e_notes
-		w := m.e2e_window(d) or { continue }
-		crc, counter := m.e2e_fields(d.profile, w, p, lengths[d.signal] or { '' }) or {
+		g := m.group_holding(d.signal) or { continue }
+		w := m.group_window(g) or { continue }
+		counter := m.e2e_counter(d, g, w, p, lengths[d.signal] or { p.length }) or {
 			m.e2e[i].unplaced = err.msg()
 			continue
 		}
-		m.e2e[i].crc = crc
+		m.e2e[i].crc = d.signal
 		m.e2e[i].counter = counter
 		placed++
 	}
 	return placed
 }
 
-// e2e_fields is the CRC and counter signals of `profile` in window `w`, or why they cannot be
-// said: a stated data length that is not the window's, a place the file does not give, or no
-// signal of the field's width there.
-fn (m Message) e2e_fields(profile string, w E2eWindow, p E2ePlaces, length string) !(string, string) {
+// e2e_counter is the counter of declaration `d`, whose signal is its CRC, in group `g` spanning
+// window `w` — or why it cannot be said: a data length that is not the window's, a CRC signal
+// that is not at the file's place, or no signal of the group at the counter's.
+fn (m Message) e2e_counter(d E2eDecl, g SignalGroup, w E2eWindow, p E2ePlaces, length string) !string {
 	if length != '' {
 		n := e2e_u32(length) or { return error('E2EDataLength ${length} is not a number of bits') }
 		if n != 0 && n != u32(w.length * 8) {
 			return error('E2EDataLength is ${n} bits, and its signal group ${w.name} spans ${w.length * 8}')
 		}
 	}
-	f := p.fields(profile)!
-	first := w.offset * 8
-	crc := m.field_at(first + f.crc, f.crc_bits) or {
-		return error('no ${f.crc_bits}-bit signal at bit ${first + f.crc}, where the file puts its profile\'s CRC')
+	f := p.fields(d.profile)!
+	base := w.offset * 8
+	if crc := m.signal_named(d.signal) {
+		if crc.length != f.crc_bits || crc.lowest_bit() != base + f.crc {
+			return error('it is not the ${f.crc_bits}-bit signal at bit ${base + f.crc}, where the file puts its profile\'s CRC')
+		}
 	}
-	counter := m.field_at(first + f.counter, f.counter_bits) or {
-		return error('no ${f.counter_bits}-bit signal at bit ${first + f.counter}, where the file puts its profile\'s counter')
+	for s in m.signals {
+		if s.name in g.signals && s.length == f.counter_bits && s.lowest_bit() == base + f.counter {
+			return s.name
+		}
 	}
-	return crc, counter
+	return error('signal group ${w.name} has no ${f.counter_bits}-bit signal at bit ${base + f.counter}, where the file puts its profile\'s counter')
 }

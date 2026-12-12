@@ -143,7 +143,12 @@ pub fn (db Database) save_drops() []string {
 		}
 	}
 	if db.e2e_placed > 0 {
-		out << '${db.e2e_placed} E2E declarations found their signals at the file\'s places: saved naming their signals, without E2EDataLength and the E2EP01 / E2EP05 attributes'
+		what := if db.e2e_placed == 1 {
+			'1 E2E declaration that names no signals is'
+		} else {
+			'${db.e2e_placed} E2E declarations that name no signals are'
+		}
+		out << '${what} saved naming the signals found at the file\'s places, and the attributes they were found by are not written'
 	}
 	if db.unread.len > 0 {
 		out << 'not read, so not saved: ${db.unread.join(', ')}'

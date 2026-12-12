@@ -26,7 +26,7 @@ BA_DEF_ SG_ "E2EDataLength" INT 0 65535;
 BA_DEF_ SG_ "E2EDataId" INT 0 65535;
 BA_DEF_ "E2EP01CrcOffset" INT 0 65535;
 BA_DEF_ "E2EP01CounterOffset" INT 0 65535;
-BA_DEF_ "E2EP01DataIdMode" STRING ;
+BA_DEF_ "E2EP01DataIdMode" ENUM "all16Bit","alternating8Bit","lower12Bit","lower8Bit";
 BA_DEF_ "E2EP05Offset" INT 0 65535;
 BA_DEF_DEF_ "GenMsgCycleTime" 0;
 BA_DEF_DEF_ "E2EProfile" "none";
