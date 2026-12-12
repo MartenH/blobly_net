@@ -240,8 +240,11 @@ means a profile other than PROFILE_01 or PROFILE_05, a data-id mode other than A
 protected range that is not the whole frame.
 
 **Network management.** To keep the network awake for the ECU under test, the simulated nodes
-announce their NM PDU on the cluster's cycle while the run is up. With a plain DBC, state the
-cluster on the row and each announcing node's NM id and NID on the node:
+announce their NM PDU on the cluster's cycle while the run is up. A DBC that carries Vector's
+AUTOSAR NM attributes (`NmAsrMessage` on its NM messages, `NmAsrNodeIdentifier` on its nodes,
+the network's `NmAsrCanMsgCycleTime`) states all of it, and the nodes announce with nothing in
+the project. With a DBC that does not, state the cluster on the row and each announcing node's
+NM id and NID on the node:
 
 ```yaml
     nm: { lo: 0x500, hi: 0x53F, timeout_ms: 2000, cycle_ms: 200 }
@@ -400,11 +403,12 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
   left unread, with the reason, where two databases define equally many or the nearest defines
   fewer than half; `--map CAN3,,db/CAN03.dbc` reads a bus through a database whatever its ids
   say.
-- **The cycle.** A simulated node sends a message on the cycle its database states. That is the
-  recorded cycle when the typical recorded gap lies within a fifth of it. A message the database
-  gives no cycle — none stated, or a send type that is not cyclic — is never sent on its own; the
-  recording says whether it came on a period all the same (eight gaps in ten within a quarter of
-  the typical one) or not.
+- **The cycle.** A simulated node sends a message on the cycle its database states — an NM
+  message (`NmAsrMessage`) on the network's NM cycle, where its sender has a node identifier to
+  announce. That is the recorded cycle when the typical recorded gap lies within a fifth of it.
+  A message the database gives no cycle — none stated, or a send type that is not cyclic — is
+  never sent on its own; the recording says whether it came on a period all the same (eight gaps
+  in ten within a quarter of the typical one) or not.
 - **Protection.** Each E2E window a database declares is read against the recorded frames: the
   checksum computed again, the counter followed. A window reads as declared when no more than
   one frame in a hundred disagrees. A declaration that cannot be applied leaves its message

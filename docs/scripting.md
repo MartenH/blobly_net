@@ -910,7 +910,8 @@ it, and the declared nodes that never report. Like J1939 it reads what the scrip
 reads (`bus.recv`, `run()`, `expect`, the waits below), so a frame is still consumed once and the
 script's own sends are never in it. A channel reads it from its first frame where its wire has an
 NM configuration, the panel's rule: the system model's bus named like a row on the wire, else the
-wire's ARXML NM-PDU frames, else a row's own `nm:`. A wire with none has no reading unless the
+wire's ARXML NM-PDU frames, else the NM messages its DBC marks, else a row's own `nm:`. A wire
+with none has no reading unless the
 script states a range. The reading sends nothing; `nm.release` and `nm.request` act on the row's
 simulated nodes, which announce in the run ([nm.md](nm.md#simulated-nodes-announce)).
 

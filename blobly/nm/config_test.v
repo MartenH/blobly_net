@@ -131,6 +131,57 @@ fn test_the_order_is_system_then_arxml_then_project() {
 	assert b.source == .arxml
 }
 
+// dbc/nm_attrs.dbc: three nodes with a one-byte NM message and a node identifier each, a 200 ms
+// cycle and a 5 s timeout.
+fn dbc_db() candb.Database {
+	return candb.load_dbc_file(os.join_path(os.dir(@FILE), '..', '..', 'dbc', 'nm_attrs.dbc')) or {
+		panic(err)
+	}
+}
+
+fn test_else_the_nm_messages_a_dbc_marks() {
+	sys := sysview.System{}
+	c := configure(&sys, [own_row('body')], [candb.Database{}, dbc_db()]) or { panic('') }
+	assert c.source == .dbc && c.origin == 'DBC NM attributes'
+	assert c.describe() == 'NM frames 0x18FF0010 (29-bit), 0x18FF0011 (29-bit), 0x18FF0012 (29-bit)'
+	assert c.covers(0x18FF0011, true) && !c.covers(0x18FF0011, false) && !c.covers(0x18FF0013, true)
+	assert c.timeout_ms == 5000 && !c.timeout_default && c.cycle_ms == 200
+	assert c.declared.map('${it.name} ${it.nid} 0x${it.id:X}') == ['Door 16 0x18FF0010',
+		'Seat 17 0x18FF0011', 'Body 18 0x18FF0012']
+	// after an ARXML's frames, before the row's own range
+	a := configure(&sys, [own_row('body')], [arxml_db(), dbc_db()]) or { panic('') }
+	assert a.source == .arxml
+}
+
+fn test_a_dbcs_nodes_announce_their_identifier_in_the_frame_the_file_gives() {
+	sys := sysview.System{}
+	c := configure(&sys, [row('body')], [dbc_db()]) or { panic('') }
+	anns, notes := announcements(c, [project.NodeCfg{
+		name: 'Door'
+	}, project.NodeCfg{
+		name: 'Body'
+	}, project.NodeCfg{
+		name: 'Elsewhere'
+	}])
+	assert notes == []
+	assert anns.map('${it.node} 0x${it.id:X} ${it.cycle_ms} ${it.payload()}') == [
+		'Door 0x18FF0010 200 [16]',
+		'Body 0x18FF0012 200 [18]',
+	]
+	// a file that states no cycle takes the row's
+	mut bare := dbc_db()
+	bare.nm.cycle_ms = 0
+	r := project.Channel{
+		name: 'body'
+		nm:   project.NmCfg{
+			cycle_ms: 500
+			ranged:   false
+		}
+	}
+	d := configure(&sys, [r], [bare]) or { panic('') }
+	assert d.cycle_ms == 500
+}
+
 fn test_with_none_there_is_no_reading() {
 	sys := sysview.System{}
 	if c := configure(&sys, [row('CAN1')], [candb.Database{}]) {

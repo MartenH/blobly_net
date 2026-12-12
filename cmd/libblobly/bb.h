@@ -1723,7 +1723,8 @@ enum bb_nm_source {
 	BB_NM_SYSTEM = 0,       /* the system model (system.toml) */
 	BB_NM_ARXML = 1,        /* the wire's ARXML NM-PDU frames */
 	BB_NM_PROJECT = 2,      /* a row's own nm: setting */
-	BB_NM_SCRIPT = 3        /* bb_nm_attach_range */
+	BB_NM_SCRIPT = 3,       /* bb_nm_attach_range */
+	BB_NM_DBC = 4           /* the wire's DBC NM attributes (NmAsrMessage and its kin) */
 };
 typedef struct bb_nm_view {
 	int32_t  state;           /* an enum bb_nm_state */

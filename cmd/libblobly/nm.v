@@ -152,6 +152,7 @@ fn nm_source_code(s nm.Source) i32 {
 	return i32(match s {
 		.system { C.BB_NM_SYSTEM }
 		.arxml { C.BB_NM_ARXML }
+		.dbc { C.BB_NM_DBC }
 		.project { C.BB_NM_PROJECT }
 		.script { C.BB_NM_SCRIPT }
 	})

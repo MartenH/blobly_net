@@ -1,0 +1,42 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Door Seat Body
+
+BO_ 2566848528 NM_Door: 1 Door
+ SG_ Door_NodeId : 0|8@1+ (1,0) [0|255] "" Seat,Body
+
+BO_ 2566848529 NM_Seat: 1 Seat
+ SG_ Seat_NodeId : 0|8@1+ (1,0) [0|255] "" Door,Body
+
+BO_ 2566848530 NM_Body: 1 Body
+ SG_ Body_NodeId : 0|8@1+ (1,0) [0|255] "" Door,Seat
+
+BO_ 256 DoorState: 2 Door
+ SG_ Open : 0|1@1+ (1,0) [0|1] "" Body
+ SG_ Locked : 1|1@1+ (1,0) [0|1] "" Body
+
+BO_ 257 SeatState: 2 Seat
+ SG_ Occupied : 0|1@1+ (1,0) [0|1] "" Body
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_ "NmAsrMessage" ENUM "No","Yes";
+BA_DEF_ BU_ "NmAsrNodeIdentifier" HEX 0 255;
+BA_DEF_ "NmAsrCanMsgCycleTime" INT 0 65535;
+BA_DEF_ "NmAsrTimeoutTime" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_DEF_DEF_ "NmAsrMessage" "No";
+BA_DEF_DEF_ "NmAsrNodeIdentifier" 0;
+BA_DEF_DEF_ "NmAsrCanMsgCycleTime" 200;
+BA_DEF_DEF_ "NmAsrTimeoutTime" 5000;
+BA_ "GenMsgCycleTime" BO_ 256 100;
+BA_ "GenMsgCycleTime" BO_ 257 100;
+BA_ "NmAsrNodeIdentifier" BU_ Door 16;
+BA_ "NmAsrNodeIdentifier" BU_ Seat 17;
+BA_ "NmAsrNodeIdentifier" BU_ Body 18;
+BA_ "NmAsrMessage" BO_ 2566848528 1;
+BA_ "NmAsrMessage" BO_ 2566848529 1;
+BA_ "NmAsrMessage" BO_ 2566848530 1;

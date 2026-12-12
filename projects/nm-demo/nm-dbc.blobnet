@@ -1,0 +1,29 @@
+# Blobly Net project — simulated nodes announcing network management as their DBC states it,
+# zero drivers, no hardware.
+#
+# The cluster is read from the database's own NM attributes (dbc/nm_attrs.dbc: NmAsrMessage on
+# each node's NM message, NmAsrNodeIdentifier on each node, NmAsrCanMsgCycleTime and
+# NmAsrTimeoutTime for the network), so the project says nothing about NM. Door and Seat are
+# simulated, and each announces its node identifier in its one-byte NM message every 200 ms.
+# Body is declared and not simulated: missing. The channel is named after no bus of the
+# system.toml beside this file, whose cluster would otherwise be the one read.
+#
+#   BLOBLY_PROJECT=projects/nm-demo/nm-dbc.blobnet ./scripts/run_gui.sh
+#   → ▶ Start, then View ▸ Network Management
+#
+# tests/nm_dbc.lua reads the cluster back.
+project:
+  name: nm-dbc
+  version: 12
+
+channels:
+  - name: cabin
+    type: can
+    interface: inproc:NMDBC   # driver-free in-process bus
+    bitrate: 500000
+    enabled: true
+    databases:
+      - ../../dbc/nm_attrs.dbc
+    simulate:
+      - Door
+      - Seat

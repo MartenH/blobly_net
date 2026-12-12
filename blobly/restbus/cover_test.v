@@ -386,6 +386,18 @@ fn test_a_j1939_bus_is_matched_and_read_by_parameter_group() {
 	assert text.contains('0x0CF00421 EEC1 (Engine, by its parameter group)')
 }
 
+fn test_an_nm_message_is_judged_against_the_cycle_its_sender_announces_on() {
+	db := candb.load_dbc_file(os.join_path(os.dir(@FILE), '..', '..', 'dbc', 'nm_attrs.dbc')) or {
+		panic(err)
+	}
+	mut m := new_meter(db, ['Body'])
+	for i in 0 .. 30 {
+		m.add(transport.CanFrame{ id: 0x18FF0010, extended: true, data: [u8(16)] }, f64(i) * 0.2)
+	}
+	door := stream(m.done('can0', '', 'nm_attrs.dbc'), 'NM_Door')
+	assert door.cycle_ms == 200 && door.fit == .right
+}
+
 fn test_a_remote_frame_is_not_an_identity_a_bus_carries() {
 	mut s := IdSink{}
 	labels := canlog.Log{

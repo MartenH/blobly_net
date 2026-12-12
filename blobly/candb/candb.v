@@ -255,6 +255,8 @@ pub mut:
 	// the signal groups (`SIG_GROUP_`), in file order: what an SG_-scope E2E declaration's
 	// window is, and kept so a Save writes them back
 	groups []SignalGroup
+	// the frame carries its sender's NM PDU (a DBC's NmAsrMessage, dbc_nm.v)
+	nm bool
 }
 
 // SignalGroup is a `SIG_GROUP_` record: a named set of a message's signals.

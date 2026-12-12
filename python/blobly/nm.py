@@ -71,7 +71,7 @@ class NmReading:
     and `woken_active` whether it said active wake-up; `repeat_requested_by` the live nodes asking
     for a repeat. `nodes` are the reporters in the order first heard, then the missing ones;
     `missing` and `unknown` their names. `source` is where the configuration came from
-    ("system.toml", "ARXML", "project" or "script"), `origin` what it was read from, `cluster`
+    ("system.toml", "ARXML", "DBC", "project" or "script"), `origin` what it was read from, `cluster`
     its frames in words, `timeout_ms` the timeout (`timeout_default`: the configuration states
     none)."""
     state: str
