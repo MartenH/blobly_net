@@ -402,10 +402,13 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 	starts := start_value_lines(msgs) or { []string{} }
 	// the NM cluster (dbc_nm.v): [definitions], [defaults], [values]
 	nm_defs, nm_defaults, nm_vals := nm_records(msgs, db.nm)
+	// the bus's rates and type (dbc_bus.v), likewise
+	bus_defs, bus_defaults, bus_vals := bus_records(db.bus)
 	for a in attrs {
 		b << 'BA_DEF_ ${a.scope} "${a.name}" ${a.typ};'
 	}
 	b << nm_defs
+	b << bus_defs
 	if starts.len > 0 {
 		b << starts[0]
 	}
@@ -417,6 +420,7 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 		}
 	}
 	b << nm_defaults
+	b << bus_defaults
 	if starts.len > 0 {
 		b << starts[1]
 	}
@@ -430,6 +434,7 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 		}
 	}
 	b << nm_vals
+	b << bus_vals
 	if starts.len > 2 {
 		b << starts[2..]
 	}

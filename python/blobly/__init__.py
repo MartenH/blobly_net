@@ -81,6 +81,9 @@ __all__ += ["RecordCounts", "Recording", "Replay", "ReplayStatus"]
 # the CAN bridge into WSL (bridge.py)
 from . import bridge  # noqa: E402
 __all__ += ["bridge"]
+# a rest bus created from its databases (restbus.py)
+from . import restbus  # noqa: E402
+__all__ += ["restbus"]
 # bus metrics (metrics.py; Channel.load, Channel.diagnostics)
 from .metrics import BusDiagnostics, BusLoad, ErrorCounters  # noqa: E402
 __all__ += ["BusDiagnostics", "BusLoad", "ErrorCounters"]

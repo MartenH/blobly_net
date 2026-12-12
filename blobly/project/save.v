@@ -15,7 +15,7 @@ import strings
 pub fn (p Project) to_yaml() string {
 	mut b := strings.new_builder(1024)
 	b.writeln('project:')
-	b.writeln('  name: ${p.name}')
+	b.writeln('  name: ${yaml_scalar(p.name)}')
 	// the version THIS project needs, not blindly the newest: a file that uses no v3 feature stays
 	// v2 so an older build still opens it without a 'newer format' flag (codex #269)
 	b.writeln('  version: ${version_for(p)}')

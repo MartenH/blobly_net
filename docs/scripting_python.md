@@ -2277,6 +2277,7 @@ the package is named in this section.
 | `blobly.someip` | SOME/IP send, call and listen: see Module `blobly.someip`. |
 | `blobly.flash` | Flashing a blobly_emb bootloader: see Module `blobly.flash`. |
 | `blobly.bridge` | The CAN bridge into WSL: see Module `blobly.bridge`. |
+| `blobly.restbus` | A rest-bus project written from its databases: see Module `blobly.restbus`. |
 | `blobly.open(address)` | A `Bus` on `address`, any interface a row could name, with or without a project loaded ([Interfaces](#interfaces-by-address-and-discovery)). |
 | `blobly.interfaces()` | The interfaces present now, each an `Interface`, without a network wait. |
 | `blobly.discover_cansub(window_ms=700)` | The CANsub channels an mDNS browse of `window_ms` (1 to 10000) finds, each an `Interface`; `Refused` when no browse was possible. |
@@ -2371,6 +2372,12 @@ the block.
 | `blobly.bridge.rows(distro)` | A connected bridge's channels as interfaces (`"bridge:Ubuntu-24.04/vcan0"`); `[]` when it is not connected. |
 | `blobly.bridge.stop(distro)` | Disconnects a connected bridge, which ends it, and returns once it has gone. `BloblyError` (code -3) when it is not connected, or while a project is started; `Timeout` when it was cut but had not gone within 2 s. |
 | `blobly.bridge.program()` | The `canbridge` a start runs: beside the engine (the Windows wheel's), else beside the executable; `None` when there is none (a start then runs the distribution's own) and on Linux. |
+
+### Module `blobly.restbus`
+
+| name | what |
+|---|---|
+| `blobly.restbus.create(path, under_test, buses, *, interfaces=None, name=None, overwrite=False)` | Writes the project of a rest bus to `path` ([rest_bus.md](rest_bus.md#or-have-the-project-written)) and returns what there is to say about it, a `list[str]`. `under_test` is the ECU that is real on the bench, or a list of them; `buses` maps each bus's name to its database (a `.dbc`, an `.arxml#Cluster`, or a list of them), or is a list of databases (or one), each a bus named after its file. A bus is an in-process one named after it unless `interfaces` attaches it by name (`{"cabin": "can0"}`); its bitrate and CAN-FD setting are the database's. `Refused`, with nothing written: a database that does not load, an ECU under test no database names, two buses of one name or on one wire, an interface that is not a CAN one or carries a rate, and a file that exists unless `overwrite`. `ValueError` for an `interfaces` name no bus has. |
 
 ### Module `blobly.vector`
 
