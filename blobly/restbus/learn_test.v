@@ -493,6 +493,26 @@ fn test_a_rest_bus_created_with_a_recording_gets_each_bus_its_profile() {
 	assert false, 'the profile exists'
 }
 
+// What the dialog does in two steps: the recording read with nothing written, then the files.
+fn test_a_rest_bus_is_made_before_anything_is_written() {
+	dir := recorded('two_steps')
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	path := os.join_path(dir, 'bench.blobnet')
+	c := create_at(path, learning(dir))!
+	assert c.profiles.map(it.file) == ['bench/cabin.yaml']
+	assert !os.exists(path) && !os.exists(os.join_path(dir, 'bench'))
+	c.write(path, false)!
+	assert os.is_file(path) && os.is_file(os.join_path(dir, 'bench', 'cabin.yaml'))
+	// written again only when told to replace what is there
+	if _ := c.write(path, false) {
+		assert false, 'the project file exists'
+	}
+	c.write(path, true)!
+	assert project.load(path)!.channels[0].profile.messages.len == 1
+}
+
 fn test_a_bus_learns_from_the_recorded_bus_its_plan_names() {
 	dir := recorded('pin')
 	defer {

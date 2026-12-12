@@ -148,8 +148,9 @@ and need extracting again.
    with a recording reads each bus from the recorded bus its databases define and writes its
    file — a cycle the database does not state or states otherwise, and each signal's usual value
    where that is not its start value. `restbus --create --source` and Python's
-   `blobly.restbus.create(recording=)`; the recording in the dialog and the unpopulated window
-   are next.
+   `blobly.restbus.create(recording=)`, and the dialog's **Recording...**, whose **Create...**
+   asks where the project goes, reads the recording off the GUI thread and opens what it wrote.
+   The unpopulated window is next.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the

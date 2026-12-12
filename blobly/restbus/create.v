@@ -146,9 +146,9 @@ fn stem(ref string) string {
 	return os.file_name(file).all_before_last('.')
 }
 
-// file_stem is a bus's name as a file's: every character but ASCII letters, digits, `.`, `_`
-// and `-` an underscore.
-fn file_stem(name string) string {
+// file_stem is a name as a file's: every character but ASCII letters, digits, `.`, `_` and `-`
+// an underscore.
+pub fn file_stem(name string) string {
 	mut out := []u8{cap: name.len}
 	for c in name.bytes() {
 		out << if c.is_alnum() || c in [`.`, `_`, `-`] { c } else { `_` }
@@ -430,14 +430,10 @@ pub fn create(plan Plan, dir string) !Created {
 	}
 }
 
-// create_file creates the rest bus and writes its project to `path` — and, where the plan names
-// a recording, each bus's profile into a folder beside it named as the project file is, without
-// its extension. Refused, with nothing written, where the project file or a profile's exists
-// unless `overwrite`.
-pub fn create_file(path string, plan Plan, overwrite bool) !Created {
-	if os.exists(path) && !overwrite {
-		return error('${path} exists; name another file, or say to overwrite it')
-	}
+// create_at is create for a rest bus whose project file will be `path`: the database references
+// from its directory, and the profiles in a folder beside it named as the file is, without its
+// extension. Nothing is written.
+pub fn create_at(path string, plan Plan) !Created {
 	mut named := plan
 	if named.profiles_dir.trim_space() == '' {
 		file := os.file_name(path)
@@ -446,11 +442,21 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 	}
 	// the directory as named: asset_ref resolves it through its links, which abs_path's
 	// collapsing of `..` on paper would get wrong
+	return create(named, os.dir(path))
+}
+
+// write writes what create_at made for `path`: each bus's profile, then the project. Refused,
+// with nothing written, where the project file or a profile's exists unless `overwrite`.
+pub fn (c Created) write(path string, overwrite bool) ! {
 	dir := os.dir(path)
-	c := create(named, dir)!
-	for pr in c.profiles {
-		if os.exists(os.join_path(dir, pr.file)) && !overwrite {
-			return error('${os.join_path(dir, pr.file)} exists; name another project file, or say to overwrite it')
+	if !overwrite {
+		if os.exists(path) {
+			return error('${path} exists; name another file, or say to overwrite it')
+		}
+		for pr in c.profiles {
+			if os.exists(os.join_path(dir, pr.file)) {
+				return error('${os.join_path(dir, pr.file)} exists; name another project file, or say to overwrite it')
+			}
 		}
 	}
 	for pr in c.profiles {
@@ -459,5 +465,16 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 		os.write_file(file, pr.learned.to_yaml())!
 	}
 	c.project.save(path)!
+}
+
+// create_file creates the rest bus and writes its project to `path` — and, where the plan names
+// a recording, each bus's profile beside it (create_at, write). An existing project file is
+// refused before anything is read.
+pub fn create_file(path string, plan Plan, overwrite bool) !Created {
+	if os.exists(path) && !overwrite {
+		return error('${path} exists; name another file, or say to overwrite it')
+	}
+	c := create_at(path, plan)!
+	c.write(path, overwrite)!
 	return c
 }

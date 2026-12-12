@@ -198,6 +198,18 @@ you: one bus per database, `under_test:` naming the ECU, nothing else to type.
 4. **Create** replaces the open project with the rest bus, unsaved; **File ▸ Save As** keeps it,
    and **▶ Start** runs it.
 
+With a recording of the real network, the buses also learn what their databases do not state
+([Written from a recording](#written-from-a-recording)):
+
+1. **Recording...** takes an `.mf4` or a candump `.log`. Each row gets a **recorded bus** field:
+   leave it empty and a bus learns from the recorded bus whose ids its database defines, or type
+   the recorded bus's name where that is not the one.
+2. **Create...** asks where the project goes, since what the buses learned is written in files
+   beside it. The recording is read while the dialog says so; then the project and those files
+   are written and the project opened in place of the open one, with what each bus learned in
+   the Log. A file in the way is refused unless **replace existing files** is ticked, and Cancel
+   while the recording is read writes nothing.
+
 **From Python**, the same in one call:
 
 ```python
@@ -702,9 +714,8 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   control: it is the rest bus's own from then on.
 
 The example's `restbus-learned/cabin.yaml` is what that command wrote from the four-second
-recording beside it. The **New rest bus...** dialog does not take a recording yet, and the
-coverage report above measures the databases alone: the notes of a create are what say how much
-a recording added.
+recording beside it. The coverage report above measures the databases alone: the notes of a
+create are what say how much a recording added.
 
 ## Running it
 
