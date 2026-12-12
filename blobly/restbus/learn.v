@@ -1,0 +1,219 @@
+// What a recording teaches about a bus (docs/rest_bus_design.md, phase 2): the profile a row's
+// `learned:` names (blobly/project/learned.v). Per message another node sent on a cycle: that
+// cycle, where the simulation would send the message on none or on another; and per signal the
+// value it held, where that is not the value the database starts it at.
+module restbus
+
+import blobly.candb
+import blobly.project
+import blobly.sim
+import math
+
+// held_cap is how many distinct values a signal is followed by before it is one that moves.
+const held_cap = 16
+
+// held_parts is the equal parts a moving signal's range is read in.
+const held_parts = 64
+
+// Held is the values one signal held over a recording: each distinct raw value and how often —
+// or, once it has held more than held_cap, how often its value lay in each of held_parts parts
+// of what its bits hold, and the sum of the values there.
+struct Held {
+mut:
+	raws   []u64
+	counts []u64
+	moving bool
+	n      [held_parts]u64
+	sum    [held_parts]f64
+}
+
+// part_of is the part of signal `s`'s range raw value `raw` lies in, the parts in the order of
+// the numbers the bits spell.
+fn part_of(s candb.Signal, raw u64) int {
+	// two's complement to offset binary: a signed signal's negative half comes first
+	v := if s.is_signed { raw ^ (u64(1) << (s.length - 1)) } else { raw }
+	return int(if s.length > 6 { v >> (s.length - 6) } else { v })
+}
+
+fn (mut h Held) file(s candb.Signal, raw u64, times u64) {
+	p := part_of(s, raw)
+	h.n[p] += times
+	h.sum[p] += s.phys_from_raw(raw) * f64(times)
+}
+
+// saw takes the signal's raw value in one more frame.
+fn (mut h Held) saw(s candb.Signal, raw u64) {
+	if !h.moving {
+		for i, r in h.raws {
+			if r == raw {
+				h.counts[i]++
+				return
+			}
+		}
+		if h.raws.len < held_cap {
+			h.raws << raw
+			h.counts << 1
+			return
+		}
+		h.moving = true
+		for i, r in h.raws {
+			h.file(s, r, h.counts[i])
+		}
+	}
+	h.file(s, raw, 1)
+}
+
+// typical is the raw value the signal held: the one it held most often, the first seen of
+// several — or, for one that moves, the mean of the part of its range its median lies in. None
+// where no frame carried it.
+fn (h &Held) typical(s candb.Signal) ?u64 {
+	if !h.moving {
+		if h.raws.len == 0 {
+			return none
+		}
+		mut best := 0
+		for i, c in h.counts {
+			if c > h.counts[best] {
+				best = i
+			}
+		}
+		return h.raws[best]
+	}
+	mut total := u64(0)
+	for c in h.n {
+		total += c
+	}
+	mut seen := u64(0)
+	for p in 0 .. held_parts {
+		seen += h.n[p]
+		if seen * 2 >= total {
+			return s.raw_from_phys(h.sum[p] / f64(h.n[p]))
+		}
+	}
+	return none
+}
+
+// Learnt counts what a bus's profile holds, and what of the recording it leaves to the track.
+pub struct Learnt {
+pub:
+	messages []project.LearnedMsg
+	cycles   int // cycles of messages the simulation would send on none
+	changed  int // cycles of messages the simulation would send on another
+	values   int // signal values
+	unsent   int // messages of other nodes that came on no cycle: not sent by a profile
+}
+
+// follows is which of a message's signals a learning meter follows: each that carries a number
+// and is no window's counter or checksum, which the sender stamps.
+fn follows(msg candb.Message) []bool {
+	windows, _ := sim.declared_set(msg)
+	mut stamped := map[string]bool{}
+	for w in windows {
+		stamped[w.counter] = true
+		stamped[w.crc] = true
+	}
+	return msg.signals.map(it.is_scalar() && it.name !in stamped)
+}
+
+// held_in takes the signals frame payload `data` carries into the track's values.
+fn (mut t Track) held_in(data []u8) {
+	c := t.msg.carriage(data)
+	for i in 0 .. t.held.len {
+		if t.follow[i] && c.carries(t.msg.signals[i]) {
+			t.held[i].saw(t.msg.signals[i], t.msg.signals[i].raw_value(data))
+		}
+	}
+}
+
+// cycle_of is a recorded period as the cycle to send on: the nearest millisecond — or, within a
+// hundredth of it, the number of two digits and zeros (500, 1000, 5000), a sender's cycle being
+// a round number that a recording's clock reads as 502 or 4999.
+fn cycle_of(ms f64) int {
+	whole := math.max(math.round(ms), 1)
+	mut unit := 1.0
+	for whole / unit >= 100 {
+		unit *= 10
+	}
+	round := math.round(ms / unit) * unit
+	return int(if math.abs(round - ms) <= 0.01 * ms { round } else { whole })
+}
+
+// learnt is the bus's profile from what a learning meter followed, in the database's order of
+// messages. Per message another node sent: its cycle (cycle_of), where it came on one
+// (Timing.periodic) and the simulation sends it on none, or on another (Fit.differs); and each
+// followed signal's
+// typical value where the database starts it elsewhere. Left out: a message that came on no
+// cycle and has none (counted as `unsent`: nothing would send it), and the frame a node
+// announces network management on, sent as its NM PDU. A message recorded under several
+// identities — a J1939 group from several source addresses — is read from the one with the most
+// frames.
+pub fn (m &Meter) learnt() Learnt {
+	mut of := map[string]int{}
+	for i, t in m.tracks {
+		if t.held.len == 0 {
+			continue
+		}
+		j := of[t.msg.name] or { -1 }
+		if j < 0 || t.s.frames > m.tracks[j].s.frames {
+			of[t.msg.name] = i
+		}
+	}
+	span_s := m.last_s - m.first_s
+	mut out := []project.LearnedMsg{}
+	mut cycles := 0
+	mut changed := 0
+	mut values := 0
+	mut unsent := 0
+	for msg in m.db.messages {
+		i := of[msg.name] or { continue }
+		if m.db.announce_period(msg) > 0 {
+			continue
+		}
+		t := m.tracks[i]
+		timing := t.gaps.timing()
+		mut cycle := 0
+		if timing.periodic(span_s) {
+			came := cycle_of(timing.period_ms)
+			if t.s.cycle_ms == 0 {
+				cycle = came
+				cycles++
+			} else if fit_of(t.s.cycle_ms, timing, span_s) == .differs {
+				cycle = came
+				changed++
+			}
+		}
+		if t.s.cycle_ms == 0 && cycle == 0 {
+			unsent++
+			continue
+		}
+		mut vals := []project.LearnedValue{}
+		for k, s in msg.signals {
+			if !t.follow[k] {
+				continue
+			}
+			raw := t.held[k].typical(s) or { continue }
+			if raw == (if s.has_start { s.start_raw } else { u64(0) }) {
+				continue
+			}
+			vals << project.LearnedValue{
+				signal: s.name
+				value:  s.phys_from_raw(raw)
+			}
+		}
+		values += vals.len
+		if cycle > 0 || vals.len > 0 {
+			out << project.LearnedMsg{
+				message:  msg.name
+				cycle_ms: cycle
+				values:   vals
+			}
+		}
+	}
+	return Learnt{
+		messages: out
+		cycles:   cycles
+		changed:  changed
+		values:   values
+		unsent:   unsent
+	}
+}

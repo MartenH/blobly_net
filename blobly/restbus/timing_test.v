@@ -39,6 +39,25 @@ fn test_a_message_sent_only_while_active_is_still_steady() {
 	assert math.abs(t.period_ms - 10) < 1e-9
 }
 
+fn test_a_burst_now_and_then_is_steady_and_not_sent_on_a_cycle() {
+	// thirty frames a millisecond apart, every half second, for ten seconds
+	mut iv := Intervals{}
+	for _ in 0 .. 20 {
+		for _ in 0 .. 29 {
+			iv.add(0.001)
+		}
+		iv.add(0.471)
+	}
+	t := iv.timing()
+	assert t.steady() && math.abs(t.period_ms - 1) < 1e-9
+	assert math.abs(t.on_ms - 580) < 1e-6, 'the time it came a millisecond apart: ${t.on_ms}'
+	assert !t.periodic(10.0), 'at its period for a seventeenth of the recording'
+	assert fit_of(0, t, 10.0) == .sporadic
+	// a message on its cycle from four seconds into a ten-second recording is on a cycle
+	late := gaps_of(100, 60, 0).timing()
+	assert late.periodic(10.0) && !late.periodic(13.0)
+}
+
 fn test_gaps_all_over_are_not_a_period() {
 	mut iv := Intervals{}
 	for i in 0 .. 60 {
@@ -77,13 +96,13 @@ fn test_a_period_is_above_zero_and_inside_the_scale() {
 
 fn test_fit_compares_the_cycle_sent_with_the_one_recorded() {
 	at_20 := gaps_of(20, 100, 0).timing()
-	assert fit_of(20, at_20) == .right
-	assert fit_of(23, at_20) == .right, 'within a fifth of the cycle'
-	assert fit_of(100, at_20) == .differs
-	assert fit_of(10, at_20) == .differs
-	assert fit_of(1000, Timing{}) == .unjudged, 'one frame has no gap'
-	assert fit_of(0, at_20) == .periodic
-	assert fit_of(0, Timing{}) == .sporadic
+	assert fit_of(20, at_20, 2.0) == .right
+	assert fit_of(23, at_20, 2.0) == .right, 'within a fifth of the cycle'
+	assert fit_of(100, at_20, 2.0) == .differs
+	assert fit_of(10, at_20, 2.0) == .differs
+	assert fit_of(1000, Timing{}, 2.0) == .unjudged, 'one frame has no gap'
+	assert fit_of(0, at_20, 2.0) == .periodic
+	assert fit_of(0, Timing{}, 2.0) == .sporadic
 	assert Fit.right.sent() && Fit.differs.sent() && Fit.unjudged.sent()
 	assert !Fit.periodic.sent() && !Fit.sporadic.sent()
 }

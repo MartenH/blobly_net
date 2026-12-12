@@ -67,11 +67,23 @@ fn (iv &Intervals) mean_ms(lo int, hi int) f64 {
 	return if n == 0 { 0.0 } else { sum * 1000 / f64(n) }
 }
 
+// sum_ms is the gaps in buckets lo..hi added up, in milliseconds.
+fn (iv &Intervals) sum_ms(lo int, hi int) f64 {
+	mut sum := 0.0
+	for b in lo .. hi + 1 {
+		if b >= 0 && b < bucket_count {
+			sum += iv.sum[b]
+		}
+	}
+	return sum * 1000
+}
+
 // Timing is how often a message came.
 pub struct Timing {
 pub:
 	gaps      u64 // the gaps measured: one fewer than its frames
 	period_ms f64 // the typical gap: the mean of the gaps around the median
+	on_ms     f64 // how long it came at that gap: the gaps around the median, added up
 	low_ms    f64 // a tenth of the gaps are shorter than this
 	high_ms   f64 // a tenth of the gaps are longer than this
 	// the long gaps lie past the last bucket, which holds every length from there on: their
@@ -90,6 +102,7 @@ pub fn (iv &Intervals) timing() Timing {
 	return Timing{
 		gaps:      iv.n
 		period_ms: iv.mean_ms(mid - 1, mid + 1)
+		on_ms:     iv.sum_ms(mid - 1, mid + 1)
 		low_ms:    iv.mean_ms(lo, lo)
 		high_ms:   iv.mean_ms(hi, hi)
 		open:      hi == bucket_count - 1
@@ -107,6 +120,18 @@ pub fn (t Timing) steady() bool {
 		&& t.high_ms <= 1.25 * t.period_ms
 }
 
+// presence is the share of its bus's recording a message came on its period for, to be one sent
+// on a cycle.
+pub const presence = 0.5
+
+// periodic is whether the message was sent on a cycle over a recording of its bus `span_s`
+// seconds long: steady, and at that period for at least half of it. A burst now and then — the
+// pages of a list back to back, a message repeated while something is active — is steady too,
+// and sent on its period throughout would be many times the traffic recorded.
+pub fn (t Timing) periodic(span_s f64) bool {
+	return t.steady() && t.on_ms >= presence * span_s * 1000
+}
+
 // Fit is how what the simulation sends of a message, from the database alone, compares with
 // what a recording shows of it.
 pub enum Fit {
@@ -121,10 +146,10 @@ pub enum Fit {
 pub const cycle_tolerance = 0.2
 
 // fit_of compares the cycle the simulation sends a message on (candb.Message.cyclic_period, 0
-// for none) with how it came in a recording.
-pub fn fit_of(cycle_ms int, t Timing) Fit {
+// for none) with how it came in a recording of its bus `span_s` seconds long.
+pub fn fit_of(cycle_ms int, t Timing, span_s f64) Fit {
 	if cycle_ms <= 0 {
-		return if t.steady() { .periodic } else { .sporadic }
+		return if t.periodic(span_s) { .periodic } else { .sporadic }
 	}
 	if t.gaps == 0 {
 		return .unjudged

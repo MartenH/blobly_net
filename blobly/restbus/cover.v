@@ -117,6 +117,7 @@ pub:
 	bus       string // the recorded bus, as the recording labels it
 	name      string // the recording's own name for it, '' for none
 	database  string
+	pinned    bool // read through that database because the caller said so (Pin)
 	frames    u64
 	span_s    f64
 	remote    u64      // remote frames: a request, nobody's message
@@ -124,6 +125,7 @@ pub:
 	streams   []Stream // by kind, then id
 	missing   []Missing
 	silent    []string // nodes not under test with messages defined and none recorded
+	learnt    Learnt   // what a learning meter took for the bus's profile (learn.v)
 }
 
 struct Track {
@@ -132,6 +134,11 @@ mut:
 	gaps  Intervals
 	check bool
 	v     sim.Verifier
+	// a learning meter's, for a message another node sends: the message, which of its signals
+	// are followed (follows) and the values each held
+	msg    candb.Message
+	follow []bool
+	held   []Held
 }
 
 fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
@@ -142,6 +149,9 @@ fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
 		t.gaps.add(t_s - t.s.last_s)
 	}
 	t.s.last_s = t_s
+	if t.held.len > 0 {
+		t.held_in(f.data)
+	}
 	if !t.check {
 		return
 	}
@@ -167,6 +177,7 @@ pub struct Meter {
 	db         candb.Database
 	under_test []string
 	j1939      bool // the database declares J1939: the transport protocol's ids are its own
+	learn      bool // follows the values the other nodes' signals hold (learn.v)
 mut:
 	walker    player.Walker
 	index     map[u64]int // a wire identity's place in `tracks`
@@ -181,10 +192,21 @@ mut:
 
 // new_meter is a meter of a bus read through `db`, the nodes `under_test` being the ECU's.
 pub fn new_meter(db candb.Database, under_test []string) Meter {
+	return meter_of(db, under_test, false)
+}
+
+// new_learning_meter is new_meter for a meter that also follows the values each signal of the
+// other nodes' messages holds, for the bus's profile (Meter.learnt).
+pub fn new_learning_meter(db candb.Database, under_test []string) Meter {
+	return meter_of(db, under_test, true)
+}
+
+fn meter_of(db candb.Database, under_test []string, learn bool) Meter {
 	return Meter{
 		db:         db
 		under_test: under_test
 		j1939:      db.j1939_declared()
+		learn:      learn
 		walker:     player.new_walker(db, under_test, true)
 	}
 }
@@ -278,6 +300,11 @@ fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
 	}
 	msg := m.message_of(f, dec) or { return t }
 	m.recorded[wire_key(msg.id, msg.ext)] = true
+	if m.learn && t.s.owner == .others {
+		t.msg = msg
+		t.follow = follows(msg)
+		t.held = []Held{len: msg.signals.len}
+	}
 	t.s.name = msg.name
 	t.s.cycle_ms = m.period_of(msg)
 	t.s.send_type = msg.send_type_name
@@ -307,7 +334,7 @@ pub fn (m &Meter) done(bus string, name string, database string) BusReport {
 		streams << Stream{
 			...t.s
 			timing: timing
-			fit:    fit_of(t.s.cycle_ms, timing)
+			fit:    fit_of(t.s.cycle_ms, timing, m.last_s - m.first_s)
 		}
 	}
 	streams.sort_with_compare(fn (a &Stream, b &Stream) int {
@@ -368,5 +395,6 @@ pub fn (m &Meter) done(bus string, name string, database string) BusReport {
 		streams:   streams
 		missing:   missing
 		silent:    silent
+		learnt:    if m.learn { m.learnt() } else { Learnt{} }
 	}
 }

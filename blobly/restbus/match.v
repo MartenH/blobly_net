@@ -20,6 +20,7 @@ pub:
 	database int = -1 // its place among the sources given; -1 for none
 	defined  int    // how many of the bus's identities that database defines
 	why      string // why none was taken; '' where one was
+	pinned   bool   // the caller named the database (Pin), whatever the identities say
 }
 
 // Definer says which wire identities one database defines, as a meter reads them: by exact id
