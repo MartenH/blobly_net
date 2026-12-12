@@ -1,0 +1,23 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Body Camera Door
+
+BO_ 512 LaneHeader: 2 Camera
+ SG_ LaneCount : 0|4@1+ (1,0) [0|15] "" Body
+ SG_ Quality : 8|8@1+ (0.5,0) [0|100] "%" Body
+
+BO_ 513 DoorState: 2 Door
+ SG_ Open : 0|1@1+ (1,0) [0|1] "" Body
+ SG_ Angle : 8|8@1+ (1,0) [0|90] "deg" Body
+
+BO_ 514 BodyCommand: 1 Body
+ SG_ Wake : 0|1@1+ (1,0) [0|1] "" Camera,Door
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 513 100;
+BA_ "GenMsgCycleTime" BO_ 514 100;

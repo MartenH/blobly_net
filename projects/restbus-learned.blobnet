@@ -1,0 +1,21 @@
+# Rest bus with what a recording taught — zero drivers, no hardware, no recording at run time.
+#
+# One in-process CAN bus and its database, the ECU under test named once (`under_test: [Body]`),
+# and `learned:` naming a file beside the project that holds what a recording of the real bus
+# showed and the database does not state: LaneHeader's cycle (the database gives it none, so
+# without the file Camera would never send it) and the values its signals held.
+# docs/rest_bus.md says how the file is written and what it changes.
+#
+# tests/rest_bus_learned.lua runs against it.
+project:
+  name: Rest bus with what a recording taught
+  version: 16
+  under_test: [Body]
+
+buses:
+  - name: cabin
+    adapter: virtual
+    address: LEARNED_CABIN
+    databases:
+      - ../dbc/restbus_learned.dbc
+    learned: restbus-learned/cabin.yaml

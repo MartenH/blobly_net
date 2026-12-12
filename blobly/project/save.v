@@ -133,6 +133,9 @@ pub fn (p Project) to_yaml() string {
 		if ch.manifest != '' {
 			b.writeln('    manifest: ${yaml_scalar(ch.manifest)}')
 		}
+		if ch.learned != '' {
+			b.writeln('    learned: ${yaml_scalar(ch.learned)}')
+		}
 		// verify: MUST be written back, like protect: and uds: before it. A field the parser
 		// reads and the writer drops loads configured and saves empty, so the checks on the ECU
 		// under test silently disappear the first time the project is saved.
@@ -398,9 +401,11 @@ fn yaml_scalar(s string) string {
 	indicators := '[]{},#&*!|>\'"%@?:- '
 	// ANY `#`, not only ` #`: vlib's yaml reads `net.arxml#Body` as `net.arxml` and a comment,
 	// which the YAML spec does not (docs/known_issues.md)
-	// a name spelled like YAML's null reads back as no value
+	// a name spelled like YAML's null reads back as no value, one spelled like a boolean as
+	// `true` or `false`
 	needs := s[0] in indicators.bytes() || s.contains(': ') || s.contains('#')
-		|| s.contains('\n') || s[s.len - 1] == ` ` || s.to_lower() == 'null' || s == '~'
+		|| s.contains('\n') || s[s.len - 1] == ` `
+		|| s.to_lower() in ['null', 'true', 'false', 'yes', 'no', 'on', 'off'] || s == '~'
 	if !needs {
 		return s
 	}

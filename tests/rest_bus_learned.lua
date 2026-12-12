@@ -1,0 +1,54 @@
+-- @project ../projects/restbus-learned.blobnet
+-- A rest bus with a `learned:` file: what a recording showed that the database does not state.
+-- The database gives LaneHeader no cycle; the file gives it 50 ms and its signals' values, and
+-- DoorState, sent on the database's own cycle, takes one signal's value from the file.
+
+local function id_of(name) return dbc.message("cabin", name).id end
+
+-- how many frames of `id` arrive on the channel in window_ms
+local function count(channel, id, window_ms)
+  local n = 0
+  local deadline = now_ms() + window_ms
+  while now_ms() < deadline do
+    local f = bus.recv(channel, 20)
+    if f and f.id == id then n = n + 1 end
+  end
+  return n
+end
+
+test("a message with no cycle in the database is sent on the learned one", function()
+  sim.wait_ready(5000)
+  expect("cabin", id_of("LaneHeader"), 1000)
+  -- 50 ms: twenty a second; a loaded machine sends fewer, never one every 100 ms or none
+  local n = count("cabin", id_of("LaneHeader"), 1000)
+  check.truthy(n >= 12 and n <= 24, "LaneHeader came " .. n .. " times in a second")
+end)
+
+test("its signals start at the learned values", function()
+  local f = expect("cabin", id_of("LaneHeader"), 1000)
+  local s = decode("cabin", f.id, f.data)
+  check.equal(s.LaneCount, 2)
+  check.equal(s.Quality, 87.5)
+end)
+
+test("a message the database gives a cycle keeps it and takes its learned values", function()
+  local f = expect("cabin", id_of("DoorState"), 1000)
+  local s = decode("cabin", f.id, f.data)
+  check.equal(s.Angle, 35)
+  check.equal(s.Open, 0, "a signal the file does not name starts as the database says")
+  local n = count("cabin", id_of("DoorState"), 1000)
+  check.truthy(n >= 6 and n <= 12, "DoorState came " .. n .. " times in a second")
+end)
+
+test("a script still sets a learned signal", function()
+  sim.set("cabin", "Camera", "LaneHeader", "LaneCount", 3)
+  expect_signal("cabin", id_of("LaneHeader"), "LaneCount", 3, 1000)
+  local f = expect("cabin", id_of("LaneHeader"), 1000)
+  check.equal(decode("cabin", f.id, f.data).Quality, 87.5, "the other signals keep theirs")
+  sim.clear("cabin", "Camera", "LaneHeader", "LaneCount")
+  expect_signal("cabin", id_of("LaneHeader"), "LaneCount", 2, 1000)
+end)
+
+test("nothing of the ECU under test is sent", function()
+  check.equal(count("cabin", id_of("BodyCommand"), 400), 0)
+end)

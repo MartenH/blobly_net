@@ -1314,7 +1314,7 @@ fn (mut app App) save_cfg_text() {
 // apply_parsed_text folds already-validated project text into the model and rebuilds the
 // runtime view, leaving the captured session alone.
 fn (mut app App) apply_parsed_text(txt string) bool {
-	p := project.parse(txt) or { return false }
+	mut p := project.parse(txt) or { return false }
 	if !p.is_supported() {
 		return false
 	}
@@ -1330,6 +1330,11 @@ fn (mut app App) apply_parsed_text(txt string) bool {
 	// newly names, not again for the ones the project already had
 	dir := if app.proj_path == '' { '' } else { os.dir(app.proj_path) }
 	for n in p.reference_notes(dir, app.proj.references()) {
+		app.elog('${app.proj_path}: ${n}')
+		app.notify(n)
+	}
+	// each row's `learned:` file, read as Open reads it
+	for n in p.load_profiles(dir) {
 		app.elog('${app.proj_path}: ${n}')
 		app.notify(n)
 	}
