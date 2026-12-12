@@ -47,9 +47,9 @@ def create(path: _Path, under_test: str | Iterable[str],
     attaches it ({"cabin": "can0"}, an interface as a project row names it, without a rate); its
     rates and CAN-FD setting are the database's. `name` is the project's name.
 
-    Raises Refused with nothing written: a database that does not load, an ECU under test that
-    sends no message of them (the nodes that do are listed), two buses of one name or on one
-    wire, an interface that is not a CAN one, and a file that exists unless `overwrite`."""
+    Raises Refused with nothing written: a database that does not load, an ECU under test no
+    database names (the nodes they name are listed), two buses of one name or on one wire, an
+    interface that is not a CAN one, and a file that exists unless `overwrite`."""
     ecus = [under_test] if isinstance(under_test, str) else list(under_test)
     lines = [f"under_test={_field('under_test', e)}" for e in ecus]
     if name is not None:

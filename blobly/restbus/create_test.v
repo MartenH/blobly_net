@@ -55,6 +55,10 @@ fn test_a_rest_bus_is_a_row_per_bus_and_the_ecu_named_once() {
 	assert back.channels.map(it.name) == ['e2e_places', 'cabin']
 	assert back.channels.all(!it.builtin_uds)
 	assert back.notes == []
+	// a project name YAML would read otherwise is written quoted
+	mut named := two_buses(dir)
+	named.name = 'Rig: left #2'
+	assert project.parse(create(named, dir)!.project.to_yaml())!.name == 'Rig: left #2'
 }
 
 fn refusal(plan Plan) string {
@@ -72,8 +76,8 @@ fn test_a_plan_that_cannot_be_a_rest_bus_is_refused() {
 	p.under_test = []
 	assert refusal(p).starts_with('no ECU under test')
 	p = two_buses(dir)
-	p.under_test = ['Bdoy']
-	assert refusal(p) == 'Bdoy sends no message of these databases, so nothing would be left out for it; the nodes that send: Brake, Door, Seat, Body'
+	p.under_test = ['Body', 'Bdoy']
+	assert refusal(p) == 'Bdoy: no database names such a node, so nothing would be left out for it; the nodes they name: Brake, Body, Door, Seat'
 	p = two_buses(dir)
 	p.buses[0].databases = ['nowhere.dbc']
 	assert refusal(p).starts_with('nowhere: nowhere.dbc: ')
@@ -105,15 +109,12 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	os.write_file(db, 'BU_: Body Door\nBO_ 256 DoorState: 2 Door\n SG_ Open : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_DEF_ "BaudrateCANFD" INT 0 16000000;\nBA_DEF_ "BusType" STRING ;\nBA_DEF_DEF_ "Baudrate" 500000;\nBA_DEF_DEF_ "BaudrateCANFD" 2000000;\nBA_DEF_DEF_ "BusType" "CAN";\nBA_ "Baudrate" 250000;\nBA_ "BusType" "CAN FD";\n')!
 	mut plan := Plan{
 		name:       'Bench'
-		under_test: ['Body', 'Door']
+		under_test: ['Door']
 		buses:      [BusPlan{
 			databases: [db]
 			iface:     'can0'
 		}]
 	}
-	// Body sends nothing: refused before Door is looked at
-	assert refusal(plan).starts_with('Body sends no message')
-	plan.under_test = ['Door']
 	c := create(plan, dir)!
 	row := c.project.channels[0]
 	assert row.name == 'body' && row.adapter == 'socketcan' && row.iface == 'can0'
@@ -121,6 +122,28 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	assert row.databases == ['body.dbc']
 	assert c.notes == [
 		'body on can0 (CAN-FD 250000): simulates no node; Door left out',
+	]
+	// an ECU under test that only receives here is named by the database: every sender is
+	// simulated, and that it leaves nothing out is said
+	plan.under_test = ['Body']
+	listens := create(plan, dir)!
+	assert listens.notes == [
+		'body on can0 (CAN-FD 250000): simulates Door; Body sends nothing here',
+		"under_test: Body sends no message of any row's databases, so nothing is left out for it",
+	]
+	// a second file of the bus stating another rate, and one whose rate is not a number
+	other := os.join_path(dir, 'other.dbc')
+	os.write_file(other, 'BU_: Seat\nBO_ 257 SeatState: 2 Seat\n SG_ Occupied : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_ "Baudrate" 500000;\n')!
+	bad := os.join_path(dir, 'bad.dbc')
+	os.write_file(bad, 'BU_: Roof\nBO_ 258 RoofState: 2 Roof\n SG_ Open : 0|8@1+ (1,0) [0|255] "" Body\nBA_DEF_ "Baudrate" INT 0 1000000;\nBA_ "Baudrate" fast;\n')!
+	plan.under_test = ['Door']
+	plan.buses[0].databases << [other, bad]
+	several := create(plan, dir)!
+	assert several.project.channels[0].bitrate == 250000
+	assert several.notes == [
+		'bad.dbc: Baudrate fast is not a rate in bit/s; not read, and a Save drops it',
+		'body: its databases state different baudrates (body.dbc 250000, other.dbc 500000); set to the first, 250000',
+		'body on can0 (CAN-FD 250000): simulates Seat, Roof; Door left out',
 	]
 }
 
