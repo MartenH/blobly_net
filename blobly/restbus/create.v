@@ -21,6 +21,10 @@ pub mut:
 	// where it is attached, as a project's `interface:` reads (`can0`, `pcan:PCAN_USBBUS1`,
 	// `vector:1`, `inproc:NAME`); '' is an in-process bus named after the row
 	iface string
+	// the databases as already loaded, one per entry of `databases` (bus_facts gives them): a
+	// caller asking about a plan again as it is edited does not read the files again. Empty:
+	// read here
+	loaded []candb.Loaded
 }
 
 // Plan is what a rest bus is created from.
@@ -121,8 +125,12 @@ pub fn create(plan Plan, dir string) !Created {
 		mut dbs := []candb.Database{}
 		mut rates := []string{} // what each file states its bus runs at, and its data phase
 		mut data_rates := []string{}
-		for ref in refs {
-			loaded := candb.open_database(ref) or { return error('${name}: ${ref}: ${err.msg()}') }
+		for k, ref in refs {
+			loaded := if bp.loaded.len == refs.len {
+				bp.loaded[k]
+			} else {
+				candb.open_database(ref) or { return error('${name}: ${ref}: ${err.msg()}') }
+			}
 			dbs << loaded.db
 			// but for the records it does not read; an ARXML's report is its file's, whichever
 			// cluster is asked for
