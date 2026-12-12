@@ -11,6 +11,7 @@
 // `ip link set can0 type can bitrate … sample-point …`.
 module project
 
+import arrays
 import blobly.candb
 import blobly.transport
 import os
@@ -778,6 +779,8 @@ pub mut:
 	notes []string
 	// every key of the file no section of key_table lists (unknown_keys), also among `notes`
 	unknown_keys []string
+	// what of the rows' `learned:` files is not read (load_profiles), also among `notes`
+	learned_unread []string
 }
 
 // iface_with_bitrate is the interface string a transport should actually be opened with.
@@ -1093,10 +1096,11 @@ pub fn parse(text string) !Project {
 	return p
 }
 
-// strict_refusals is what a strict load refuses of the file itself: its unknown keys, unless the
-// file is of a newer schema than this build's, whose keys this build cannot know.
+// strict_refusals is what a strict load refuses of the file itself and its rows' `learned:` files:
+// the unknown keys and what of a profile is not read (load_profiles), unless the file is of a
+// newer schema than this build's, whose keys this build cannot know.
 pub fn (p Project) strict_refusals() []string {
-	return if p.is_supported() { p.unknown_keys } else { [] }
+	return if p.is_supported() { arrays.append(p.unknown_keys, p.learned_unread) } else { [] }
 }
 
 // load reads and parses a project file.

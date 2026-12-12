@@ -105,7 +105,7 @@ The transport layer is untouched: parse composes `adapter`+`address` into the ex
 
 ## Schema (evolved, back-compatible)
 
-`schema_version` bumps to 2 (now 14: a Save writes the version the project's features need,
+`schema_version` bumps to 2 (now 16: a Save writes the version the project's features need,
 `version_for` in `blobly/project/project.v`). New files use `buses:` + `adapter`/`address`/`network`; old
 files (`channels:` + `interface:`) still load — the parser accepts the legacy keys and
 decomposes `interface:` into `adapter`+`address`.

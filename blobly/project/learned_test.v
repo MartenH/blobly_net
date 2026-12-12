@@ -45,9 +45,11 @@ fn test_a_profile_reads_and_writes_back_as_itself() {
 	assert l.messages[0].values == [LearnedValue{'Open', 3}, LearnedValue{'Angle', 12.5}]
 	again, said := parse_learned(l.to_yaml())!
 	assert said == [] && again == l
-	// a value that needs every digit, a name YAML would read otherwise, a message with nothing
+	// a value that needs every digit, names YAML would read otherwise, a message with nothing
 	odd := Learned{
-		messages: [
+		recording: 'drive, day 2 [wet].mf4'
+		bus:       'CAN 1}'
+		messages:  [
 			LearnedMsg{
 				message: 'No'
 				values:  [LearnedValue{'null', 1.0 / 3.0}, LearnedValue{'Big', 1.25e20},
@@ -79,6 +81,15 @@ fn test_what_a_profile_cannot_say_is_refused_and_a_key_not_read_is_said() {
 	assert refusal('messages:\n  - message: A\n    values: { S: high }\n') == 'A: S: high is not a number'
 	assert refusal('messages:\n  - message: A\n    values: [1, 2]\n') == 'A: values: is not a mapping of signal to value'
 	assert refusal('messages: 3\n') == 'messages: is not a list'
+	// a bare word YAML reads as a boolean is no name; quoted it is one
+	assert refusal('messages:\n  - message: On\n') == "a message entry's name reads as true, not as text: quote it"
+	quoted, _ := parse_learned('messages:\n  - message: "On"\n')!
+	assert quoted.messages[0].message == 'On'
+	// a key left empty states nothing
+	bare, said := parse_learned('messages:\n  - message: A\n    cycle_ms:\n    values:\n')!
+	assert said == [] && bare.messages == [LearnedMsg{
+		message: 'A'
+	}]
 	_, notes := parse_learned('sauce: x\nsource: { recording: a, lane: 2 }\nmessages:\n  - message: A\n    cycle: 10\n')!
 	assert notes == [
 		'unknown key `sauce` in the profile (known: source, messages)',
@@ -136,13 +147,16 @@ fn test_a_row_reads_its_profile_where_the_project_is_and_writes_the_key_back() {
 	}
 	os.write_file(os.join_path(dir, 'body.dbc'), learned_dbc)!
 	os.write_file(os.join_path(dir, 'restbus', 'body.yaml'), learned_yaml)!
-	text := 'project:\n  name: Bench\n  version: 16\nbuses:\n  - name: body\n    adapter: virtual\n    address: body\n    databases: [body.dbc]\n    learned: restbus/body.yaml\n  - name: gone\n    adapter: virtual\n    address: gone\n    learned: restbus/nowhere.yaml\n  - name: bad\n    adapter: virtual\n    address: bad\n    learned: body.dbc\n'
+	text := 'project:\n  name: Bench\n  version: 16\nbuses:\n  - name: body\n    adapter: virtual\n    address: body\n    databases: [body.dbc]\n    learned: restbus/body.yaml\n  - name: gone\n    adapter: virtual\n    address: gone\n    learned: restbus/nowhere.yaml\n  - name: bad\n    adapter: virtual\n    address: bad\n    learned: body.dbc\n  - name: eth\n    adapter: doip\n    address: 127.0.0.1:13400\n    learned: restbus/body.yaml\n'
 	p := parse_at(text, dir)!
 	assert p.channels[0].learned == 'restbus/body.yaml'
 	assert p.channels[0].profile.messages.len == 3
-	assert p.notes.len == 2
+	assert p.notes.len == 3
 	assert p.notes[0] == 'gone: learned: restbus/nowhere.yaml cannot be read; nothing learned is applied'
 	assert p.notes[1].starts_with('bad: learned: body.dbc: ') && p.notes[1].ends_with('; nothing learned is applied')
+	assert p.notes[2] == 'eth: learned: only a CAN bus takes one; restbus/body.yaml is not read'
+	// a strict load refuses what of the profiles is not read
+	assert p.strict_refusals() == p.notes
 	// the row's database carries what was learned; a row with no profile its database as it is
 	db := candb.parse_dbc(learned_dbc)!
 	assert p.channels[0].row_db(db).message_named('DoorState')?.cyclic_period() == 70
@@ -150,7 +164,8 @@ fn test_a_row_reads_its_profile_where_the_project_is_and_writes_the_key_back() {
 	// the key is written back, under the schema that has it, and is a reference like a database
 	assert version_for(p) == 16
 	back := parse_at(p.to_yaml(), dir)!
-	assert back.channels.map(it.learned) == ['restbus/body.yaml', 'restbus/nowhere.yaml', 'body.dbc']
+	assert back.channels.map(it.learned) == ['restbus/body.yaml', 'restbus/nowhere.yaml', 'body.dbc',
+		'restbus/body.yaml']
 	assert back.channels[0].profile == p.channels[0].profile
 	assert 'restbus/body.yaml' in p.references()
 	mut moved := p
