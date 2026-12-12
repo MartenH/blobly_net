@@ -70,8 +70,7 @@ pub fn database_rates(dbs []candb.Database) ClusterRates {
 	mut fd := false
 	for db in dbs {
 		from_arxml := db.arxml.name != ''
-		b := if from_arxml { db.arxml.baudrate } else { db.bus.baudrate }
-		d := if from_arxml { db.arxml.fd_baudrate } else { db.bus.fd_baudrate }
+		b, d := stated_rates(db)
 		if baud == 0 {
 			baud = b
 		}
@@ -89,6 +88,15 @@ pub fn database_rates(dbs []candb.Database) ClusterRates {
 		fd_baudrate: fd_baud
 		fd:          fd
 	})
+}
+
+// stated_rates is the rates one database states for its bus, nominal and data phase, 0 where it
+// states none.
+pub fn stated_rates(db candb.Database) (int, int) {
+	if db.arxml.name != '' {
+		return db.arxml.baudrate, db.arxml.fd_baudrate
+	}
+	return db.bus.baudrate, db.bus.fd_baudrate
 }
 
 // arxml_bus_rates reads a cluster's statement about its bus — FD decided by the frames

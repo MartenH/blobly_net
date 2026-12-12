@@ -68,8 +68,12 @@ def create(path: _Path, under_test: str | Iterable[str],
             raise ValueError(f"interfaces: no bus {n!r} (buses: {', '.join(b for b, _ in named)})")
     for n, dbs in named:
         lines.append("|".join(["bus=" + n, _field("interface", attach.get(n, "")), *dbs]))
+    out = os.fspath(path)
+    if "\0" in out:  # a C string would end there and name another file
+        raise ValueError(f"a path has no NUL: {out!r}")
     lib = _lib.lib()
     with _lib.state_lock:  # the notes are the library's until the next create
-        _lib.check(lib.bb_restbus_create(os.fsencode(os.fspath(path)), "\n".join(lines).encode(),
+        # the plan carries file names: encoded as the file system's, so one that is not UTF-8 passes
+        _lib.check(lib.bb_restbus_create(os.fsencode(out), os.fsencode("\n".join(lines)),
                                          1 if overwrite else 0))
         return [_lib.text(lib.bb_restbus_note(i)) for i in range(lib.bb_restbus_note_count())]

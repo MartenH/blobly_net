@@ -1,7 +1,8 @@
 // What a DBC states about the bus it describes, in the network attributes Vector's templates
 // define: `Baudrate`, `BaudrateCANFD` and `BusType`. Each is the file's `BA_` record at network
-// scope, else the attribute's `BA_DEF_DEF_`. Carried on the Database (`bus`) and written back by a
-// Save; a merge (merge_dbs) carries none, as for `nm`.
+// scope, else the attribute's `BA_DEF_DEF_` unless the file defines the attribute at an object's
+// scope. Carried on the Database (`bus`) and written back by a Save; a merge (merge_dbs) carries
+// none, as for `nm`.
 module candb
 
 const bus_attr_names = ['Baudrate', 'BaudrateCANFD', 'BusType']
@@ -24,11 +25,21 @@ struct BusAttrs {
 mut:
 	values   map[string]string // the BA_ records at network scope
 	defaults map[string]string // the BA_DEF_DEF_ records
+	scoped   map[string]bool   // defined at an object's scope: its default is not the network's
 }
 
+const object_scopes = ['BU_', 'BO_', 'SG_', 'EV_']
+
 // take keeps `line` when it is one of these attributes' `BA_` at network scope or its
-// `BA_DEF_DEF_`.
+// `BA_DEF_DEF_`. A `BA_DEF_` is looked at for its scope and left to the reader.
 fn (mut c BusAttrs) take(line string) bool {
+	if line.starts_with('BA_DEF_ ') {
+		def := line['BA_DEF_ '.len..].trim_space()
+		if def.all_before(' ') in object_scopes && def.all_after('"').all_before('"') in bus_attr_names {
+			c.scoped[def.all_after('"').all_before('"')] = true
+		}
+		return false
+	}
 	is_default := line.starts_with('BA_DEF_DEF_ "')
 	if !is_default && !line.starts_with('BA_ "') {
 		return false
@@ -44,26 +55,37 @@ fn (mut c BusAttrs) take(line string) bool {
 		return true
 	}
 	// at network scope the value follows the name; an object keyword puts it at another scope
-	if value.all_before(' ') in ['BU_', 'BO_', 'SG_', 'EV_'] {
+	if value.all_before(' ') in object_scopes {
 		return false
 	}
 	c.values[name] = value
 	return true
 }
 
-// resolve is the bus the records state, the file's own record before the attribute's default,
-// with a note per rate that is not a number.
+// stated is what the file says of the network's `name`: its own record, else the default of an
+// attribute not defined at an object's scope.
+fn (c BusAttrs) stated(name string) ?string {
+	if v := c.values[name] {
+		return v
+	}
+	if name in c.scoped {
+		return none
+	}
+	return c.defaults[name] or { return none }
+}
+
+// resolve is the bus the records state, with a note per rate that is not a number.
 fn (c BusAttrs) resolve() (DbcBus, []string) {
 	mut notes := []string{}
 	mut rates := map[string]int{}
 	for name in ['Baudrate', 'BaudrateCANFD'] {
-		value := c.values[name] or { c.defaults[name] or { continue } }
+		value := c.stated(name) or { continue }
 		rates[name] = attr_count(value) or {
 			notes << '${name} ${value} is not a rate in bit/s; not read, and a Save drops it'
 			continue
 		}
 	}
-	bus_type := c.values['BusType'] or { c.defaults['BusType'] or { '' } }
+	bus_type := c.stated('BusType') or { '' }
 	return DbcBus{
 		baudrate:    rates['Baudrate']
 		fd_baudrate: rates['BaudrateCANFD']

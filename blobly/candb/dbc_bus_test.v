@@ -37,6 +37,9 @@ fn test_a_rate_that_is_not_one_is_said() {
 	assert db.bus.baudrate == 0
 	assert db.read_notes == ['Baudrate fast is not a rate in bit/s; not read, and a Save drops it']
 	assert db.unread == ['attribute "Baudrate" × 1']
+	// an attribute of the name defined for nodes: its default is a node's, not the bus's
+	node := parse_dbc('BU_: A\nBO_ 256 M: 2 A\nBA_DEF_ BU_ "Baudrate" INT 0 1000000;\nBA_DEF_DEF_ "Baudrate" 125000;\n')!
+	assert node.bus.baudrate == 0
 }
 
 // A Save writes what was read, and its output reads back the same with nothing unread.
