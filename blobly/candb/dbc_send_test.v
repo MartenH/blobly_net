@@ -293,3 +293,9 @@ fn test_signal_send_types_survive_a_save() {
 	// a database that states none writes none
 	assert !parse_dbc(send_dbc)!.to_dbc().contains('GenSigSendType')
 }
+
+fn test_an_enum_choice_keeps_a_comma_inside_its_quotes() {
+	line := 'BA_DEF_ SG_  "GenSigSendType" ENUM  "Cyclic","Reserved, not used","OnChange";'
+	assert frame_format_choices(line) == ['Cyclic', 'Reserved, not used', 'OnChange']
+	assert frame_format_choices('BA_DEF_ BO_ "X" ENUM A, B;') == ['A', 'B']
+}

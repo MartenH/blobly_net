@@ -919,9 +919,22 @@ const canfd_brs_enum = 'ENUM "0","1"'
 fn frame_format_choices(line string) []string {
 	i := line.index('ENUM') or { return [] }
 	mut out := []string{}
-	for part in line[i + 4..].replace(';', '').split(',') {
-		out << part.trim_space().trim('"')
+	mut cur := []u8{}
+	mut quoted := false
+	// a comma outside quotes ends a choice; inside them it is part of the name
+	for c in line[i + 4..].bytes() {
+		if c == `"` {
+			quoted = !quoted
+		} else if quoted {
+			cur << c
+		} else if c == `,` {
+			out << cur.bytestr()
+			cur.clear()
+		} else if c !in [`;`, ` `, `\t`, `\r`] {
+			cur << c
+		}
 	}
+	out << cur.bytestr()
 	return out
 }
 
