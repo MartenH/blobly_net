@@ -165,7 +165,8 @@ fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
 	at_ms := (r.t_s - s.t0_s) * 1000.0
 	if ext && s.picks[i].tp.len > 0 && is_transport(r.id) {
 		// a transfer that ends whole here goes in as the frames of a transfer of the database's
-		// message to the same address, at its announcement (the joiner's clock is the track's)
+		// message to the same address (a PDU2 group has none: a BAM), at its announcement (the
+		// joiner's clock is the track's)
 		s.raw.rows.clear()
 		s.raw.rows << r
 		ev := s.picks[i].joiner.feed(s.raw.frame(0), at_ms)
@@ -277,7 +278,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	}
 	// the tracks: one beginning and one span for every bus, so their tracks loop in step
 	mut tracks_s := 0.0
-	if out.any(it.learnt.tracked.len > 0 || it.learnt.carried.len > 0) {
+	if out.any(it.learnt.tracked.len > 0) {
 		mut t0 := math.inf(1)
 		mut end := math.inf(-1)
 		for m in sink.meters {

@@ -718,7 +718,7 @@ by hand. Its interface column is not read.
   of it, whatever length the database gives the message (a database often gives a message 8
   bytes that is longer only now and then), and to the address it went to — a broadcast as a
   BAM, one to a node as a connection to that node ([J1939](j1939.md)) — paced as any the node
-  sends. The packets' own times are not kept. A transfer that is not whole (a packet missing,
+  sends. A group with no destination in its id (PDU2) is a BAM either way. The packets' own times are not kept. A transfer that is not whole (a packet missing,
   an abort) is not sent, and counted in a warning at Start; the answers of the receiving node
   need not be in the file.
 - **The payload** is sent at the length the database gives the message. One recorded longer is
@@ -794,14 +794,19 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   message learns no values, its payloads being the recorded ones. One recorded under another
   identity than the database's (a J1939 group from another source address) is written under
   the database's.
-  - **A message that came as transfers** (J1939's transport protocol: one past 8 bytes) and
-    that the database gives no cycle is the track's too, whatever its rhythm was: each whole
-    transfer of it is written as a transfer of the database's message to the address it went
-    to, at the time it was announced. So are the transfers of a message on no cycle that came
-    as single frames too. A transfer the recording cuts short, or that was aborted, is not a
-    whole one. Of several source addresses one message came from, the one with the most whole
-    transfers is written. The transfers left out — of a message sent on a cycle, or from
-    another address — are counted in a line of their own.
+  - **A message that came as transfers** (J1939's transport protocol: one past 8 bytes)
+    learns like any other: each whole transfer is one occurrence of the message, so its cycle
+    and its signals' values are learned from them, and a message that came as single frames
+    and as transfers is read from both, whatever priority its single frames carry. Where it
+    came on no cycle it is the track's, and each whole transfer of it is written as a transfer
+    of the database's message to the address it went to, at the time it was announced. A
+    transfer the recording cuts short, or that was aborted, is not a whole one.
+  - **A transfer the database's message would not go out as** — longer or shorter than the
+    database gives the message, or to another address than its id names — cannot be sent from
+    the database. Where the database gives the message no cycle it is the track's, though it
+    came on one, and goes out as recorded. Where the database gives it a cycle it is sent as
+    the database says, and the note counts such messages
+    (`1 message came as transfers of another length, or to another address, than the database gives`).
   - A bus's track takes at most 100000 frames. Where one is full the tracks of every bus end
     there, and the note says how much of the recording they hold
     (`..., the recording's first 612.4 s`). Cycles and values are still learned from all of it.
@@ -809,7 +814,7 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
     it goes out when the recording sent it, asked or not.
 - **Not learned:** the messages of the ECU under test; the counter and checksum of a protected
   window that was populated, which the simulated node stamps live; the frame a node announces
-  network management on; the cycle and the values of a message that came only as transfers.
+  network management on.
 - **Where the files go.** A folder beside the project named after it (`bench.blobnet`:
   `bench/cabin.yaml`, and `bench/cabin.log` for its track). A bus that learned nothing gets no
   file. A file in the way is refused like the project's own, unless `overwrite=True`

@@ -386,7 +386,8 @@ fn test_a_transfer_is_tracked_as_the_database_s_message() {
 	b := r.buses[0]
 	assert b.learnt.messages.map(it.message) == ['Status', 'Faults', 'Config']
 	assert b.learnt.messages.all(it.track && it.values.len == 0)
-	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00}, Carried{0xEF00, 0x31, 0x18EF2A00}]
+	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, true},
+		Carried{0xEF00, 0x31, 0x18EF2A00, true}]
 	// the BAM from the database's source address, the Status frame recorded inside it after it,
 	// the connection's request and packets to the database's node; the cut BAM is not there
 	assert b.track.frames.map(it.id) == [u32(0x1CECFF00), 0x1CEBFF00, 0x1CEBFF00, 0x1CEBFF00,
@@ -435,7 +436,7 @@ BA_ "GenMsgCycleTime" BO_ 2566841600 1000;
 // A transfer is in the track as the recording had it: one of a message that also came as
 // single frames beside them, a broadcast as a broadcast whatever node the database addresses
 // the message to, and from the address that sent whole ones, not the one that announced most.
-// A transfer of a message sent on a cycle is left out, and said.
+// A transfer of a message sent on a cycle is an occurrence its values are learned from.
 fn test_a_transfer_is_tracked_as_it_was_recorded() {
 	dir := os.join_path(os.vtmp_dir(), 'restbus_track_mixed_${os.getpid()}')
 	os.rmdir_all(dir) or {}
@@ -489,11 +490,14 @@ fn test_a_transfer_is_tracked_as_it_was_recorded() {
 		learn:      true
 	})!
 	b := r.buses[0]
-	assert b.learnt.messages.map(it.message) == ['Faults', 'Config']
-	assert b.learnt.messages.all(it.track)
-	assert b.learnt.tracked == [Tracked{0x18FECA21, true, 0x18FECA00, true}]
-	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00}, Carried{0xEF00, 0x32, 0x18EF2A00}]
-	assert b.learnt.left == 1
+	assert b.learnt.messages.map(it.message) == ['Faults', 'Config', 'Hours']
+	assert b.learnt.messages.map(it.track) == [true, true, false]
+	assert b.learnt.tracked == [Tracked{0x18FECA21, true, 0x18FECA00, true},
+		Tracked{0x18EFFF32, true, 0x18EF2A00, true}]
+	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false},
+		Carried{0xEF00, 0x32, 0x18EF2A00, true}]
+	// Hours keeps the database's cycle and learns the value its transfer carried
+	assert b.learnt.messages[2].values == [project.LearnedValue{'Total', 0x03020100}]
 	bam := [u32(0x1CECFF00), 0x1CEBFF00, 0x1CEBFF00]
 	mut ids := [u32(0x18FECA00), 0x18FECA00]
 	ids << bam
@@ -514,8 +518,175 @@ fn test_a_transfer_is_tracked_as_it_was_recorded() {
 		}]
 		recording:  os.join_path(dir, 'haul.log')
 	})!
-	assert 'truck: learned from recorded bus can0 (1.2 s, 16 frames): 1 message that came on no cycle and 1 that came as transfers (10 frames in bench/truck.log), in bench/truck.yaml' in c.notes
-	assert 'truck: 1 recorded transfer left out: of a message sent on a cycle, or from another address than its track holds' in c.notes
+	assert 'truck: learned from recorded bus can0 (1.2 s, 16 frames): 1 signal value, 1 message that came on no cycle and 1 that came as transfers (10 frames in bench/truck.log), in bench/truck.yaml' in c.notes
+}
+
+// A J1939 database whose Trip is 20 bytes and states no cycle; Own is the ECU under test's.
+const trip_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566844928 Own: 8 SUT
+ SG_ Level : 0|8@1+ (1,0) [0|255] "" Truck
+BO_ 2566841856 Trip: 20 Truck
+ SG_ Dist : 0|16@1+ (1,0) [0|65535] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+'
+
+// A whole transfer is an occurrence of its message: one that came as transfers on a cycle
+// learns the cycle and its values like a message of one frame, and is not the track's.
+fn test_a_message_that_came_as_transfers_on_a_cycle_learns_like_any() {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_track_trip_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	os.write_file(os.join_path(dir, 'truck.dbc'), trip_dbc)!
+	trip := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFEE6, 0xFF, 0x21)
+		extended: true
+		data:     []u8{len: 20, init: u8(index)}
+	})!
+	// a frame of the ECU's own, which the bus is matched to its database by
+	mut es := [
+		at_s(0.4, transport.CanFrame{
+			id:       0x18FEF200
+			extended: true
+			data:     []u8{len: 8}
+		}),
+	]
+	for n in 0 .. 8 {
+		for k, f in trip {
+			es << at_s(0.5 + n + 0.01 * k, f)
+		}
+	}
+	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
+	db := candb.load_dbc_file(os.join_path(dir, 'truck.dbc'))!
+	r := cover_file(os.join_path(dir, 'haul.log'), Options{
+		under_test: ['SUT']
+		sources:    [Source{'truck', db}]
+		learn:      true
+	})!
+	l := r.buses[0].learnt
+	assert l.messages == [
+		project.LearnedMsg{
+			message:  'Trip'
+			cycle_ms: 1000
+			values:   [project.LearnedValue{'Dist', 0x0100}]
+		},
+	]
+	assert l.cycles == 1 && l.tracked == [] && l.carried == []
+	assert r.buses[0].track.frames == []
+}
+
+// A message that came as single frames and as transfers is one message of the track, whichever
+// came first and whatever priority its single frames have: a transfer's frames carry the
+// transport protocol's priority, not the message's.
+fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_priority() {
+	db := candb.parse_dbc(mixed_dbc)!
+	single := transport.CanFrame{
+		id:       0x0CFECA21
+		extended: true
+		data:     [u8(4), 0, 0, 0, 0, 0, 0, 0]
+	}
+	faults := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFECA, 0xFF, 0x21)
+		extended: true
+		data:     []u8{len: 20, init: u8(0x40 + index)}
+	})!
+	for transfer_first in [true, false] {
+		dir := os.join_path(os.vtmp_dir(), 'restbus_track_prio_${os.getpid()}')
+		os.rmdir_all(dir) or {}
+		os.mkdir_all(dir)!
+		defer {
+			os.rmdir_all(dir) or {}
+		}
+		at := if transfer_first { [0.8, 1.3, 0.5, 1.6] } else { [0.2, 1.3, 0.5, 1.6] }
+		mut es := [at_s(at[0], single), at_s(at[1], single)]
+		for start in at[2..] {
+			for k, f in faults {
+				es << at_s(start + 0.01 * k, f)
+			}
+		}
+		es.sort(a.t_s < b.t_s)
+		os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
+		r := cover_file(os.join_path(dir, 'haul.log'), Options{
+			under_test: ['SUT']
+			sources:    [Source{'truck', db}]
+			learn:      true
+		})!
+		b := r.buses[0]
+		assert b.learnt.messages.map(it.message) == ['Faults']
+		assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true}]
+		assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false}]
+		whole, broken := b.track.rejoined(db)
+		assert broken == 0
+		assert whole.frames.map(it.data.len).sorted() == [8, 8, 20, 20]
+	}
+}
+
+// The simulation sends a message from the database. One that came as transfers the database's
+// message would not go out as — longer here — stays the track's though it came on a cycle,
+// where the database gives it none; with a cycle there it is sent as the database says, and
+// said.
+fn test_a_transfer_the_database_would_not_send_is_the_track_s_or_said() {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_track_odd_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	os.write_file(os.join_path(dir, 'truck.dbc'), mixed_dbc + 'BO_ 2566844928 Own: 8 SUT\n SG_ Level : 0|8@1+ (1,0) [0|255] "" Truck\n')!
+	faults := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFECA, 0xFF, 0x00)
+		extended: true
+		data:     []u8{len: 20, init: u8(0x40 + index)}
+	})!
+	hours := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFEE5, 0xFF, 0x00)
+		extended: true
+		data:     []u8{len: 24, init: u8(index)}
+	})!
+	// a frame of the ECU's own, which the bus is matched to its database by
+	mut es := [
+		at_s(0.4, transport.CanFrame{
+			id:       0x18FEF200
+			extended: true
+			data:     []u8{len: 8}
+		}),
+	]
+	for n in 0 .. 8 {
+		for k, f in faults {
+			es << at_s(0.5 + n + 0.01 * k, f)
+		}
+		for k, f in hours {
+			es << at_s(0.7 + n + 0.01 * k, f)
+		}
+	}
+	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
+	c := create_at(os.join_path(dir, 'bench.blobnet'), Plan{
+		under_test: ['SUT']
+		buses:      [BusPlan{
+			databases: [os.join_path(dir, 'truck.dbc')]
+		}]
+		recording:  os.join_path(dir, 'haul.log')
+	})!
+	l := c.project.channels[0].profile
+	assert l.messages == [
+		project.LearnedMsg{
+			message: 'Faults'
+			track:   true
+		},
+		project.LearnedMsg{
+			message: 'Hours'
+			values:  [project.LearnedValue{'Total', 0x03020100}]
+		},
+	]
+	whole, broken := c.project.channels[0].track.rejoined(candb.load_dbc_file(os.join_path(dir,
+		'truck.dbc'))!)
+	assert broken == 0
+	assert whole.frames.map(it.data.len) == []int{len: 8, init: 20}
+	assert 'truck: 1 message came as transfers of another length, or to another address, than the database gives: sent as the database says' in c.notes
 }
 
 // A large recording is read as a stream: its tracks are the ones the loaded recording gives.

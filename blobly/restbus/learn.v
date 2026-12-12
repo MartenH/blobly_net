@@ -5,6 +5,7 @@
 module restbus
 
 import blobly.candb
+import blobly.j1939
 import blobly.project
 import blobly.sim
 import math
@@ -108,13 +109,14 @@ pub:
 }
 
 // Carried is a message the bus's track sends that the recording holds as transfers (J1939's
-// transport protocol): the group and the source address they came from, and the database's id,
-// which the track holds them under.
+// transport protocol): the group and the source address they came from, the database's id,
+// which the track holds them under, and whether it came as transfers only.
 pub struct Carried {
 pub:
 	pgn   u32
 	sa    u8
 	as_id u32
+	only  bool
 }
 
 // Learnt counts what a bus's profile holds, and names what of the recording its track holds.
@@ -126,8 +128,10 @@ pub:
 	values   int // signal values
 	windows  int // protected windows their senders do not populate
 	tracked  []Tracked // messages of other nodes that came on no cycle: sent by the track
-	carried  []Carried // messages the track sends whose transfers it holds too
-	left     int       // whole transfers of other nodes' messages the track does not hold
+	carried  []Carried // those of them the track holds transfers of
+	// messages sent on the database's cycle that came as transfers the database's message does
+	// not go out as (Meter.occurred): of another length, or to another address
+	misfits int
 }
 
 // follows is which of a message's signals a learning meter follows: each that carries a number
@@ -166,18 +170,20 @@ fn cycle_of(ms f64) int {
 // messages. Per message another node sent: its cycle (cycle_of), where it came on one
 // (Timing.periodic) and the simulation sends it on none, or on another (Fit.differs); each
 // followed signal's typical value where the database starts it elsewhere; and each protected
-// window its sender does not populate (Reading.unpopulated). A message that came on no cycle
-// and has none is the track's (`track: true`, named in `tracked`): its payloads are the
-// recorded ones, so it learns no values. So is a message of another node the recording holds
-// only as transfers (J1939's transport protocol) and the simulation sends on no cycle. A
-// message the track sends has its whole transfers in the track too, named in `carried` by the
-// source address that sent the most; every other whole transfer — of a message sent on a
-// cycle, or from another address — is counted in `left`. Left out: the frame a node
-// announces network management on, sent as its NM PDU. A message recorded under several identities — a J1939
-// group from several source addresses — is read from the one with the most frames, and its
-// track holds that one's. A profile is by name: of several messages of one name the first is learned, of several
-// signals of one name in a message the first, and of an id defined twice the definition its
-// frames were read through.
+// window its sender does not populate (Reading.unpopulated). A message that came on no cycle and
+// has none is the track's (`track: true`, named in `tracked`): its payloads are the recorded ones,
+// so it learns no values. A whole transfer (J1939's transport protocol) is an occurrence of its
+// message like a frame (Meter.occurred), so a message that came as transfers learns the same way;
+// one the track sends has its transfers in the track too, named in `carried`. The simulation
+// sends a message from the database, so one the database gives no cycle whose transfers it would
+// not go out as (misfits: another length, another address) is the track's though it came on a
+// cycle; with a cycle in the database it is sent as the database says, and counted in `misfits`.
+// Left out: the frame a node announces network management on, sent as its NM PDU. A message
+// recorded under several identities — a J1939 group from several source addresses, or to several
+// — is read from the one with the most frames and transfers, and its track holds that one's
+// frames and every transfer of the group from that address. A profile is by name: of several messages of one name
+// the first is learned, of several signals of one name in a message the first, and of an id
+// defined twice the definition its frames were read through.
 pub fn (m &Meter) learnt() Learnt {
 	mut of := map[u64]int{} // a message's identity in the database -> its track
 	for i, t in m.tracks {
@@ -198,24 +204,10 @@ pub fn (m &Meter) learnt() Learnt {
 	mut windows := 0
 	mut tracked := []Tracked{}
 	mut carried := []Carried{}
-	mut held := 0 // whole transfers the track holds
+	mut misfits := 0
 	mut named := map[string]bool{}
 	for msg in m.db.messages {
-		key := wire_key(msg.id, msg.ext)
-		most := m.most_whole(key)
-		i := of[key] or {
-			// no frame of its own: the transfers that carried it
-			if most.n > 0 && !named[msg.name] && m.period_of(msg) == 0 {
-				named[msg.name] = true
-				carried << Carried{most.pgn, most.sa, msg.id}
-				held += most.n
-				out << project.LearnedMsg{
-					message: msg.name
-					track:   true
-				}
-			}
-			continue
-		}
+		i := of[wire_key(msg.id, msg.ext)] or { continue }
 		t := m.tracks[i]
 		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0 {
 			continue
@@ -223,7 +215,7 @@ pub fn (m &Meter) learnt() Learnt {
 		named[msg.name] = true
 		timing := t.gaps.timing()
 		mut cycle := 0
-		if timing.periodic(span_s) {
+		if timing.periodic(span_s) && (t.s.cycle_ms > 0 || t.misfits == 0) {
 			came := cycle_of(timing.period_ms)
 			if t.s.cycle_ms == 0 {
 				cycle = came
@@ -236,10 +228,11 @@ pub fn (m &Meter) learnt() Learnt {
 		by_track := t.s.cycle_ms == 0 && cycle == 0
 		if by_track {
 			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext}
-			if most.n > 0 {
-				carried << Carried{most.pgn, most.sa, msg.id}
-				held += most.n
+			if t.transfers > 0 {
+				carried << Carried{j1939.pgn(t.s.id), u8(t.s.id & 0xFF), msg.id, u64(t.transfers) == t.s.frames}
 			}
+		} else if t.misfits > 0 {
+			misfits++
 		}
 		// a window whose counter and checksum never changed is one its sender does not populate:
 		// named, and its fields learned as the signals they then are; any other window's are
@@ -286,10 +279,6 @@ pub fn (m &Meter) learnt() Learnt {
 			}
 		}
 	}
-	mut left := -held
-	for w in m.whole {
-		left += w.n
-	}
 	return Learnt{
 		messages: out
 		cycles:   cycles
@@ -298,6 +287,6 @@ pub fn (m &Meter) learnt() Learnt {
 		windows:  windows
 		tracked:  tracked
 		carried:  carried
-		left:     left
+		misfits:  misfits
 	}
 }
