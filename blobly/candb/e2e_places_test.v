@@ -50,6 +50,11 @@ fn test_a_declaration_whose_signals_are_not_found_is_said_and_not_applied() {
 	other := parse_dbc(places_dbc.replace('TorqueGroup 1 : Torque_CRC Torque_Counter Torque;',
 		'TorqueGroup 1 : Torque_CRC Torque;'))!
 	assert other.e2e_notes().len == 1 && other.e2e_notes()[0].contains('has no 4-bit signal at bit 40')
+	// the file's own data length holds a declaration that states none
+	whole := parse_dbc(places_dbc.replace('BA_ "E2EDataLength" SG_ 292 Yaw_CRC 40;', '').replace('BA_DEF_DEF_ "E2EDataLength" 0;',
+		'BA_DEF_DEF_ "E2EDataLength" 32;'))!
+	assert whole.e2e_notes().len == 1
+		&& whole.e2e_notes()[0].contains('E2EDataLength is 32 bits, and its signal group YawGroup spans 40')
 	// the declaration sits on a signal that is not at the CRC's place
 	off := parse_dbc(places_dbc.replace('SG_ 292 Yaw_CRC', 'SG_ 292 Yaw'))!
 	assert off.e2e_notes() == [
@@ -66,6 +71,8 @@ fn test_profile_1_is_placed_in_the_one_data_id_mode_this_app_computes() {
 		assert db.e2e_notes()[0].contains('E2EP01DataIdMode "lower8Bit" is not read (all16Bit is)')
 	}
 	assert parse_dbc(places_dbc + 'BA_ "E2EP01DataIdMode" 0;\n')!.e2e_notes() == []
+	spaced := parse_dbc(places_dbc + 'BA_ "E2EP01DataIdMode" "no mode";\n')!
+	assert spaced.e2e_notes()[0].contains('E2EP01DataIdMode "no mode" is not read')
 }
 
 fn test_a_file_that_states_no_places_has_none_guessed() {
@@ -75,6 +82,14 @@ fn test_a_file_that_states_no_places_has_none_guessed() {
 	assert named(bare, 'Chassis') == ['Speed_CRC: /', 'Torque_CRC: /']
 	assert named(bare, 'Turning') == ['Yaw_CRC: /']
 	assert bare.e2e_placed == 0 && bare.e2e_notes() == []
+}
+
+fn test_a_network_place_no_declaration_is_held_to_is_said() {
+	db := parse_dbc(places_dbc.replace('BA_ "E2EProfile" SG_ 292 Yaw_CRC "P05";', '') +
+		'BA_ "E2EP05Offset" 0;\nBA_ "E2EP01CrcOffset" 0;\n')!
+	assert db.e2e_notes() == [
+		'"E2EP05Offset" at network scope places no E2E declaration of this file — not applied, and a Save drops it',
+	]
 }
 
 fn test_an_e2e_attribute_no_declaration_is_read_from_is_counted_or_said() {

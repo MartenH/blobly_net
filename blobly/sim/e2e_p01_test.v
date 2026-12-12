@@ -132,6 +132,10 @@ fn test_p01_refuses_what_it_cannot_stamp() {
 	e = p01_e2e('both')
 	e.counter = 'Pad' // 8 bits
 	assert (p01_problem(m, e) or { '' }).contains('4-bit counter')
+	// a counter in the CRC's own byte is overwritten by the CRC
+	mut over := brake_status()
+	over.signals[3].start_bit = over.signals[2].start_bit
+	assert (p01_problem(over, p01_e2e('both')) or { '' }).contains('outside the byte of "BrakeCrc"')
 	// a primitive is not Profile 1's to judge
 	assert p01_problem(m, E2e{ crc: 'BrakePressure', profile: 'crc8_j1850' }) == none
 }

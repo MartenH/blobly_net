@@ -21,13 +21,16 @@ fn e2e_attr_read(line string) bool {
 
 // E2ePlaces is the file's network E2E attributes: their defaults, and the network's own values,
 // which win. `modes` is the file's own ENUM of E2EP01DataIdMode, which an index is read against,
-// and `length` the file-wide E2EDataLength, for a declaration that states none.
+// `length` the file-wide E2EDataLength, for a declaration that states none, `held` the profiles
+// whose places a declaration was held to, and `placed` how many declarations were found there.
 struct E2ePlaces {
 mut:
 	defaults map[string]string
 	stated   map[string]string
 	modes    []string
 	length   string
+	held     map[string]bool
+	placed   int
 }
 
 // take_default reads a `BA_DEF_DEF_ "<name>" <value>;` record of a place attribute or of
@@ -41,7 +44,7 @@ fn (mut p E2ePlaces) take_default(line string) {
 	if name in e2e_place_names {
 		p.defaults[name] = f[2..].join(' ')
 	} else if name == 'E2EDataLength' {
-		p.length = f[2]
+		p.length = f[2..].join(' ')
 	}
 }
 
@@ -49,11 +52,24 @@ fn (mut p E2ePlaces) take_default(line string) {
 // whether the record was one.
 fn (mut p E2ePlaces) take_stated(line string) bool {
 	f := line.trim_right(';').fields()
-	if f.len != 3 || f[1].trim('"') !in e2e_place_names {
+	if f.len < 3 || f[1].trim('"') !in e2e_place_names || f[2] in ['BO_', 'SG_', 'BU_', 'EV_'] {
 		return false
 	}
-	p.stated[f[1].trim('"')] = f[2]
+	p.stated[f[1].trim('"')] = f[2..].join(' ')
 	return true
+}
+
+// unused is a load note for each of the network's own place values that no declaration of the
+// file was held to.
+fn (p E2ePlaces) unused() []string {
+	mut out := []string{}
+	for name, _ in p.stated {
+		profile := if name == 'E2EP05Offset' { 'autosar_p05' } else { 'autosar_p01' }
+		if !p.held[profile] {
+			out << '"${name}" at network scope places no E2E declaration of this file — not applied, and a Save drops it'
+		}
+	}
+	return out
 }
 
 fn (p E2ePlaces) text(name string) ?string {
@@ -115,9 +131,9 @@ fn (p E2ePlaces) fields(profile string) !E2eFields {
 // under Profile 1 or 5, in a file that states the profile's places: the CRC is the signal the
 // declaration sits on, the counter the signal of its group at the file's place. `lengths` is the
 // E2EDataLength stated on each signal, as written, which must be the window's. A declaration
-// whose signals are not found so is marked `unplaced` with the reason. Answers how many it named.
-fn (mut m Message) place_e2e(p E2ePlaces, lengths map[string]string) int {
-	mut placed := 0
+// whose signals are not found so is marked `unplaced` with the reason, and one that is found is
+// counted in `p.placed`.
+fn (mut m Message) place_e2e(mut p E2ePlaces, lengths map[string]string) {
 	for i, d in m.e2e {
 		if d.signal == '' || d.counter != '' || d.crc != ''
 			|| d.profile !in ['autosar_p01', 'autosar_p05'] || !p.states(d.profile) {
@@ -126,15 +142,15 @@ fn (mut m Message) place_e2e(p E2ePlaces, lengths map[string]string) int {
 		// a signal no group holds is said by e2e_notes
 		g := m.group_holding(d.signal) or { continue }
 		w := m.group_window(g) or { continue }
+		p.held[d.profile] = true
 		counter := m.e2e_counter(d, g, w, p, lengths[d.signal] or { p.length }) or {
 			m.e2e[i].unplaced = err.msg()
 			continue
 		}
 		m.e2e[i].crc = d.signal
 		m.e2e[i].counter = counter
-		placed++
+		p.placed++
 	}
-	return placed
 }
 
 // e2e_counter is the counter of declaration `d`, whose signal is its CRC, in group `g` spanning

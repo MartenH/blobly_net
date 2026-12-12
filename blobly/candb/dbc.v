@@ -612,7 +612,6 @@ pub fn parse_dbc(text string) !Database {
 
 	// emit immutable model
 	mut out := []Message{cap: msgs.len}
-	mut e2e_placed := 0
 	for mb in msgs {
 		mut sigs := []Signal{cap: mb.sigs.len}
 		for sb in mb.sigs {
@@ -659,14 +658,15 @@ pub fn parse_dbc(text string) !Database {
 			signals: sigs
 			groups:  mb.groups.clone()
 		}
-		e2e_placed += out[out.len - 1].place_e2e(places, mb.e2e_bits)
+		out[out.len - 1].place_e2e(mut places, mb.e2e_bits)
 	}
+	e2e_unread << places.unused()
 	return Database{
 		messages:   out
 		nodes:      nodes
 		read_notes: read_notes
 		e2e_unread: e2e_unread
-		e2e_placed: e2e_placed
+		e2e_placed: places.placed
 		unread:     unread.lines()
 	}
 }

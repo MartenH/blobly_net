@@ -43,7 +43,7 @@ BA_ "E2ETimeout" BO_ 769 300;
 
 | attribute | type | meaning |
 |---|---|---|
-| `E2ECounterSignal` | STRING | the signal holding the alive counter: for Profile 1, 4 bits — AUTOSAR lets it sit in either nibble, and blobly_net stamps it wherever its signal is; blobly_emb requires the low nibble of a byte other than the CRC's. For Profile 5, a whole byte, the one after the CRC's two |
+| `E2ECounterSignal` | STRING | the signal holding the alive counter: for Profile 1, 4 bits — AUTOSAR lets it sit in either nibble, and blobly_net stamps it wherever its signal is, outside the CRC's byte; blobly_emb requires the low nibble of a byte other than the CRC's. For Profile 5, a whole byte, the one after the CRC's two |
 | `E2ECrcSignal` | STRING | the signal holding the CRC: for Profile 1, 8 bits, exactly one byte; for Profile 5, 16 bits little-endian (Intel) on a byte boundary, so its low byte comes first |
 | `E2EProfile` | STRING | the profile. `"P01"` is AUTOSAR E2E Profile 1. `"PROFILE_01"` (AUTOSAR's name) and `"autosar_p01"` (blobly_net's internal name, written by builds before the `P01` spelling) read the same. `"P05"` is AUTOSAR E2E Profile 5 (CRC-16/CCITT-FALSE, an 8-bit counter 0..255), `"PROFILE_05"` and `"autosar_p05"` read the same. Both sides implement P01 and P05 on CAN frames. blobly_net's simulation also knows the checksum primitives `crc8_j1850`, `crc8_autosar`, `sum8` and `xor8`, which no AUTOSAR receiver accepts and blobly_emb refuses |
 | `E2EDataId` | INT | the 16-bit Data ID that goes into the CRC. 0 is a valid Data ID, so a message without this attribute has none, and Profiles 1 and 5 refuse it |
@@ -144,7 +144,8 @@ declaration is the same as one that names its signals: a Save writes `E2ECrcSign
 saved file no longer needs. A declaration that was not placed is dropped by a Save, which says
 so: written back without the attributes it was held to, a reload would place it by other rules.
 The signals are found once, when the file is read; an edit in the DBC editor does not place a
-declaration again.
+declaration again. A network value (`BA_ "E2EP05Offset" 8;`) in a file with no declaration to
+hold to it is a load note, since a Save drops it.
 
 The place attributes say nothing about a declaration that names its signals: its Data ID goes
 into the CRC low byte then high, as [above](#ours-the-e2e-contract), whatever `E2EP01DataIdMode`

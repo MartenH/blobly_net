@@ -411,12 +411,24 @@ pub fn p01_problem(msg candb.Message, e E2e) ?string {
 	if e.counter == '' {
 		return 'autosar_p01 needs a counter signal (a 4-bit alive counter is part of the profile)'
 	}
+	mut crc_at := -1
 	for sig in msg.signals {
-		if sig.name == e.crc && crc_byte(sig) == none {
-			return 'autosar_p01 needs "${e.crc}" to be one whole byte (8 bits, byte-aligned)'
+		if sig.name == e.crc {
+			crc_at = crc_byte(sig) or {
+				return 'autosar_p01 needs "${e.crc}" to be one whole byte (8 bits, byte-aligned)'
+			}
 		}
-		if sig.name == e.counter && sig.length != 4 {
+	}
+	for sig in msg.signals {
+		if sig.name != e.counter {
+			continue
+		}
+		if sig.length != 4 {
 			return 'autosar_p01 needs a 4-bit counter; "${e.counter}" is ${sig.length} bits'
+		}
+		first, last := sig.byte_range()
+		if crc_at >= first && crc_at <= last {
+			return 'autosar_p01 needs "${e.counter}" outside the byte of "${e.crc}", which the CRC is written over'
 		}
 	}
 	return none
