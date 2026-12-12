@@ -753,6 +753,27 @@ fn test_a_live_did_reads_the_start_value_the_frame_carries() {
 	clear_live()
 }
 
+// the payload's bits are published as they are: an integer past 2^53 keeps its last bit
+fn test_a_wide_start_value_is_published_bit_for_bit() {
+	mut e := one_signal_engine('zone_a', 'Wide', 0, Fault{})
+	e.ecus[0].messages[0].signals = []
+	e.ecus[0].messages[0].msg.signals[0] = candb.Signal{
+		name:      'Wide'
+		length:    64
+		has_start: true
+		start_raw: 9007199254740993
+	}
+	clear_live()
+	want_live('inproc:EDGE', 'edge', 'zone_a', 'Wide')
+	e.step(0, fn (f transport.CanFrame) bool {
+		return true
+	})
+	publish_live('inproc:EDGE', 'edge', &e)
+	v := live_value('inproc:EDGE', 'edge', 'zone_a', 'Wide') or { panic('not published') }
+	assert v.bits == 9007199254740993
+	clear_live()
+}
+
 // a described server judges a VIN write itself: its gates first, then the declared size
 fn test_a_described_vin_write_takes_the_servers_size_check() {
 	mut host := DoipHost{

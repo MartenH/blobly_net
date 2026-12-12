@@ -300,12 +300,7 @@ pub fn publish_live(iface string, chan_name string, e &Engine) {
 				if !wanted {
 					continue
 				}
-				sig := m.msg.signal_named(name)
-				v := if s := sig {
-					live_encoded(s, last_sent_value(m, name, sig))
-				} else {
-					live_rounded(last_sent_value(m, name, none))
-				}
+				v := last_sent_live(m, name)
 				live_table.mu.lock()
 				live_table.vals[k] = v
 				live_table.mu.unlock()
@@ -326,9 +321,20 @@ fn carried_last(msg candb.Message, carried []bool, name string) bool {
 	return true
 }
 
+// last_sent_live is the live value of `name` in the last frame sent of `m`: the value set on it,
+// else its generator's, else the bits that frame's payload holds for it (a start value, or what
+// an injected out_of_range put there), taken as they are so a wide integer keeps every bit.
+fn last_sent_live(m SimMessage, name string) uds.LiveValue {
+	sig := m.msg.signal_named(name) or { return live_rounded(last_sent_value(m, name, none)) }
+	driven := m.last_set.any(it.signal == name) || m.signals.any(it.name == name)
+	if !driven && sig.is_scalar() && sig.fits(m.last_data.len) {
+		return live_raw(sig, sig.raw_value(m.last_data))
+	}
+	return live_encoded(sig, last_sent_value(m, name, sig))
+}
+
 // last_sent_value is the physical value of `name` in the last frame sent of `m`: the value set on
-// it, else its generator's, else what `sig` reads in that frame's payload (a start value, or what
-// an injected out_of_range put there) — raw 0 where the payload does not hold a number for it.
+// it, else its generator's, else what raw 0 decodes to in `sig`.
 fn last_sent_value(m SimMessage, name string, sig ?candb.Signal) f64 {
 	for v in m.last_set {
 		if v.signal == name {
@@ -341,16 +347,20 @@ fn last_sent_value(m SimMessage, name string, sig ?candb.Signal) f64 {
 		}
 	}
 	if s := sig {
-		if s.is_scalar() && s.fits(m.last_data.len) {
-			return s.phys_from_raw(s.raw_value(m.last_data))
-		}
 		return s.phys_from_raw(0)
 	}
 	return 0
 }
 
+// live_encoded is a physical value as `sig` encodes it: live_raw of its raw bits, held to the
+// signal's width.
 fn live_encoded(sig candb.Signal, phys f64) uds.LiveValue {
-	raw := sig.raw_from_phys(phys) // clamped to the signal's width
+	return live_raw(sig, sig.raw_from_phys(phys))
+}
+
+// live_raw is the live value of `sig`'s raw bits: the integer itself at factor 1 and offset 0
+// (a signed signal's two's complement read), else the physical value rounded to the nearest.
+fn live_raw(sig candb.Signal, raw u64) uds.LiveValue {
 	if sig.factor != 1 || sig.offset != 0 {
 		return live_rounded(sig.phys_from_raw(raw))
 	}
