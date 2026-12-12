@@ -290,11 +290,12 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 				}
 			}
 		}
-		// a learning meter counts another node's transfer once it is whole: at its last packet,
+		// a learning meter rejoins the transfers — the receiver's frames too, which keep a
+		// connection open — and counts another node's once it is whole: at its last packet,
 		// which took its announcement's decision
-		if m.learn && dec.tp {
+		if m.learn {
 			for a in m.joiner.feed(f, t_s * 1000.0).done {
-				if owner_of(dec.verdict) == .others {
+				if dec.tp && owner_of(dec.verdict) == .others {
 					if msg := m.message_at(a.pgn, a.sa) {
 						m.saw_whole(wire_key(msg.id, msg.ext), a.pgn, a.sa)
 					}

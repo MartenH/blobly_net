@@ -306,8 +306,9 @@ BA_DEF_DEF_ "VFrameFormat" "J1939PG";
 '
 
 // hauled writes the J1939 fixture and a recording of it: Faults as a BAM from 0x21 with a
-// Status frame inside it, Config as a connection from 0x31 the node at 0x2A answers, and a
-// second BAM the recording ends inside.
+// Status frame inside it, Config as a connection from 0x31 the node at 0x2A answers — late, so
+// only its clear-to-send keeps the connection open until the packets — and a second BAM the
+// recording ends inside.
 fn hauled(name string) string {
 	dir := os.join_path(os.vtmp_dir(), 'restbus_track_${name}_${os.getpid()}')
 	os.rmdir_all(dir) or {}
@@ -337,20 +338,20 @@ fn hauled(name string) string {
 	es << at_s(0.60, bam[2])
 	es << at_s(0.65, bam[3])
 	es << at_s(1.00, conn[0])
-	es << at_s(1.01, transport.CanFrame{
+	es << at_s(1.90, transport.CanFrame{
 		id:       answer
 		extended: true
 		data:     [u8(17), 2, 1, 0xFF, 0xFF, 0x00, 0xEF, 0x00] // clear to send both packets
 	})
-	es << at_s(1.02, conn[1])
-	es << at_s(1.03, conn[2])
-	es << at_s(1.04, transport.CanFrame{
+	es << at_s(2.00, bam[0])
+	es << at_s(2.10, bam[1])
+	es << at_s(2.30, conn[1])
+	es << at_s(2.31, conn[2])
+	es << at_s(2.32, transport.CanFrame{
 		id:       answer
 		extended: true
 		data:     [u8(19), 12, 0, 2, 0xFF, 0x00, 0xEF, 0x00] // end of message
 	})
-	es << at_s(2.00, bam[0])
-	es << at_s(2.10, bam[1])
 	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n') or {
 		panic(err)
 	}
@@ -405,7 +406,7 @@ fn test_a_transfer_is_tracked_as_the_database_s_message() {
 		}]
 		recording:  os.join_path(dir, 'haul.log')
 	})!
-	assert 'truck: learned from recorded bus can0 (1.6 s, 12 frames): 1 message that came on no cycle and 2 that came as transfers (8 frames in bench/truck.log), in bench/truck.yaml' in c.notes
+	assert 'truck: learned from recorded bus can0 (1.8 s, 12 frames): 1 message that came on no cycle and 2 that came as transfers (8 frames in bench/truck.log), in bench/truck.yaml' in c.notes
 	c.write(path, false)!
 	p := project.load(path)!
 	assert p.notes == []
