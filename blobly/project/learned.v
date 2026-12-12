@@ -62,8 +62,10 @@ fn number(v yaml.Any) ?f64 {
 }
 
 // parse_learned reads a profile and what there is to say about its text (a key it does not
-// read). Refused, naming the entry: a message with no name or named twice, a cycle that is not a
-// whole number of milliseconds above 0, a value that is not a number.
+// read). Refused, naming the entry: a message with no name, a name that is not text (YAML reads a
+// bare `On` or `No` as a boolean) or named twice, a cycle that is not a whole number of
+// milliseconds above 0, a value that is not a number. An empty `cycle_ms:` or `values:` states
+// nothing.
 pub fn parse_learned(text string) !(Learned, []string) {
 	doc := yaml.parse_text(text)!
 	mut notes := unknown_in(doc.root, learned_keys, 'the profile')
@@ -74,9 +76,13 @@ pub fn parse_learned(text string) !(Learned, []string) {
 	entries := doc.value('messages')
 	if entries is []yaml.Any {
 		for e in entries.array() {
-			name := e.value('message').default_to('').string()
+			named := e.value('message')
+			name := named.default_to('').string()
 			if name == '' {
 				return error('a message entry names no message')
+			}
+			if named !is string {
+				return error('a message entry\'s name reads as ${name}, not as text: quote it')
 			}
 			if name in seen {
 				return error('${name} is given twice')
@@ -84,7 +90,8 @@ pub fn parse_learned(text string) !(Learned, []string) {
 			seen[name] = true
 			notes << unknown_in(e, learned_message_keys, name)
 			mut cycle := 0
-			if c := e.value_opt('cycle_ms') {
+			c := e.value('cycle_ms')
+			if c !is yaml.Null {
 				ms := number(c) or { -1.0 }
 				if ms < 1 || ms != math.trunc(ms) || ms > max_i32 {
 					return error('${name}: cycle_ms: ${c.str()} is not a whole number of milliseconds above 0')
@@ -92,7 +99,8 @@ pub fn parse_learned(text string) !(Learned, []string) {
 				cycle = int(ms)
 			}
 			mut values := []LearnedValue{}
-			if v := e.value_opt('values') {
+			v := e.value('values')
+			if v !is yaml.Null {
 				if v !is map[string]yaml.Any {
 					return error('${name}: values: is not a mapping of signal to value')
 				}
@@ -132,7 +140,9 @@ pub fn (l Learned) to_yaml() string {
 	b.writeln("# What a recording taught about this bus: a row's `learned:` (docs/rest_bus.md).")
 	b.writeln('# Per message of the row\'s databases, the cycle it came on and the value each signal held.')
 	if l.recording != '' || l.bus != '' {
-		b.writeln('source: { recording: ${yaml_scalar(l.recording)}, bus: ${yaml_scalar(l.bus)} }')
+		b.writeln('source:')
+		b.writeln('  recording: ${yaml_scalar(l.recording)}')
+		b.writeln('  bus: ${yaml_scalar(l.bus)}')
 	}
 	b.writeln('messages:')
 	for m in l.messages {
@@ -212,8 +222,8 @@ pub fn (l Learned) apply(db candb.Database) candb.Database {
 	}
 }
 
-// listed is up to eight names, and how many more there are.
-fn listed(names []string) string {
+// names_listed is up to eight names, and how many more there are.
+fn names_listed(names []string) string {
 	return if names.len <= 8 {
 		names.join(', ')
 	} else {
@@ -244,14 +254,14 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 			}
 		}
 		if missing.len > 0 {
-			notes << '${lm.message} has no signal ${listed(missing)}'
+			notes << '${lm.message} has no signal ${names_listed(missing)}'
 		}
 		if wide.len > 0 {
-			notes << '${lm.message}: ${listed(wide)} ${if wide.len == 1 { 'carries' } else { 'carry' }} no number'
+			notes << '${lm.message}: ${names_listed(wide)} ${if wide.len == 1 { 'carries' } else { 'carry' }} no number'
 		}
 	}
 	if gone.len > 0 {
-		notes.prepend('the databases define no message ${listed(gone)}')
+		notes.prepend('the databases define no message ${names_listed(gone)}')
 	}
 	return notes
 }
@@ -263,12 +273,17 @@ pub fn (ch Channel) learned_notes(db candb.Database) []string {
 }
 
 // load_profiles reads each CAN row's `learned:` file, from `dir` (resolve_asset), into the row's
-// profile, and returns what there is to say: a file that cannot be read or is refused — nothing
-// learned is applied for that row — and a key a profile carries that is not read.
+// profile, and returns what of them is not read, kept as `learned_unread` too: a file that cannot
+// be read or is refused — nothing learned is applied for that row —, a key a profile carries that
+// is not read, and the key on a row that is no CAN bus.
 pub fn (mut p Project) load_profiles(dir string) []string {
 	mut notes := []string{}
 	for i, ch in p.channels {
-		if ch.learned == '' || ch.kind() != .can {
+		if ch.learned == '' {
+			continue
+		}
+		if ch.kind() != .can {
+			notes << '${ch.name}: learned: only a CAN bus takes one; ${ch.learned} is not read'
 			continue
 		}
 		path := resolve_asset(dir, ch.learned)
@@ -285,5 +300,6 @@ pub fn (mut p Project) load_profiles(dir string) []string {
 			notes << '${ch.name}: learned: ${ch.learned}: ${s}'
 		}
 	}
+	p.learned_unread = notes
 	return notes
 }

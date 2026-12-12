@@ -607,14 +607,18 @@ messages:
 
 Everything is by **name**, so the file follows a signal the database moves or rescales.
 
-- **`cycle_ms`** is the cycle the message is sent on, whatever the database says of it. A message
-  the database sends on an event alone goes on being sent on a change too.
+- **`cycle_ms`** is the cycle the message is sent on, in place of the database's. A message the
+  database sends on an event alone goes on being sent on a change too, and a minimum delay the
+  database states between two sends of it still holds.
 - **`values`** is where each signal starts, in physical units, in place of the database's start
   value. A generator in the project and a value a script sets still go over it, and clearing
   that value returns the signal to the learned one. A value the signal's bits cannot hold is
   held to the nearest they can.
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
-  decodes through the databases as they are.
+  decodes through the databases as they are. The frame a node announces network management on is
+  its NM PDU on the cluster's cycle, and the file changes nothing of it.
+- A message named `On`, `Off`, `Yes` or `No` is written in quotes, since YAML reads the bare word
+  as a boolean.
 
 What cannot be applied is said when the project starts, and the rest of the file still applies:
 
@@ -624,7 +628,8 @@ warning: cabin: learned: DoorState has no signal Ajar
 ```
 
 A file that cannot be read, or that states something that is no cycle or no number, is said too,
-and then nothing of it is applied to that bus. The file is read when the project is opened. A
+and then nothing of it is applied to that bus; a strict load (`--strict`, `strict=True`) refuses
+the project for either, and for a key the file carries that is not read. The file is read when the project is opened. A
 project with the key declares `version: 16`; an older build would drop it on its next Save. The Configuration panel shows the row's file; the File tab is where it is named.
 
 [`projects/restbus-learned.blobnet`](../projects/restbus-learned.blobnet) is the example, run by
