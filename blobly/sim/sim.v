@@ -761,6 +761,10 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 			if m.msg.by_track {
 				continue
 			}
+			// the frame its node announces NM on is that announcement's (step), due below
+			if ecu.announces(m.msg.id, m.msg.ext) {
+				continue
+			}
 			// a send is held back to its delay after the one before (ChangeState.hold_ms)
 			if m.period_ms > 0 {
 				due := math.max(m.next_ms, m.ev.hold_ms)
