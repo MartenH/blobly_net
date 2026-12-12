@@ -25,6 +25,7 @@ fn is_recording_target(t string) bool {
 //   'manifest:<ci>' — attach a telemetry manifest to bus ci (.csv)
 //   'script'        — the Script panel's .lua (#270)
 //   'arxml_import'  — Import system from ARXML (.arxml, .arxmodel.toml, .e3proj; arxml_import.v)
+//   'restbus_db'    — a database for the New rest bus dialog (restbus_new.v)
 fn (mut app App) open_browser(target string) {
 	app.fb_target = target
 	app.fb_save = target == 'saveas'
@@ -34,7 +35,7 @@ fn (mut app App) open_browser(target string) {
 		['.blobnet', '.yml', '.yaml']
 	} else if target == 'arxml_import' {
 		['.arxml', '.arxmodel.toml', '.e3proj']
-	} else if target.starts_with('dbc') {
+	} else if target.starts_with('dbc') || target == 'restbus_db' {
 		// a multi-cluster ARXML asks which cluster (arxml_pick.v); a model file or an E3 project
 		// is one system description made of several ARXML files
 		['.dbc', '.arxml', '.arxmodel.toml', '.e3proj']
@@ -191,6 +192,8 @@ fn (mut app App) browser_confirm(path string) {
 		app.save_as(path)
 	} else if t == 'arxml_import' {
 		app.open_arxml_import(path)
+	} else if t == 'restbus_db' {
+		app.restbus_add_db(path)
 	} else if t.starts_with('dbc:') {
 		app.add_dbc(t['dbc:'.len..].int(), path)
 	} else if t.starts_with('manifest:') {
@@ -229,6 +232,8 @@ fn draw_filebrowser(mut app App) {
 		'Attach DBC'
 	} else if app.fb_target == 'arxml_import' {
 		'Import ARXML'
+	} else if app.fb_target == 'restbus_db' {
+		'Add Database'
 	} else if app.fb_target == 'system' {
 		'Open system.toml'
 	} else if app.fb_target == 'recording' {
@@ -965,6 +970,11 @@ fn draw_config(mut app App) {
 		app.open_browser('arxml_import')
 	}
 	vgui.set_item_tooltip('A channel per CAN cluster of an AUTOSAR system description, reading it from the file')
+	vgui.same_line()
+	if vgui.button('New rest bus...') {
+		app.open_restbus_new()
+	}
+	vgui.set_item_tooltip('A new project from the databases and the ECU under test: every other node simulated')
 	if app.dirty || app.cfg_file.dirty {
 		vgui.same_line()
 		vgui.text_colored(230, 170, 70, '● modified')

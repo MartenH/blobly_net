@@ -72,6 +72,9 @@ Each simulated node then sends what the database gives it:
 And from the project: a UDS server on the bus (or one per simulated ECU, each with its own DIDs
 and DTCs), a DoIP entity, and network-management announcements where the NM cluster is configured.
 
+With several buses, **New rest bus…** writes the whole project: add each bus's database, tick
+the ECU under test, and every other node is simulated on its bus.
+
 From an **AUTOSAR ARXML** (one file, a set of files, or an ExtractEditor project),
 **Import ARXML…** builds the channels: you tick the ECUs under test, and every other ECU that
 sends on the cluster goes into the rest bus. The OEM's file stays the source of truth: nothing is converted, and a reissued extract

@@ -351,6 +351,23 @@ fn main() {
 	if os.getenv('BLOBLY_IMPORT_ARXML_GO') != '' && app.arxml_import.open && app.arxml_import_confirm() {
 		app.arxml_import.open = false
 	}
+	// Open New rest bus on databases (`;` between them) with BLOBLY_NEW_RESTBUS_ECU ticked under
+	// test, and (BLOBLY_NEW_RESTBUS_GO) press Create — for the screenshot harness, as above.
+	if dbs := os.getenv_opt('BLOBLY_NEW_RESTBUS') {
+		app.open_restbus_new()
+		for db in dbs.split(';').filter(it != '') {
+			app.restbus_add_db(db)
+		}
+		for e in os.getenv('BLOBLY_NEW_RESTBUS_ECU').split(',').filter(it != '') {
+			app.restbus_new.sut[e] = true
+		}
+		if os.getenv('BLOBLY_NEW_RESTBUS_GO') != '' {
+			app.restbus_preview() // Create makes what the dialog shows
+			if app.restbus_new_confirm() {
+				app.restbus_new = RestbusNewUi{}
+			}
+		}
+	}
 	// Attach a database to the first bus, the way + Add DBC would — the picker cannot be driven
 	// headless, and a multi-cluster ARXML opens the cluster dialog from there.
 	if db := os.getenv_opt('BLOBLY_ATTACH_DB') {
@@ -590,6 +607,9 @@ fn main() {
 		}
 		if app.arxml_import.open || app.arxml_import.popped {
 			draw_arxml_import(mut app)
+		}
+		if app.restbus_new.open {
+			draw_restbus_new(mut app)
 		}
 		// AFTER the panels: draw_gen is where a generator's name and key buffers are copied into
 		// the sender, so a Ctrl+S polled before it saved the previous value and then read clean

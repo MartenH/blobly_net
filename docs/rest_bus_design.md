@@ -134,8 +134,8 @@ and need extracting again.
      *Built:* the function under the dialog's first form
      ([rest_bus.md](rest_bus.md#or-have-the-project-written)): databases and the ECU in, a
      project out, each bus at the rates its database states (a DBC's `Baudrate`,
-     `BaudrateCANFD` and `BusType`, an ARXML cluster's own). `restbus --create` and Python's
-     `blobly.restbus.create` call it; the dialog itself is next.
+     `BaudrateCANFD` and `BusType`, an ARXML cluster's own). The Configuration panel's
+     **New rest bus...**, `restbus --create` and Python's `blobly.restbus.create` all call it.
 2. **The profile.** The extract, learned cycles and steady values, the `learned:` key, and the
    recording in the dialog. A protected window whose recorded bytes never change — its counter
    still, its CRC with it — is one its sender does not populate in this vehicle: the profile says
