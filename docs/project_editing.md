@@ -127,6 +127,11 @@ buses:
     simulate: [Engine]
 ```
 
+`project:` may also carry `under_test: [ECU, ...]`, the ECUs under test: every CAN bus with a
+database then simulates each other node its database gives a message to send, with no
+`simulate:` per bus ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)). A project with
+it is written as v15; the key is edited in the File tab.
+
 A LIN bus is a row of `buses:` with `adapter: lin`: `name`, `address` (`inproc:<name>`,
 `tty:<path>[@baud]`, `pty:<path>[@baud][,plain]`), and optionally `bitrate`, `ldf`, `role`
 (master | slave | monitor), `simulate`, `schedule` and `enabled`; a project that has one is written

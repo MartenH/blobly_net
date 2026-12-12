@@ -11,7 +11,7 @@ import blobly.sim
 
 fn main() {
 	path := os.args[1] or { 'projects/sim-demo.blobnet' }
-	p := project.load(path) or {
+	mut p := project.load(path) or {
 		eprintln('project.load failed: ${err}')
 		exit(2)
 	}
@@ -28,7 +28,8 @@ fn main() {
 	proj_dir := os.dir(path)
 	mut total_msgs := 0
 	mut failed := 0
-	for ch in p.channels {
+	for ci, row in p.channels {
+		mut ch := row
 		if !ch.enabled {
 			// Neither real path starts a disabled channel — the runner skips it and the GUI
 			// builds no SimCfg for it — so validating its assets could fail a project that
@@ -66,6 +67,9 @@ fn main() {
 				continue
 			}
 		}
+		// the rest bus the project's `under_test:` gives the row, as the runner derives it
+		p.derive_rest(ci, db)
+		ch = p.channels[ci]
 		mut engine := sim.Engine{}
 		for cfg in ch.all_nodes() {
 			engine.ecus << build_node(db, cfg)

@@ -151,9 +151,10 @@ mut:
 	ready []LoopReady
 pub:
 	path string
-	// the project as the run uses it: the DoIP rows moved onto this process's ports
-	proj project.Project
 pub mut:
+	// the project as the run uses it: the DoIP rows moved onto this process's ports, and each
+	// row's rest bus (the project's `under_test:`) derived from its databases; set by start
+	proj project.Project
 	// the enabled rows, in project order; filled by start, read after
 	chans []Channel
 	// the wires that read as J1939, by destination key: a row on it, enabled or not, ticked
@@ -351,7 +352,7 @@ fn release_process(gen u64) {
 
 // bring_up spawns the run's loops; what it spawned before a refusal is the caller's to stop.
 fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
-	proj := r.proj
+	mut proj := r.proj
 	proj_path := r.path
 	mut seeded_ifaces := []string{} // one set of diagnostic servers per physical bus
 	// Entities to announce once the environment is ready — see below.
@@ -406,6 +407,22 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	// every row's databases loaded once, by ROW: the channel loop and the generators below both
 	// ask, and a row a generator targets need not be one the loop loaded
 	mut row_dbs := map[int]candb.Database{}
+	// the rest bus the project's `under_test:` gives each row, from the row's databases, before
+	// anything asks a row for its nodes
+	if proj.under_test.len > 0 {
+		mut derived := []candb.Database{}
+		for ci in 0 .. proj.channels.len {
+			if proj.channels[ci].enabled && proj.derives_rest(ci) {
+				db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
+				proj.derive_rest(ci, db)
+				derived << db
+			}
+		}
+		r.proj = proj
+		for w in project.under_test_unknown(proj.under_test, derived) {
+			o.err('warning: ${w}')
+		}
+	}
 	run_t0 := time.sys_mono_now() // the ONE epoch every generator's time-based source runs from
 	// the description the simulated diagnostic servers answer by (sim.describe): the system.toml
 	// the GUI's Diagnostics panel would read for this project

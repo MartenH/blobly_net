@@ -19,6 +19,9 @@ pub fn (p Project) to_yaml() string {
 	// the version THIS project needs, not blindly the newest: a file that uses no v3 feature stays
 	// v2 so an older build still opens it without a 'newer format' flag (codex #269)
 	b.writeln('  version: ${version_for(p)}')
+	if p.under_test.len > 0 {
+		b.writeln('  under_test: [${p.under_test.map(yaml_scalar(it)).join(', ')}]')
+	}
 	b.writeln('')
 	b.writeln('buses:')
 	for ch in p.channels {

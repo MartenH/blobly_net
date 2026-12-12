@@ -1174,7 +1174,8 @@ each with the `dbc/blobly_net.dbc` database and simulated ECUs, and `DoIP1`, a D
 
 `projects/restbus-db.blobnet` is a rest bus built from the database alone: every node but the ECU
 under test, named in one `simulate:` line. [rest_bus.md](rest_bus.md) walks through it, and
-`tests/rest_bus.lua` is its suite.
+`tests/rest_bus.lua` is its suite. `projects/restbus-under-test.blobnet` names the ECU under test
+once for two buses instead (`under_test:`), with `tests/rest_bus_under_test.lua`.
 
 The channel `name:` in the project is the string you pass to `uds.open` / `bus.*` /
 `decode` (e.g. `"CAN1"`). The channel `databases:` provide the DBC used by
