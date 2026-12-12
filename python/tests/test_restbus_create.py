@@ -51,7 +51,7 @@ def test_a_list_of_databases_is_a_bus_each_named_after_its_file(tmp_path, dbs):
 
 def test_what_cannot_be_a_rest_bus_is_refused_and_nothing_written(tmp_path, dbs):
     path = tmp_path / "bench.blobnet"
-    with pytest.raises(blobly.Refused, match="Bdoy sends no message.*Brake, Door, Seat, Body"):
+    with pytest.raises(blobly.Refused, match="Bdoy: no database names such a node.*Brake, Body, Door, Seat"):
         blobly.restbus.create(path, "Bdoy", [dbs / "e2e_places.dbc", dbs / "nm_attrs.dbc"])
     with pytest.raises(blobly.Refused, match="nowhere.dbc"):
         blobly.restbus.create(path, "Body", [tmp_path / "nowhere.dbc"])

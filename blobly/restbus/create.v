@@ -1,12 +1,14 @@
-// A rest bus created from its databases and the ECU under test: the project the New rest bus
-// dialog, `restbus --create` and Python's `blobly.restbus.create` all get from `create`. One bus
+// A rest bus created from its databases and the ECU under test: the project `restbus --create`,
+// the C ABI's `bb_restbus_create` and Python's `blobly.restbus.create` all get from `create`. One bus
 // per plan entry, its rates and CAN-FD setting as its databases state them, the ECU under test
 // named once (`under_test:`) so every bus simulates each other node its database gives a
 // message to send. It writes references, never a copy of a database.
 module restbus
 
+import arrays
 import os
 import blobly.candb
+import blobly.player
 import blobly.project
 
 // BusPlan is one bus of the rest bus: the databases describing it and where it is attached.
@@ -88,9 +90,10 @@ fn stem(ref string) string {
 // database references are written relative to. Refused, before anything is built, for a plan
 // with no bus or no ECU under test, a bus with no database or one that does not load, two buses
 // of one name or on one wire, an interface a CAN row cannot be moved onto
-// (project.iface_override_refusal: another kind, or one carrying a rate or a mode), and an ECU under test that
-// sends no message of any database (a misspelt name leaves nothing out, and the result looks
-// like a working rest bus).
+// (project.iface_override_refusal: another kind, or one carrying a rate or a mode), and an ECU
+// under test no database names (player.unknown_everywhere: a misspelt name leaves nothing out,
+// and the result looks like a working rest bus). One that only receives here is named and sends
+// nothing, so every sender is simulated; that is said.
 pub fn create(plan Plan, dir string) !Created {
 	if plan.buses.len == 0 {
 		return error('no bus: a rest bus needs at least one database')
@@ -113,9 +116,16 @@ pub fn create(plan Plan, dir string) !Created {
 			return error('two buses are named ${name}')
 		}
 		mut dbs := []candb.Database{}
+		mut rates := []string{} // what each file states its bus runs at
 		for ref in refs {
 			loaded := candb.open_database(ref) or { return error('${name}: ${ref}: ${err.msg()}') }
 			dbs << loaded.db
+			// what the reader said about the file, but for the records it does not read
+			notes << loaded.notes.filter(it !in loaded.unread)
+			own := project.database_rates([loaded.db])
+			if !own.no_baudrate {
+				rates << '${os.file_name(ref)} ${own.bitrate}'
+			}
 			if loaded.db.arxml.name == '' && loaded.db.bus.bus_type != ''
 				&& !loaded.db.bus.bus_type.to_lower().starts_with('can') {
 				notes << '${name}: ${os.file_name(ref)} calls its bus "${loaded.db.bus.bus_type}", not CAN; created as a CAN bus all the same'
@@ -154,24 +164,26 @@ pub fn create(plan Plan, dir string) !Created {
 		if stated.no_baudrate {
 			notes << '${name}: its databases state no baudrate; set to ${project.default_bitrate}'
 		}
+		if rates.map(it.all_after_last(' ')).any(it != '${stated.bitrate}') {
+			notes << '${name}: its databases state different baudrates (${rates.join(', ')}); set to the first, ${stated.bitrate}'
+		}
 		if stated.fd && row.data_bitrate == 0 {
 			notes << '${name}: CAN-FD with no data rate stated; the data phase runs at the arbitration rate'
 		}
 		rows << row
 		row_dbs << candb.merge_dbs(dbs)
 	}
-	mut senders := []string{}
-	for db in row_dbs {
-		for s in project.db_senders(db) {
-			if s !in senders {
-				senders << s
+	unknown := player.unknown_everywhere(row_dbs, under_test)
+	if unknown.len > 0 {
+		mut named := []string{}
+		for db in row_dbs {
+			for n in arrays.append(project.db_senders(db), db.nodes) {
+				if n !in named {
+					named << n
+				}
 			}
 		}
-	}
-	for n in under_test {
-		if n !in senders {
-			return error('${n} sends no message of these databases, so nothing would be left out for it; the nodes that send: ${senders.join(', ')}')
-		}
+		return error('${unknown.join(', ')}: no database names such a node, so nothing would be left out for it; the nodes they name: ${named.join(', ')}')
 	}
 	mut p := project.Project{
 		name:       if plan.name.trim_space() != '' { plan.name.trim_space() } else { 'Rest bus' }

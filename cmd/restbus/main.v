@@ -34,8 +34,8 @@
 //   restbus --create bench.blobnet --exclude SUT_ECU --dbc com/CAN01.dbc \
 //       --map body,can0,com/CAN02.dbc
 //
-// --name names the project, --force overwrites an existing file. The rule is blobly/restbus's
-// `create`, which the GUI and Python call too.
+// --name names the project, --force overwrites an existing file; the buses are the project's
+// rows in the order given. The rule is blobly/restbus's `create`, which Python calls too.
 //
 //   --list                 show the recording's buses and stop
 //   --dry-run              do the subtraction and report it, transmit nothing
@@ -71,6 +71,7 @@ struct Opts {
 	detail        bool
 	dbcs          []string // every --dbc given: the databases a coverage reads the buses through
 	create        string   // --create: the project file to write
+	buses         []restbus.BusPlan // --create: a bus per --dbc and per --map, in the order given
 	name          string   // --name: the created project's name
 	force         bool     // --force: overwrite the file --create names
 }
@@ -605,22 +606,10 @@ fn hex_ids(ids []string) string {
 
 // run_create writes the project of a rest bus: one bus per --dbc and per --map.
 fn run_create(o Opts) {
-	mut plan := restbus.Plan{
+	plan := restbus.Plan{
 		name:       o.name
 		under_test: o.exclude
-	}
-	for d in o.dbcs {
-		plan.buses << restbus.BusPlan{
-			databases: [d]
-		}
-	}
-	for m in o.maps {
-		parts := m.split(',').map(it.trim_space())
-		plan.buses << restbus.BusPlan{
-			name:      parts[0]
-			iface:     parts[1]
-			databases: [parts[2]]
-		}
+		buses:      o.buses
 	}
 	c := restbus.create_file(o.create, plan, o.force) or {
 		eprintln('restbus: ${err}')
@@ -648,6 +637,7 @@ fn parse_args() !Opts {
 	mut detail := false
 	mut dbcs := []string{}
 	mut create := ''
+	mut buses := []restbus.BusPlan{}
 	mut name := ''
 	mut force := false
 	mut i := 1
@@ -686,11 +676,24 @@ fn parse_args() !Opts {
 					'--dbc' {
 						dbc = v
 						dbcs << v
+						buses << restbus.BusPlan{
+							databases: [v]
+						}
 					}
 					'--iface' { iface = v }
 					'--exclude' { exclude << v.split(',').map(it.trim_space()).filter(it != '') }
 					'--speed' { speed = v.f64() }
-					'--map' { maps << v }
+					'--map' {
+						maps << v
+						parts := v.split(',').map(it.trim_space())
+						if parts.len == 3 {
+							buses << restbus.BusPlan{
+								name:      parts[0]
+								iface:     parts[1]
+								databases: [parts[2]]
+							}
+						}
+					}
 					'--create' { create = v }
 					'--name' { name = v }
 					else { return error('unknown argument ${a}') }
@@ -717,8 +720,7 @@ fn parse_args() !Opts {
 			name:    name
 			force:   force
 			exclude: exclude
-			maps:    maps
-			dbcs:    dbcs
+			buses:   buses
 		}
 	}
 	if name != '' || force {

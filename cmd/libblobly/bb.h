@@ -1984,11 +1984,11 @@ int bb_lin_close(int h);
  *   name=<the project's name>                       optional
  * A database is a .dbc or an .arxml[#Cluster], as the caller reaches it; the file holds references
  * to them from its own directory. Refused (BB_ERR) with nothing written: no bus, no ECU under
- * test, a database that does not load, an ECU under test that sends no message of them, two buses
- * of one name or on one wire, an interface that is not a CAN one or carries a rate, and a file
- * that exists unless `overwrite`. No loaded project and no run is touched; called from one thread
- * at a time. bb_restbus_note is what the last call said, one line each (what each bus simulates, a
- * rate no database states), valid until the next call. */
+ * test, a database that does not load, an ECU under test no database names, two buses of one
+ * name or on one wire, an interface that is not a CAN one or carries a rate, and a file that
+ * exists unless `overwrite`. No loaded project and no run is touched; called from one thread
+ * at a time. bb_restbus_note is what the last call said, one line each (what the reader said of
+ * a database, a rate none states, what each bus simulates), valid until the next call. */
 #ifndef BB_FROM_V
 int         bb_restbus_create(const char *path, const char *plan, int overwrite);
 int         bb_restbus_note_count(void);
