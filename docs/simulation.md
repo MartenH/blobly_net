@@ -686,8 +686,9 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
 
 - **its DIDs at their real sizes** — `ascii` and `bytes` as written, a parameter at its
   `default`, the parameter status DID at 0 (uncoded), a `signal` DID with the value the
-  simulation is sending for that signal now (a generator on the node of that name; zeros of the
-  signal's width before it has sent, or without one; a dropped frame changes nothing) — the
+  simulation is sending for that signal now (a generator on the node of that name, or a value set on
+  the signal; without either, what the node's last frame carried for it, its start value say;
+  zeros of the signal's width before it has sent; a dropped frame changes nothing) — the
   value as the frame encodes it: exactly at factor 1 and offset 0 (the whole width of a `u64`),
   else rounded to the nearest integer, and held to the DID field's width (a `bool` 1 for any
   nonzero value). A DoIP

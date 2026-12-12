@@ -734,6 +734,25 @@ fn test_a_live_did_reads_the_value_set_on_its_signal() {
 	clear_live()
 }
 
+// a signal with no generator and no value set reads what the frame carried: its start value
+fn test_a_live_did_reads_the_start_value_the_frame_carries() {
+	sys := dx_load('livestart')
+	mut s := zone_a(sys)
+	clear_live()
+	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{})
+	e.ecus[0].messages[0].signals = []
+	e.ecus[0].messages[0].msg.signals[0].has_start = true
+	e.ecus[0].messages[0].msg.signals[0].start_raw = 0x5A
+	e.step(0, fn (f transport.CanFrame) bool {
+		assert f.data[0] == 0x5A
+		return true
+	})
+	publish_live('inproc:EDGE', 'edge', &e)
+	assert h(mut s, [u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 0, 0, 0x5A]
+	clear_live()
+}
+
 // a described server judges a VIN write itself: its gates first, then the declared size
 fn test_a_described_vin_write_takes_the_servers_size_check() {
 	mut host := DoipHost{

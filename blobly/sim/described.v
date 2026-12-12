@@ -262,8 +262,8 @@ pub fn live_value(iface string, chan_name string, node string, signal string) ?u
 
 // publish_live records, for the signals a described server wants, the value the last frame
 // due_frames sent of its message carried: a value set on the signal (setsignal.v), else its
-// generator's, else raw 0 — every signal of the message, so one let go of goes back to what the
-// frame carries. A signal that frame did not carry (a multiplexed one off its page) keeps the
+// generator's, else the one read from that frame's payload — every signal of the message, so one
+// let go of goes back to what the frame carries. A signal that frame did not carry (a multiplexed one off its page) keeps the
 // value the last frame carrying it published.
 pub fn publish_live(iface string, chan_name string, e &Engine) {
 	live_table.mu.rlock()
@@ -327,7 +327,8 @@ fn carried_last(msg candb.Message, carried []bool, name string) bool {
 }
 
 // last_sent_value is the physical value of `name` in the last frame sent of `m`: the value set on
-// it, else its generator's, else what raw 0 decodes to in `sig` (the payload starts at zero).
+// it, else its generator's, else what `sig` reads in that frame's payload (a start value, or what
+// an injected out_of_range put there) — raw 0 where the payload does not hold a number for it.
 fn last_sent_value(m SimMessage, name string, sig ?candb.Signal) f64 {
 	for v in m.last_set {
 		if v.signal == name {
@@ -340,6 +341,9 @@ fn last_sent_value(m SimMessage, name string, sig ?candb.Signal) f64 {
 		}
 	}
 	if s := sig {
+		if s.is_scalar() && s.fits(m.last_data.len) {
+			return s.phys_from_raw(s.raw_value(m.last_data))
+		}
 		return s.phys_from_raw(0)
 	}
 	return 0
@@ -395,7 +399,8 @@ pub fn wire_live_node(mut srv uds.Server, node string) {
 }
 
 // live_gaps: a note for each live DID of `srv` whose signal no simulated node `node` generates
-// (`sims`: the nodes the project simulates on CAN) — it reads zeros.
+// (`sims`: the nodes the project simulates on CAN) — it reads zeros, or the start value a
+// simulated node of that name sends.
 pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 	mut out := []string{}
 	for d in srv.spec.dids {
@@ -403,7 +408,7 @@ pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 			continue
 		}
 		if !sims.any(it.name == node && it.signals.any(it.signal == d.signal)) {
-			out << 'DID 0x${d.id:04X} reads ${d.signal}, which no simulated ${node} generates; it reads zeros'
+			out << 'DID 0x${d.id:04X} reads ${d.signal}, which no simulated ${node} generates; it reads zeros, or the start value a simulated ${node} sends'
 		}
 	}
 	return out
