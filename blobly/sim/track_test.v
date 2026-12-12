@@ -173,6 +173,12 @@ fn test_a_stalled_loop_goes_on_from_where_it_is_and_sends_no_burst() {
 	assert sent_of(mut b, 0x100, [101.0]).len == 16
 	assert sent_of(mut b, 0x100, [101.0]).len == 4
 	assert sent_of(mut b, 0x100, [101.0]).len == 0
+	// but the occurrences of one time go out whole: the clock holds a time, so a rebuilt engine
+	// would take what a step left of them for sent
+	mut same := tracked_engine('(0.100000) b 100#0000\n'.repeat(20) + '(0.100001) b 100#0100\n')
+	same.due_frames(0)
+	assert sent_of(mut same, 0x100, [101.0]).len == 20
+	assert sent_of(mut same, 0x100, [101.0]) == ['101 0100']
 }
 
 fn test_a_rebuilt_engine_goes_on_in_its_track() {
@@ -230,4 +236,16 @@ fn test_a_payload_recorded_at_another_length_is_sent_at_the_databases() {
 		'Event: 2 of its 3 recorded frames are not the 2 bytes its database gives it, and are sent at that length',
 	]
 	assert sent_of(mut e, 0x100, every(100, 300)) == ['100 0100', '200 0102', '300 0405']
+	// a short payload is completed as the message starts on the page it selects itself
+	mut paged := candb.parse_dbc('BU_: Body\nBO_ 256 Paged: 2 Body\n SG_ Page M : 0|8@1+ (1,0) [0|255] "" X\n SG_ A m0 : 8|8@1+ (1,0) [0|255] "" X\n SG_ B m1 : 8|8@1+ (1,0) [0|255] "" X\nBA_DEF_ SG_ "GenSigStartValue" INT 0 255;\nBA_ "GenSigStartValue" SG_ 256 A 10;\nBA_ "GenSigStartValue" SG_ 256 B 20;\n')!
+	paged.messages[0] = candb.Message{
+		...paged.messages[0]
+		by_track: true
+	}
+	trk, _ := project.track_of('(0.100000) b 100#01\n(0.200000) b 100#00\n', 1)
+	mut pe := Engine{
+		ecus: [from_project(paged, project.NodeCfg{ name: 'Body' })]
+	}
+	pe.attach_track(trk)
+	assert sent_of(mut pe, 0x100, every(100, 200)) == ['100 0114', '200 000a']
 }

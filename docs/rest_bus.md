@@ -703,8 +703,8 @@ by hand. Its interface column is not read.
   frame in the file is not sent, and counted in a warning at Start; a tracked message the file
   holds no frame of is named there too.
 - **The payload** is sent at the length the database gives the message. One recorded longer is
-  cut, one recorded shorter is completed with the message's start values, and how many is said
-  once when the simulation starts. Bits no signal covers go out as recorded: a `fill:` does
+  cut, one recorded shorter is completed with the message's start values (on the multiplexor
+  page it selects itself), and how many is said once when the simulation starts. Bits no signal covers go out as recorded: a `fill:` does
   not change them.
 - **Who sends it.** The simulated node the database names as the message's sender. Where
   several simulated nodes send one message, the first of them sends each frame, once.

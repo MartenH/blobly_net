@@ -1,6 +1,6 @@
 module sim
 
-import math
+import blobly.candb
 import blobly.project
 import blobly.transport
 
@@ -40,15 +40,16 @@ pub mut:
 pub const track_late_ms = 200.0
 
 // track_burst is the most occurrences a step sends, so frames recorded back to back cannot hold
-// the loop.
+// the loop — but for the occurrences of one time, which a step sends whole: the clock holds a
+// time, so none of them may be left for a later step.
 const track_burst = 16
 
 // attach_track gives the engine the occurrences `t` holds of the messages its ECUs send by the
 // track (candb.Message.by_track; not the frame a node announces NM on, which is that
 // announcement's), in the track's order. An occurrence is one frame on the wire: of several
 // ECUs that send its message, the first sends it. A payload recorded at another length than
-// the database's is sent at the database's — cut, or the rest as the message starts — which
-// the engine notes once per message.
+// the database's is sent at the database's — cut, or the rest as the message starts on the
+// page the recorded bytes select (recorded_switch) — which the engine notes once per message.
 pub fn (mut e Engine) attach_track(t project.Track) {
 	e.track = []TrackPoint{}
 	e.track_span = t.span_ms
@@ -78,7 +79,7 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 			continue
 		}
 		resized[key]++
-		mut data := msg.initial(none)
+		mut data := msg.initial(recorded_switch(msg, f.data))
 		for k := 0; k < n && k < f.data.len; k++ {
 			data[k] = f.data[k]
 		}
@@ -88,6 +89,16 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		msg := e.ecus[sender[key][0]].messages[sender[key][1]].msg
 		e.say_once('track|${msg.name}', '${msg.name}: ${n} of its ${frames[key]} recorded frames are not the ${msg.payload_len()} bytes its database gives it, and are sent at that length')
 	}
+}
+
+// recorded_switch is the multiplexor value recorded payload `data` selects: none for a message
+// with no multiplexor, or one the payload does not hold whole.
+fn recorded_switch(msg candb.Message, data []u8) ?u64 {
+	i := msg.multiplexor_index()
+	if i < 0 || !msg.signals[i].fits(data.len) {
+		return none
+	}
+	return msg.signals[i].raw_value(data)
 }
 
 // recorded is the payload of the occurrence being sent, the node's generators and then the
@@ -129,7 +140,7 @@ fn (mut e Engine) place_track() {
 }
 
 // step_track sends the track's occurrences that are due at now_ms, in the track's order, each as
-// its node's frame (emit), at most track_burst of them. The first step of a row with a track
+// its node's frame (emit), at most track_burst of them and the rest of the last one's time. The first step of a row with a track
 // starts its clock, whether or not a node that sends by it is on; a step that finds the next
 // occurrence more than track_late_ms late moves the clock on by that much, for every message
 // alike.
@@ -146,9 +157,12 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 	if !e.track_placed {
 		e.place_track()
 	}
-	for n in 0 .. track_burst {
+	for n := 0; true; n++ {
 		due := e.track_due() or { break }
 		if now_ms + 1e-6 < due {
+			break
+		}
+		if n >= track_burst && e.track[e.track_i].at_ms != e.trk.upto_ms {
 			break
 		}
 		if n == 0 && now_ms - due > track_late_ms {
