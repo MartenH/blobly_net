@@ -53,23 +53,31 @@ fn unknown_in(v yaml.Any, known []string, at string) []string {
 	return out
 }
 
-// number is a YAML scalar that is a number, none for anything else.
+// number is a YAML scalar that is a number, none for anything else: a text, and a literal past
+// what a number holds (1e309 reads as infinity).
 fn number(v yaml.Any) ?f64 {
-	return match v {
+	x := match v {
 		f64, i64, int, u64 { v.f64() }
-		else { none }
+		else { return none }
 	}
+	return if math.is_inf(x, 0) || math.is_nan(x) { none } else { x }
 }
 
 // parse_learned reads a profile and what there is to say about its text (a key it does not
-// read). Refused, naming the entry: a message with no name, a name that is not text (YAML reads a
-// bare `On` or `No` as a boolean) or named twice, a cycle that is not a whole number of
-// milliseconds above 0, a value that is not a number. An empty `cycle_ms:` or `values:` states
-// nothing.
+// read). Refused: a file or a `source:` that is not a mapping, and, naming the entry, a message
+// with no name, a name that is not text (YAML reads a bare `On` or `No` as a boolean) or named
+// twice, a cycle that is not a whole number of milliseconds above 0, a value that is not a
+// number. An empty `cycle_ms:` or `values:` states nothing.
 pub fn parse_learned(text string) !(Learned, []string) {
 	doc := yaml.parse_text(text)!
+	if doc.root !is map[string]yaml.Any && doc.root !is yaml.Null {
+		return error('the file is not a mapping of `source:` and `messages:`')
+	}
 	mut notes := unknown_in(doc.root, learned_keys, 'the profile')
 	src := doc.value('source')
+	if src !is map[string]yaml.Any && src !is yaml.Null {
+		return error('source: is not a mapping of `recording:` and `bus:`')
+	}
 	notes << unknown_in(src, learned_source_keys, 'source')
 	mut msgs := []LearnedMsg{}
 	mut seen := map[string]bool{}
@@ -141,8 +149,9 @@ pub fn (l Learned) to_yaml() string {
 	b.writeln('# Per message of the row\'s databases, the cycle it came on and the value each signal held.')
 	if l.recording != '' || l.bus != '' {
 		b.writeln('source:')
-		b.writeln('  recording: ${yaml_scalar(l.recording)}')
-		b.writeln('  bus: ${yaml_scalar(l.bus)}')
+		// quoted whatever they hold: a bus labelled 01 would read back as the number 1
+		b.writeln('  recording: ${yaml_flow_scalar(l.recording)}')
+		b.writeln('  bus: ${yaml_flow_scalar(l.bus)}')
 	}
 	b.writeln('messages:')
 	for m in l.messages {
@@ -160,15 +169,21 @@ pub fn (l Learned) to_yaml() string {
 	return b.str()
 }
 
+// takes is whether signal `s` of message `m` can start at a learned value: it carries a number,
+// and the message's payload holds it.
+fn takes(m candb.Message, s candb.Signal) bool {
+	return s.is_scalar() && s.fits(m.payload_len())
+}
+
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
 // says it is sent on an event alone, or not at all, sent on the cycle too — and each signal the
-// entry names, that carries a number, starting at the learned value (clamped to what the
+// entry names, that can take one (takes), starting at the learned value (clamped to what the
 // signal's bits hold, candb.Signal.raw_from_phys).
 fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 	mut sigs := m.signals.clone()
 	for v in lm.values {
 		for j, s in sigs {
-			if s.name == v.signal && s.is_scalar() {
+			if s.name == v.signal && takes(m, s) {
 				sigs[j] = candb.Signal{
 					...s
 					start_raw: s.raw_from_phys(v.value)
@@ -232,8 +247,8 @@ fn names_listed(names []string) string {
 }
 
 // unapplied is what of the profile `db`, the row's databases merged, gives nothing to apply to:
-// the messages it does not define, and per message the signals it does not have or that carry no
-// number.
+// the messages it does not define, and per message the signals it does not have, that carry no
+// number, or that lie past its payload.
 pub fn (l Learned) unapplied(db candb.Database) []string {
 	mut notes := []string{}
 	mut gone := []string{}
@@ -244,6 +259,7 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 		}
 		mut missing := []string{}
 		mut wide := []string{}
+		mut past := []string{}
 		for v in lm.values {
 			s := m.signal_named(v.signal) or {
 				missing << v.signal
@@ -251,6 +267,8 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 			}
 			if !s.is_scalar() {
 				wide << v.signal
+			} else if !takes(m, s) {
+				past << v.signal
 			}
 		}
 		if missing.len > 0 {
@@ -258,6 +276,9 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 		}
 		if wide.len > 0 {
 			notes << '${lm.message}: ${names_listed(wide)} ${if wide.len == 1 { 'carries' } else { 'carry' }} no number'
+		}
+		if past.len > 0 {
+			notes << '${lm.message}: ${names_listed(past)} ${if past.len == 1 { 'lies' } else { 'lie' }} past its payload'
 		}
 	}
 	if gone.len > 0 {
@@ -279,6 +300,7 @@ pub fn (ch Channel) learned_notes(db candb.Database) []string {
 pub fn (mut p Project) load_profiles(dir string) []string {
 	mut notes := []string{}
 	for i, ch in p.channels {
+		p.channels[i].profile = Learned{}
 		if ch.learned == '' {
 			continue
 		}
