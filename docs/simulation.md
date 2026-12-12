@@ -129,7 +129,18 @@ are not a change: only a generator that moves with time (`sine`, `sawtooth`, `st
 since a `const` never changes and a `counter` moves only with a send — or a value a script sets or
 clears ([Setting a signal](#setting-a-signal)) that changes the raw value the message carries.
 Nothing is sent before the message's `GenMsgStartDelayTime`; a change during it is sent when it
-ends. A
+ends.
+
+**Which signal sends its message** is the signals' own word where the database gives one
+(`GenSigSendType`). A message one of whose signals is `OnWrite` or `OnChange` is sent on a change
+of such a signal, whatever the message's own send type: a cyclic message besides its cycle, a
+message with no send type of its own (`NoMsgSendType`, or none stated) by this alone. A change of
+any other signal of it sends nothing, and the send is repeated only where the signal's choice is
+`…WithRepetition`. On write is read as on change, since writing the value a signal already has
+sends nothing here; `IfActive` and the signal cycle attributes are not acted on. Where no signal
+of an event or mixed message says so, a change of any of its signals sends it, as above.
+
+A
 message with no cycle and nothing to change it is **not** transmitted, and the node's line in the
 Simulation panel (and the headless runner's output) says how many such messages it has. Send
 those from the Generators panel, or drive them from a script; if a rest-bus test needs event

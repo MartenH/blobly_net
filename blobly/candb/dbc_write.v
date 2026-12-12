@@ -335,6 +335,9 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 			attrs << a
 		}
 	}
+	if a := sig_send_attr(msgs) {
+		attrs << a
+	}
 	// VFrameFormat, from the model — so a DBC-editor Save keeps a J1939 declaration (which the
 	// `verify:` self-sent notice depends on, codex on #289) and a message's stated frame format.
 	//

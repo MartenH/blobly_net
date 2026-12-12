@@ -169,6 +169,17 @@ enum bb_send_type {
 	BB_SEND_OTHER = 5     /* a choice the reader does not recognise */
 };
 
+/* A signal's GenSigSendType as the database reads it (bb_signal.send_type). */
+enum bb_sig_send {
+	BB_SIG_SEND_UNSTATED = 0,  /* the file states none */
+	BB_SIG_SEND_CYCLIC = 1,    /* with its message's cycle: a change of it starts no send */
+	BB_SIG_SEND_ON_WRITE = 2,  /* its message is sent when it is written, read as: when it changes */
+	BB_SIG_SEND_ON_CHANGE = 3, /* its message is sent when it changes */
+	BB_SIG_SEND_IF_ACTIVE = 4, /* sent while it is not at its inactive value: not acted on */
+	BB_SIG_SEND_NONE = 5,      /* NoSigSendType: a change of it starts no send */
+	BB_SIG_SEND_OTHER = 6      /* a choice the reader does not recognise */
+};
+
 /* A signal of a message (bb_signal_info). Its name and unit are bb_signal_name's and
  * bb_signal_unit's, its value table bb_signal_label's. physical = raw * factor + offset, the raw
  * value read as two's complement where is_signed. */
@@ -192,6 +203,11 @@ typedef struct bb_signal {
 	                         for a signed signal); 0 unless has_start */
 	double  start;        /* the same, physical */
 	uint8_t has_start;    /* the database states a start value (0 is one) */
+	/* the three below in what was padding: the layout is unchanged */
+	uint8_t send_type;    /* GenSigSendType, an enum bb_sig_send */
+	uint8_t send_repeats; /* the send a change of it starts is repeated (…WithRepetition) */
+	uint8_t sends_message; /* a change of it sends its message in the simulation: it says so
+	                          itself, or no signal of an event or mixed message does */
 } bb_signal;
 
 /* What bb_uds_open opened: on a CAN row the ids a request goes out and its answer comes back on,

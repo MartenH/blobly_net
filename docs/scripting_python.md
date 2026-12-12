@@ -186,7 +186,7 @@ with an interface, its databases and the ECUs simulated on it.
 - **What the load did not use** is `net.notes`, a list of lines: a key the file carries that no
   section lists (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), a
   reference that resolves only from the working directory, and per DBC the records the reader does
-  not take, counted by kind (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigSendType" × 40`).
+  not take, counted by kind (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`).
   A misspelt key is otherwise dropped and its default applies, so the protection or generator it
   configured does not exist. `blobly.Project(path, strict=True)` makes those lines a refusal:
   `load()` raises `Refused` listing every one, before anything opens. In a file of a newer schema
@@ -668,7 +668,11 @@ like the channels: `ch.messages.Powertrain`, `["X"]`, by position, iteration, `k
   a double cannot tell apart (past 2^53) are one entry. `start_raw` and `start` are its start
   value (`GenSigStartValue`, else its `BA_DEF_DEF_`) as the raw bits and physical, `None` where the
   database states none: what a simulated node or a generator sends for a signal nothing sets. `kind` is what it reads as: `"number"`
-  (1 .. 64 bits), `"bytes"` or `"none"` — see byte signals below.
+  (1 .. 64 bits), `"bytes"` or `"none"` — see byte signals below. `send_type` is its
+  `GenSigSendType` (`"cyclic"`, `"on_write"`, `"on_change"`, `"if_active"`, `"none"`, `"other"`,
+  or `None` where unstated), `send_repeats` whether the send a change of it starts is repeated,
+  and `sends_message` whether a change of it sends its message in the simulation
+  ([simulation.md](simulation.md#the-whole-rest-of-the-bus-quickly)).
 - `msg.encode(**signals)` returns the `Frame` the message sends with the named signals at these
   physical values and every other at raw 0, not at its start value, the bits no signal covers at
   the row's `fill:` ([simulation.md](simulation.md#the-bits-no-signal-covers-fill); so do `send`
@@ -2726,6 +2730,9 @@ A signal of a message (`msg.signals.EngineSpeed`). physical = raw × `factor` + 
 | `sig.labels` | The value table as `{physical value: text}`. |
 | `sig.raw_labels` | The value table as `{raw key: text}`, every entry. |
 | `sig.start_raw`, `sig.start` | Its `GenSigStartValue` as raw bits and physical; `None` where the database states none. |
+| `sig.send_type` | Its `GenSigSendType`: `"cyclic"`, `"on_write"`, `"on_change"`, `"if_active"`, `"none"`, `"other"`, or `None` where unstated. |
+| `sig.send_repeats` | Whether the send a change of it starts is repeated (a `…WithRepetition` choice). |
+| `sig.sends_message` | Whether a change of it sends its message in the simulation: it says on write or on change, or no signal of an event or mixed message does. |
 
 ### `UdsClient`, `NodeClient`
 

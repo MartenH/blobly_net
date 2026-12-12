@@ -115,7 +115,10 @@ and need extracting again.
      simulated nodes stamp such a database's windows with nothing in the project.
    - Signal send types (`GenSigSendType` and its cycle attributes): a message with no
      message-level type is sent as its signals say, and only a signal that declares it triggers a
-     send.
+     send. *Built:* `GenSigSendType` is read
+     ([dbc_attributes.md](dbc_attributes.md#read-not-ours)): a message is sent when a signal
+     that says on write or on change changes, repeated where the signal says so. If active and
+     the signal cycle attributes are not acted on.
    - NM from the database's NM attributes, as one more source of a wire's NM configuration, so
      the simulated nodes announce with nothing in the project. *Built:* a DBC's `NmAsrMessage`,
      `NmAsrNodeIdentifier`, `NmAsrCanMsgCycleTime` and `NmAsrTimeoutTime`

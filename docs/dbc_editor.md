@@ -28,7 +28,7 @@ exact record subset the parser reads — `BU_`, `BO_`, `SG_` (incl. mux
 markers, receivers), `BO_TX_BU_`, `CM_ SG_`, `VAL_`, `SIG_GROUP_`, the message attributes
 `GenMsgCycleTime`, the send attributes (`GenMsgSendType`, `GenMsgCycleTimeFast`,
 `GenMsgNrOfRepetition`, `GenMsgDelayTime`, `GenMsgStartDelayTime`), `VFrameFormat`, `CANFD_BRS` and the E2E
-contract, and the signal attribute `GenSigStartValue` ([dbc_attributes.md](dbc_attributes.md))
+contract, and the signal attributes `GenSigStartValue` and `GenSigSendType` ([dbc_attributes.md](dbc_attributes.md))
 with their `BA_DEF_`s, and the standard preamble — in **canonical order**: messages by id, signals by
 start_bit then name, value-table keys ascending, nodes sorted. Two laws, both
 tested (`dbc_write_test.v`):
@@ -43,7 +43,7 @@ tested (`dbc_write_test.v`):
 
 What the parser does not read is therefore not written, and the load says what that is: every
 other record is counted by kind (`dbc_unread.v`) into one load note per file, `u.dbc: not read:
-SIG_VALTYPE_ × 3, attribute "GenSigSendType" × 40` — left out are only the `VERSION`
+SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40` — left out are only the `VERSION`
 label, the `NS_` list, `BS_`, an attribute's definition (`BA_DEF_`) and the comments (`CM_` on
 the network, a node, a message or an env var, which change neither a decode nor the simulation;
 a signal's is read). A Save says it drops them (`save_drops`), and a strict

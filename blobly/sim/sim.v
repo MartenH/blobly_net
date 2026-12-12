@@ -121,7 +121,28 @@ pub mut:
 	last_n   int = -1 // that frame's send index; -1 = none handed out (all dropped, or not due yet)
 	last_set  []SetValue // the values set when that frame was built
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
-	ev       ChangeState // sending on a change (the send type event or mixed, Message.on_change)
+	ev       ChangeState // sending on a change (Message.on_change)
+	chg      ChangeRule  // the message's rule for that, read once (change_rule)
+}
+
+// ChangeRule is a message's rule for being sent on a change (candb.ChangeSends), kept by its
+// SimMessage once read.
+pub struct ChangeRule {
+pub mut:
+	known bool
+	rule  candb.ChangeSends
+}
+
+// change_rule is the message's rule for being sent on a change, read from its database the first
+// time it is asked.
+fn (mut m SimMessage) change_rule() candb.ChangeSends {
+	if !m.chg.known {
+		m.chg = ChangeRule{
+			known: true
+			rule:  m.msg.change_sends()
+		}
+	}
+	return m.chg.rule
 }
 
 // ChangeState is where a message sent on a change stands: the raw values its time-driven
@@ -182,17 +203,32 @@ pub fn (mut m SimMessage) advance_e2e() {
 	m.e2e_n = v + 1
 }
 
-// sends is whether the node sends the message on its own: on its cycle, or where its send type
-// sends on a change, on a change of a generator of it that moves with time (step_change).
+// sends is whether the node sends the message on its own: on its cycle, or on a change of a
+// generator of it that moves with time, where a change of that signal sends it (step_change).
 pub fn (m SimMessage) sends() bool {
-	return m.period_ms > 0 || (m.msg.on_change() && m.signals.any(it.gen.follows_time()))
+	if m.period_ms > 0 {
+		return true
+	}
+	rule := m.msg.change_sends()
+	for s in m.signals {
+		if !s.gen.follows_time() {
+			continue
+		}
+		sig := m.msg.signal_named(s.name) or { continue }
+		if rule.sent_on(sig) {
+			return true
+		}
+	}
+	return false
 }
 
 // change_raws is the raw value each generator that moves with time (Gen.follows_time) gives its
-// signal at time t (s), a value set on the signal standing in for it where the payload takes that
-// value (payload_of): what a change is a change of.
-fn (m SimMessage) change_raws(t f64) []u64 {
+// signal at time t (s), for the signals whose change sends the message (Message.sent_on), a value
+// set on the signal standing in for it where the payload takes that value (payload_of): what a
+// change is a change of. Beside each, whether a send it starts is repeated (Message.repeats_on).
+fn (m SimMessage) change_raws(t f64, rule candb.ChangeSends) ([]u64, []bool) {
 	mut out := []u64{cap: m.signals.len}
+	mut repeats := []bool{cap: m.signals.len}
 	mut taken := []bool{}
 	if m.set.len > 0 {
 		taken = set_taken(m.msg, m.payload(t, m.set))
@@ -201,20 +237,22 @@ fn (m SimMessage) change_raws(t f64) []u64 {
 		if !s.gen.follows_time() {
 			continue
 		}
-		mut raw := u64(0)
 		for i, sig in m.msg.signals {
-			if sig.name == s.name {
+			if sig.name != s.name {
+				continue
+			}
+			if rule.sent_on(sig) {
 				mut v := s.gen.value(t, 0)
 				if taken.len > 0 && taken[i] {
 					v = set_value_of(m.set, s.name) or { v }
 				}
-				raw = sig.raw_from_phys(v)
-				break
+				out << sig.raw_from_phys(v)
+				repeats << m.msg.repeats_on(sig)
 			}
+			break
 		}
-		out << raw
 	}
-	return out
+	return out, repeats
 }
 
 // set_value_of is the value `set` holds `signal` at, none where it holds none.
@@ -227,14 +265,35 @@ fn set_value_of(set []SetValue, signal string) ?f64 {
 	return none
 }
 
-// set_moves is whether the values set going from `before` to m.set changes the payload the next
-// frame carries at time t (s): a value set where the frame carries the signal, at a raw value other
-// than the one it carried.
-fn (m SimMessage) set_moves(before []SetValue, t f64) bool {
+// set_moves is whether the values set going from `before` to m.set changes, in the payload the
+// next frame carries at time t (s), a signal whose change sends the message (Message.sent_on): a
+// value set where the frame carries the signal, at a raw value other than the one it carried.
+// And whether the send it starts is repeated (Message.repeats_on).
+fn (m SimMessage) set_moves(before []SetValue, t f64, rule candb.ChangeSends) (bool, bool) {
 	if before.len == 0 && m.set.len == 0 {
-		return false
+		return false, false
 	}
-	return m.payload(t, before) != m.payload(t, m.set)
+	was := m.payload(t, before)
+	now := m.payload(t, m.set)
+	if was == now {
+		return false, false
+	}
+	carried_was := m.msg.carriage(was)
+	carried_now := m.msg.carriage(now)
+	mut moved := false
+	mut repeats := false
+	for sig in m.msg.signals {
+		if !rule.sent_on(sig) {
+			continue
+		}
+		in_was := carried_was.carries(sig)
+		in_now := carried_now.carries(sig)
+		if in_was != in_now || (in_now && sig.raw_value(was) != sig.raw_value(now)) {
+			moved = true
+			repeats = repeats || m.msg.repeats_on(sig)
+		}
+	}
+	return moved, repeats
 }
 
 // payload is the message's signals at time t (s) (payload_of): its generators' values, then the
@@ -568,7 +627,7 @@ fn (mut m SimMessage) emit(now_ms f64, mut e Engine, ecu string, send fn (f tran
 	// recovery shows a gap rather than a stall — the difference a receiver uses to
 	// tell a lost frame from a stuck sender.
 	m.advance_e2e()
-	if m.msg.on_change() {
+	if m.change_rule().any() {
 		m.ev.hold_ms = now_ms + f64(m.msg.delay_ms)
 	}
 }
@@ -578,25 +637,36 @@ fn (mut m SimMessage) emit(now_ms f64, mut e Engine, ecu string, send fn (f tran
 // rather than the simulation loop's.
 pub const change_gap_ms = 10
 
-// step_change sends a message whose send type is event or mixed when the raw value of one of its
-// signals changes — by a generator that moves with time (a counter moving with a send is no
-// change), or by a value a script sets or lets go of (setsignal.v): 1 + its repetitions times, the
-// repetitions a fast cycle apart, no send of it (a cyclic one of a mixed message included) closer
+// step_change sends a message that is sent on a change (Message.on_change) when the raw value of
+// one of the signals that send it (Message.sent_on) changes — by a generator that moves with time
+// (a counter moving with a send is no change), or by a value a script sets or lets go of
+// (setsignal.v): once, and where the signal's send is repeated (Message.repeats_on) its
+// repetitions more times, a fast cycle apart, no send of it (a cyclic one included) closer
 // than the delay to the one before, change_gap_ms apart where the file states neither, none before
 // its start delay (a change during it sent when it ends). The values when first looked at are
 // where it starts, not a change.
 fn (mut m SimMessage) step_change(now_ms f64, mut e Engine, ecu string, send fn (f transport.CanFrame) bool) {
-	if !m.msg.on_change() {
+	rule := m.change_rule()
+	if !rule.any() {
 		return
 	}
 	t := now_ms / 1000.0
-	raws := m.change_raws(t)
+	raws, repeats := m.change_raws(t, rule)
 	if !m.ev.seen {
 		m.ev.seen = true
 		m.ev.raws = raws
-	} else if raws != m.ev.raws || m.set_moves(m.ev.set, t) {
-		m.ev.raws = raws
-		m.ev.left = 1 + m.msg.repetitions
+	} else {
+		mut moved, mut repeat := m.set_moves(m.ev.set, t, rule)
+		for i, raw in raws {
+			if i >= m.ev.raws.len || raw != m.ev.raws[i] {
+				moved = true
+				repeat = repeat || repeats[i]
+			}
+		}
+		if moved {
+			m.ev.raws = raws
+			m.ev.left = 1 + if repeat { m.msg.repetitions } else { 0 }
+		}
 	}
 	m.ev.set = m.set
 	if m.ev.left <= 0 || now_ms + 1e-6 < m.ev.next_ms || now_ms + 1e-6 < m.ev.hold_ms

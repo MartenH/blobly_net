@@ -1030,10 +1030,14 @@ class Signal:
     and a generator send it for a signal nothing sets, encode does not. `kind` is what it reads as: "number"
     (1 .. 64 bits), "bytes" (wider, from a byte boundary and whole bytes long: decode and encode
     take bytes in payload order) or "none" (wider and not whole bytes: nothing is read or
-    written)."""
+    written). `send_type` is the database's GenSigSendType — "cyclic", "on_write", "on_change",
+    "if_active", "none" or "other", None where it states none — `send_repeats` whether the send a
+    change of it starts is repeated (a ...WithRepetition choice), and `sends_message` whether a
+    change of it sends its message in the simulation: the signal says so itself ("on_write",
+    "on_change"), or no signal of an event or mixed message does."""
     __slots__ = ("name", "start_bit", "length", "byte_order", "kind", "signed", "factor", "offset",
                  "minimum", "maximum", "unit", "multiplexor", "multiplexed", "mux_value", "labels",
-                 "raw_labels", "start_raw", "start")
+                 "raw_labels", "start_raw", "start", "send_type", "send_repeats", "sends_message")
     name: str
     start_bit: int
     length: int
@@ -1052,6 +1056,9 @@ class Signal:
     raw_labels: dict[int, str]
     start_raw: int | None
     start: float | None
+    send_type: Literal["cyclic", "on_write", "on_change", "if_active", "none", "other"] | None
+    send_repeats: bool
+    sends_message: bool
 
     def __repr__(self) -> str:
         unit = f" {self.unit!r}" if self.unit else ""
@@ -1127,6 +1134,9 @@ class Message:
                     s.mux_value = info.mux_value
                     s.start_raw = info.start_raw if info.has_start else None
                     s.start = info.start if info.has_start else None
+                    s.send_type = _lib.SIG_SEND_TYPES.get(info.send_type)  # type: ignore[assignment]
+                    s.send_repeats = bool(info.send_repeats)
+                    s.sends_message = bool(info.sends_message)
                     s.labels, s.raw_labels = {}, {}
                     raw, value = ctypes.c_uint64(), ctypes.c_double()
                     for k in range(info.labels):
@@ -1377,7 +1387,7 @@ class Project(EventLoop[Channel | str], Faults, Replays):
         """What the last load of this project said about the file, one line each: its unknown keys
         (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), references that
         resolve only from the working directory, and per DBC the records it did not
-        read (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigSendType" × 40`). After a strict
+        read (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`). After a strict
         load's refusal, the lines it refused; after any other refusal, none. Empty before the first
         load."""
         return list(self._notes)

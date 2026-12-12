@@ -27,7 +27,7 @@ fn push_message(l lua.State, m candb.Message) {
 	l.set_int('start_delay_ms', m.start_delay_ms)
 	l.new_table()
 	for i, s in m.signals {
-		push_signal(l, s)
+		push_signal(l, m, s)
 		l.set_index(i + 1)
 	}
 	l.set_field('signals')
@@ -37,8 +37,11 @@ fn push_message(l lua.State, m candb.Message) {
 // the physical value decode reads for each raw key (the first entry where two keys give one
 // value), `raw_labels` keyed by the raw key itself: the field's bits as a Lua integer, which
 // decode(..., "raw") returns. `start_raw` / `start` are its start value as raw bits and physical,
-// absent where the database states none.
-fn push_signal(l lua.State, s candb.Signal) {
+// absent where the database states none. `send_type` is its GenSigSendType (cyclic, on_write,
+// on_change, if_active, none, other; absent where the database states none), `send_repeats`
+// whether the send a change of it starts is repeated, `sends_message` whether a change of it sends
+// message m in the simulation.
+fn push_signal(l lua.State, m candb.Message, s candb.Signal) {
 	l.new_table()
 	l.set_str('name', s.name)
 	l.set_int('start_bit', s.start_bit)
@@ -60,6 +63,11 @@ fn push_signal(l lua.State, s candb.Signal) {
 		l.set_int('start_raw', i64(s.start_raw))
 		l.set_num('start', v)
 	}
+	if s.send_type != .unstated {
+		l.set_str('send_type', s.send_type.name())
+	}
+	l.set_bool('send_repeats', s.send_repeats)
+	l.set_bool('sends_message', m.sent_on(s))
 	l.new_table()
 	mut seen := map[f64]bool{}
 	for raw, text in s.values {
@@ -129,7 +137,7 @@ fn l_dbc_signal(l lua.State) i32 {
 		l.push_nil()
 		return 1
 	}
-	push_signal(l, s)
+	push_signal(l, m, s)
 	return 1
 }
 

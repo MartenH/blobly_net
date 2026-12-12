@@ -45,7 +45,8 @@ class Signal(ctypes.Structure):
                 ("factor", ctypes.c_double), ("offset", ctypes.c_double),
                 ("minimum", ctypes.c_double), ("maximum", ctypes.c_double),
                 ("start_raw", ctypes.c_uint64), ("start", ctypes.c_double),
-                ("has_start", ctypes.c_uint8)]
+                ("has_start", ctypes.c_uint8), ("send_type", ctypes.c_uint8),
+                ("send_repeats", ctypes.c_uint8), ("sends_message", ctypes.c_uint8)]
 
 
 class DoipAnnouncement(ctypes.Structure):
@@ -160,6 +161,7 @@ def dbc_steps(lib, row):
     s, es = sigs["EngineSpeed"]
     assert (es.start_bit, es.length, es.factor, es.maximum) == (0, 16, 0.25, 16383.75)
     assert (es.has_start, es.start_raw) == (0, 0), (es.has_start, es.start_raw)
+    assert (es.send_type, es.send_repeats, es.sends_message) == (0, 0, 0), es.send_type
     assert name_of(lib.bb_signal_unit, row, pt, s) == "rpm"
     g, gear = sigs["Gear"]
     raw, value = ctypes.c_uint64(), ctypes.c_double()

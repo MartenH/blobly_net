@@ -193,7 +193,12 @@ class BbSignal(ctypes.Structure):
                 ("factor", ctypes.c_double), ("offset", ctypes.c_double),
                 ("minimum", ctypes.c_double), ("maximum", ctypes.c_double),
                 ("start_raw", ctypes.c_uint64), ("start", ctypes.c_double),
-                ("has_start", ctypes.c_uint8)]
+                ("has_start", ctypes.c_uint8), ("send_type", ctypes.c_uint8),
+                ("send_repeats", ctypes.c_uint8), ("sends_message", ctypes.c_uint8)]
+
+
+# enum bb_sig_send by code; BB_SIG_SEND_UNSTATED (0) is None
+SIG_SEND_TYPES = {1: "cyclic", 2: "on_write", 3: "on_change", 4: "if_active", 5: "none", 6: "other"}
 
 
 class BbUdsTarget(ctypes.Structure):
