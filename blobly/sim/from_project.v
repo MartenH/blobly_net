@@ -197,9 +197,9 @@ pub fn validate_protection(db candb.Database, cfg project.NodeCfg) []string {
 		if mine.len == 0 {
 			_, refused := declared_set(m)
 			for r in refused {
-				// a malformed Data ID and a window the file does not resolve are said once, by
-				// the reader's load notes (candb.e2e_notes)
-				if r.decl.bad_data_id != '' || !window_resolves(m, r.decl) {
+				// a malformed Data ID, signals not found at the file's places and a window the
+				// file does not resolve are said once, by the reader's load notes (candb.e2e_notes)
+				if r.decl.bad_data_id != '' || r.decl.unplaced != '' || !window_resolves(m, r.decl) {
 					continue
 				}
 				warns << 'dbc: the E2E declaration of ${r.decl.where_in(m)} cannot be applied — ${r.why}; it is sent unprotected'

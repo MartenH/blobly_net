@@ -1,6 +1,6 @@
 # A rest bus from the databases and a recording — design
 
-> Status: phase 0 is built, the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
+> Status: phase 0 and phase 1's E2E reading are built, the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
 > Each phase records here what it shipped when it lands.
 
 ## Why
@@ -109,7 +109,10 @@ and need extracting again.
    over `blobly/restbus`.
 1. **The database, read fully.** No recording needed.
    - E2E declared on the CRC signal (`E2EProfile`, `E2EDataId`, `E2EDataLength`, the file's
-     Profile 1 and 5 offsets), onto the per-window protection that exists.
+     Profile 1 and 5 offsets), onto the per-window protection that exists. *Built:* the reader
+     finds the counter and CRC signals at the file's places
+     ([dbc_attributes.md](dbc_attributes.md#a-groups-declaration-that-names-no-signals)), so the
+     simulated nodes stamp such a database's windows with nothing in the project.
    - Signal send types (`GenSigSendType` and its cycle attributes): a message with no
      message-level type is sent as its signals say, and only a signal that declares it triggers a
      send.
@@ -117,7 +120,9 @@ and need extracting again.
      the simulated nodes announce with nothing in the project.
    - `under_test:`, and the dialog's first form: databases and the ECU in, a project out.
 2. **The profile.** The extract, learned cycles and steady values, the `learned:` key, and the
-   recording in the dialog.
+   recording in the dialog. A protected window whose recorded bytes never change — its counter
+   still, its CRC with it — is one its sender does not populate in this vehicle: the profile says
+   so, and the window is sent as recorded, not stamped.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the

@@ -290,6 +290,9 @@ pub fn declared_problem(m candb.Message, d candb.E2eDecl) string {
 	if d.bad_data_id != '' {
 		return 'its E2EDataId ${d.bad_data_id} is not a Data ID'
 	}
+	if d.unplaced != '' {
+		return d.unplaced
+	}
 	e := e2e_of_decl(m, d) or { return err.msg() }
 	return stated_problem(m, e)
 }

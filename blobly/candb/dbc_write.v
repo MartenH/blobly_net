@@ -107,6 +107,9 @@ pub fn (db Database) e2e_notes() []string {
 			if d.bad_timeout != '' {
 				out << '${at}: E2ETimeout ${d.bad_timeout} is not a number of ms — not read, and a Save drops it'
 			}
+			if d.unplaced != '' {
+				out << '${at}: ${d.unplaced} — its E2E declaration is not applied, and a Save drops it'
+			}
 			if d.declared() {
 				m.e2e_window(d) or { out << '${at}: ${err.msg()} — its E2E declaration is not applied' }
 			}
@@ -134,7 +137,13 @@ pub fn (db Database) save_drops() []string {
 			if d.bad_timeout != '' {
 				out << '${at}: E2ETimeout ${d.bad_timeout} is not a number of ms — not saved'
 			}
+			if d.unplaced != '' {
+				out << '${at}: ${d.unplaced} — its E2E declaration is not saved'
+			}
 		}
+	}
+	if db.e2e_placed > 0 {
+		out << '${db.e2e_placed} E2E declarations found their signals at the file\'s places: saved naming their signals, without E2EDataLength and the E2EP01 / E2EP05 attributes'
 	}
 	if db.unread.len > 0 {
 		out << 'not read, so not saved: ${db.unread.join(', ')}'
@@ -146,9 +155,11 @@ pub fn (db Database) save_drops() []string {
 // value is never written as it was: under an INT definition it makes the file unreadable to
 // every other tool (docs/dbc_attributes.md). A malformed E2EDataId takes the whole declaration
 // with it — written without its id, a profile that needs none would be applied after the reload
-// where it had been refused; a malformed E2ETimeout is left out on its own.
+// where it had been refused; a malformed E2ETimeout is left out on its own. A declaration whose
+// signals were not found at the file's places goes whole too: the places and the data length it
+// was held to are not written, so a reload would place it by other rules.
 pub fn (d E2eDecl) as_saved() E2eDecl {
-	if d.bad_data_id != '' {
+	if d.bad_data_id != '' || d.unplaced != '' {
 		return E2eDecl{
 			signal:      d.signal
 			timeout_ms:  d.timeout_ms
@@ -168,6 +179,7 @@ pub fn (mut db Database) saved() {
 		m.e2e = m.e2e.map(it.as_saved()).filter(it.states_anything())
 	}
 	db.e2e_unread = []
+	db.e2e_placed = 0
 	db.unread = []
 }
 
