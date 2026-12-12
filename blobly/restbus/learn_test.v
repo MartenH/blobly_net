@@ -291,15 +291,37 @@ BO_ 769 Status: 2 Cam
  SG_ Extra : 8|8@1+ (1,0) [0|255] "" SUT
 
 BO_ 770 Heartbeat: 0 Cam
+
+BO_ 770 Again: 1 Cam
+ SG_ Level : 0|8@1+ (1,0) [0|255] "" SUT
+
+BO_ 771 Wide: 8 Cam
+ SG_ Serial : 0|64@1+ (1,0) [0|0] "" SUT
+ SG_ Twice : 0|8@1+ (1,0) [0|255] "" SUT
+ SG_ Twice : 8|8@1+ (1,0) [0|255] "" SUT
+
+BO_ 772 Short: 1 Cam
+ SG_ Inside : 0|8@1+ (1,0) [0|255] "" SUT
+ SG_ Outside : 8|8@1+ (1,0) [0|255] "" SUT
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 771 100;
+BA_ "GenMsgCycleTime" BO_ 772 100;
 '
 
 fn test_a_message_with_no_signal_learns_its_cycle_and_a_name_is_learned_once() {
+	// what the profile holds is by name, and a number: one entry a name, and a value it can hold
 	mut m := new_learning_meter(candb.parse_dbc(odd_dbc)!, ['SUT'])
 	for i in 0 .. 40 {
 		t := f64(i) * 0.1
 		m.add(transport.CanFrame{ id: 768, data: [u8(5)] }, t)
 		m.add(transport.CanFrame{ id: 769, data: [u8(6), 7] }, t + 0.001)
 		m.add(transport.CanFrame{ id: 770 }, t + 0.002)
+		// Serial past what the file's number holds; Twice named twice
+		m.add(transport.CanFrame{ id: 771, data: [u8(1), 2, 0, 0, 0, 0, 0x20, 0] }, t + 0.003)
+		// a frame longer than its message: Outside is no part of what is sent
+		m.add(transport.CanFrame{ id: 772, data: [u8(3), 4] }, t + 0.004)
 	}
 	got := m.done('can0', '', 'odd.dbc').learnt
 	assert got.messages == [
@@ -312,8 +334,16 @@ fn test_a_message_with_no_signal_learns_its_cycle_and_a_name_is_learned_once() {
 			message:  'Heartbeat'
 			cycle_ms: 100
 		},
+		project.LearnedMsg{
+			message: 'Wide'
+			values:  [project.LearnedValue{'Twice', 1}]
+		},
+		project.LearnedMsg{
+			message: 'Short'
+			values:  [project.LearnedValue{'Inside', 3}]
+		},
 	]
-	assert got.cycles == 2 && got.values == 1 && got.unsent == 0
+	assert got.cycles == 2 && got.values == 3 && got.unsent == 0
 }
 
 fn test_a_meter_that_does_not_learn_holds_no_values() {

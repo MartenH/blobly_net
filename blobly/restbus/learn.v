@@ -108,6 +108,7 @@ pub:
 }
 
 // follows is which of a message's signals a learning meter follows: each that carries a number
+// inside the message's payload (what a profile's value is applied to, project.LearnedMsg.onto)
 // and is no window's counter or checksum, which the sender stamps.
 fn follows(msg candb.Message) []bool {
 	windows, _ := sim.declared_set(msg)
@@ -116,7 +117,7 @@ fn follows(msg candb.Message) []bool {
 		stamped[w.counter] = true
 		stamped[w.crc] = true
 	}
-	return msg.signals.map(it.is_scalar() && it.name !in stamped)
+	return msg.signals.map(it.is_scalar() && it.fits(msg.payload_len()) && it.name !in stamped)
 }
 
 // held_in takes the signals frame payload `data` carries into the track's values.
@@ -153,7 +154,9 @@ fn cycle_of(ms f64) int {
 // cycle and has none (counted as `unsent`: nothing would send it), and the frame a node
 // announces network management on, sent as its NM PDU. A message recorded under several
 // identities — a J1939 group from several source addresses — is read from the one with the most
-// frames; of several messages of one name, which a profile cannot tell apart, the first.
+// frames. A profile is by name: of several messages of one name the first is learned, of several
+// signals of one name in a message the first, and of an id defined twice the definition its
+// frames were read through.
 pub fn (m &Meter) learnt() Learnt {
 	mut of := map[u64]int{} // a message's identity in the database -> its track
 	for i, t in m.tracks {
@@ -175,11 +178,11 @@ pub fn (m &Meter) learnt() Learnt {
 	mut named := map[string]bool{}
 	for msg in m.db.messages {
 		i := of[wire_key(msg.id, msg.ext)] or { continue }
-		if m.db.announce_period(msg) > 0 || named[msg.name] {
+		t := m.tracks[i]
+		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0 {
 			continue
 		}
 		named[msg.name] = true
-		t := m.tracks[i]
 		timing := t.gaps.timing()
 		mut cycle := 0
 		if timing.periodic(span_s) {
@@ -197,12 +200,17 @@ pub fn (m &Meter) learnt() Learnt {
 			continue
 		}
 		mut vals := []project.LearnedValue{}
-		for k, s in msg.signals {
-			if !t.follow[k] {
+		for k, s in t.msg.signals {
+			if !t.follow[k] || vals.any(it.signal == s.name) {
 				continue
 			}
 			raw := t.held[k].typical(s) or { continue }
 			if raw == (if s.has_start { s.start_raw } else { u64(0) }) {
+				continue
+			}
+			// a value the file's number cannot hold exactly (a 64-bit field past 2^53) stays
+			// the database's
+			if s.raw_from_phys(s.phys_from_raw(raw)) != raw {
 				continue
 			}
 			vals << project.LearnedValue{
