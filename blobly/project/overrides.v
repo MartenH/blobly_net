@@ -45,7 +45,7 @@ pub fn parse_iface_overrides(text string) ![]IfaceOverride {
 // iface_override_refusal is why `iface` cannot replace the interface of row `ch`; none when it
 // can. The row keeps its kind, its bitrate, its framing and its listen-only flag, so an
 // interface of another kind, or one carrying a rate or a mode of its own, is refused.
-fn iface_override_refusal(ch Channel, iface string) ?string {
+pub fn iface_override_refusal(ch Channel, iface string) ?string {
 	want := ch.kind()
 	got := kind_of_iface(iface)
 	if got != want {

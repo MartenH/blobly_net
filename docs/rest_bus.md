@@ -15,7 +15,8 @@ database except the ECU under test and the tester you play yourself:
 
 Set the bus's adapter, press **▶ Start**, and the `TX-S` rows in the trace are the rest bus.
 With several buses, name the ECU under test once instead and every bus simulates the rest of
-its database ([below](#or-name-the-ecu-under-test-once)).
+its database ([below](#or-name-the-ecu-under-test-once)), or have the whole project written from
+the databases ([below](#or-have-the-project-written)).
 
 ![A DBC or ARXML database feeds Blobly Net's simulated nodes, which put cyclic frames on the CAN bus, with E2E counters and checksums where the database declares them; from the project they also answer UDS requests and, where the bus's NM cluster is configured, announce network management. The real ECU under test sits on the other side of the bus, and a Python or Lua test sets signals in the simulated nodes and checks what the ECU under test sends back.](rest-bus.drawio.svg)
 
@@ -180,6 +181,68 @@ with nothing to edit.
 The key has no field in the Buses tab: type it in **Configuration ▸ File**. A project with it
 declares `version: 15`; an older build would drop the key on its next Save.
 [`tests/rest_bus_under_test.lua`](../tests/rest_bus_under_test.lua) is the demo's suite.
+
+## Or have the project written
+
+Given the databases and the name of the ECU under test, the project above can be written for
+you: one bus per database, `under_test:` naming the ECU, nothing else to type.
+
+```python
+import os
+import tempfile
+
+import blobly
+
+path = os.path.join(tempfile.mkdtemp(), "bench.blobnet")
+notes = blobly.restbus.create(
+    path, under_test="Body",
+    buses={"chassis": "dbc/e2e_places.dbc", "cabin": "dbc/nm_attrs.dbc"})
+print("\n".join(notes))
+
+with blobly.Project(path) as net:
+    net.wait_ready(5000)
+    cabin = net.channels.cabin
+    cabin.expect(cabin.messages.DoorState, 1000)
+```
+
+The notes say what was made:
+
+```text
+chassis: its databases state no baudrate; set to 500000
+cabin: its databases state no baudrate; set to 500000
+chassis on inproc:chassis (500000): simulates Brake; Body sends nothing here
+cabin on inproc:cabin (500000): simulates Door, Seat; Body left out
+```
+
+- **A bus per database.** `buses` maps a bus's name to its database (a `.dbc`, an
+  `.arxml#Cluster`, or a list of them for one bus); a plain list of databases names each bus
+  after its file. The project holds references to the files, relative to itself where they share
+  a folder above, never a copy.
+- **In-process until you attach it.** A bus is an in-process one named after it, so the project
+  runs with no hardware. `interfaces={"cabin": "can0"}` attaches a bus at creation; later, change
+  the row's adapter, or attach it for one run (`blobly.Project(path, interfaces=...)`,
+  `--interface` on the runner).
+- **The rate is the database's.** A DBC's `Baudrate`, `BaudrateCANFD` and `BusType` attributes,
+  or an ARXML cluster's rates, set the row's bitrate, CAN-FD and data rate. A database stating no
+  rate gets 500000, and the notes say so.
+- **Refused, with nothing written:** a database that does not load, an ECU under test that sends
+  no message of any database (the nodes that do are listed, so a misspelt name is caught here and
+  not on the bench), two buses on one wire, and a file that already exists unless
+  `overwrite=True`.
+- The built-in diagnostic server is off in the created project (`builtin_uds: false` on each
+  bus): the ECU under test is real, and nothing should answer diagnostics beside it
+  ([below](#diagnostics-in-the-rest-bus)).
+
+From a source checkout, the same from the command line
+([source checkout only](building.md#command-line-tools-source-checkout-only)):
+
+```sh
+restbus --create bench.blobnet --exclude Body \
+    --dbc dbc/e2e_places.dbc --map cabin,can0,dbc/nm_attrs.dbc
+```
+
+`--dbc` is a bus named after its file on an in-process bus, `--map <name>,<interface>,<dbc>` one
+with a name and an interface of its own; `--name` names the project and `--force` overwrites.
 
 ## From AUTOSAR ARXML
 

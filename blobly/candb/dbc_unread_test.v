@@ -27,11 +27,11 @@ CM_ SG_ 256 Speed "read";
 CM_ BU_ Body "a node";
 CM_ EV_ Ignition "an env var";
 BA_DEF_ SG_  "GenSigTimeoutTime" INT 0 65535;
-BA_DEF_ "BusType" STRING ;
+BA_DEF_ "DBName" STRING ;
 BA_DEF_DEF_  "GenSigTimeoutTime" 0;
-BA_DEF_DEF_ "BusType" "CAN";
+BA_DEF_DEF_ "DBName" "Body";
 BA_DEF_DEF_ "GenMsgCycleTime" 0;
-BA_ "BusType" "CAN";
+BA_ "DBName" "Body";
 BA_ "GenSigTimeoutTime" SG_ 256 Speed 250;
 BA_ "GenSigTimeoutTime" SG_ 257 Level 250;
 BA_ "GenMsgCycleTime" BO_ 256 100;
@@ -43,7 +43,7 @@ SG_MUL_VAL_ 256 A Mode 1-1;
 fn test_unread_records_are_counted_by_kind_in_file_order() {
 	db := parse_dbc(unread_dbc)!
 	assert db.unread == ['VAL_TABLE_ × 1', 'attribute "GenSigTimeoutTime" × 3',
-		'attribute "BusType" × 2', 'SIG_VALTYPE_ × 2', 'SG_MUL_VAL_ × 1'], '${db.unread}'
+		'attribute "DBName" × 2', 'SIG_VALTYPE_ × 2', 'SG_MUL_VAL_ × 1'], '${db.unread}'
 	assert db.messages[0].signals[0].desc == 'read'
 }
 
@@ -91,7 +91,7 @@ fn test_open_database_says_the_unread_records_in_one_note() {
 	path := os.join_path(dir, 'u.dbc')
 	os.write_file(path, unread_dbc)!
 	l := open_database(path)!
-	assert l.unread == ['u.dbc: not read: VAL_TABLE_ × 1, attribute "GenSigTimeoutTime" × 3, attribute "BusType" × 2, SIG_VALTYPE_ × 2, SG_MUL_VAL_ × 1']
+	assert l.unread == ['u.dbc: not read: VAL_TABLE_ × 1, attribute "GenSigTimeoutTime" × 3, attribute "DBName" × 2, SIG_VALTYPE_ × 2, SG_MUL_VAL_ × 1']
 	assert l.unread[0] in l.notes
 	// and a Save from the editor says it drops them, once
 	assert l.db.save_drops().any(it.starts_with('not read, so not saved: VAL_TABLE_ × 1'))
