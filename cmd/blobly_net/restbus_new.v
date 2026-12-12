@@ -1,7 +1,6 @@
 module main
 
 import os
-import blobly.candb
 import blobly.project
 import blobly.restbus
 import vgui
@@ -113,16 +112,16 @@ fn (ui RestbusNewUi) ecus() []string {
 	return out
 }
 
-// plan is the dialog's rows as restbus.create takes them, each carrying its database as loaded
-// when it was added unless `reread`, so asking about the plan as it is edited reads no file.
-fn (ui RestbusNewUi) plan(reread bool) restbus.Plan {
+// plan is the dialog's rows as restbus.create takes them, each carrying its database as the
+// dialog loaded it, so asking about the plan as it is edited reads no file.
+fn (ui RestbusNewUi) plan() restbus.Plan {
 	mut buses := []restbus.BusPlan{}
 	for r in ui.rows {
 		buses << restbus.BusPlan{
 			name:      vgui.buf_str(r.name_buf).trim_space()
 			iface:     project.compose_iface(ui.adapters[r.adapter], vgui.buf_str(r.addr_buf).trim_space())
 			databases: [r.ref]
-			loaded:    if reread { []candb.Loaded{} } else { r.facts.loaded }
+			loaded:    r.facts.loaded
 		}
 	}
 	return restbus.Plan{
@@ -132,21 +131,20 @@ fn (ui RestbusNewUi) plan(reread bool) restbus.Plan {
 	}
 }
 
-// created is restbus.create's answer to the plan as it stands, from the files as they are now
-// where `reread`. A row with no address is refused here: composed, an adapter with none reads as
-// no interface, which create attaches in-process.
-fn (ui RestbusNewUi) created(reread bool) !restbus.Created {
+// created is restbus.create's answer to the plan as it stands. A row with no address is refused
+// here: composed, an adapter with none reads as no interface, which create attaches in-process.
+fn (ui RestbusNewUi) created() !restbus.Created {
 	for r in ui.rows {
 		if vgui.buf_str(r.addr_buf).trim_space() == '' {
 			return error('${vgui.buf_str(r.name_buf).trim_space()}: give the ${ui.adapters[r.adapter]} address')
 		}
 	}
-	return restbus.create(ui.plan(reread), '')
+	return restbus.create(ui.plan(), '')
 }
 
 // restbus_preview asks about the plan again when it changed since the last ask.
 fn (mut app App) restbus_preview() {
-	plan := app.restbus_new.plan(false)
+	plan := app.restbus_new.plan()
 	sig := plan.name + '\n' + plan.under_test.join('\t') + '\n' +
 		plan.buses.map('${it.name}\t${it.iface}\t${it.databases[0]}').join('\n') + '\n' +
 		app.restbus_new.rows.map('${it.adapter}').join('\t')
@@ -159,7 +157,7 @@ fn (mut app App) restbus_preview() {
 	if plan.buses.len == 0 {
 		return
 	}
-	c := app.restbus_new.created(false) or {
+	c := app.restbus_new.created() or {
 		app.restbus_new.err = err.msg()
 		return
 	}
@@ -167,18 +165,25 @@ fn (mut app App) restbus_preview() {
 }
 
 // restbus_new_confirm replaces the project with the rest bus, unsaved, made from the files as
-// they are now; on a refusal the dialog stays open with the reason and the open project is kept.
-// Files that give another rest bus than the one shown are read into the dialog first, and
-// nothing is made until Create is pressed on what they give now.
+// they are now: each is read once more. On a refusal the dialog stays open with the reason and
+// the open project is kept. Where the files give other facts or notes than the dialog showed,
+// it shows those, and nothing is made until Create is pressed on them.
 fn (mut app App) restbus_new_confirm() bool {
-	c := app.restbus_new.created(true) or {
+	mut changed := false
+	for k, r in app.restbus_new.rows {
+		now := restbus.bus_facts([r.ref]) or {
+			app.restbus_new.err = err.msg()
+			return false
+		}
+		changed = changed || now.rates != r.facts.rates || now.messages != r.facts.messages
+			|| now.ecus != r.facts.ecus
+		app.restbus_new.rows[k].facts = now
+	}
+	c := app.restbus_new.created() or {
 		app.restbus_new.err = err.msg()
 		return false
 	}
-	if c.notes != app.restbus_new.notes {
-		for k, r in app.restbus_new.rows {
-			app.restbus_new.rows[k].facts = restbus.bus_facts([r.ref]) or { r.facts }
-		}
+	if changed || c.notes != app.restbus_new.notes {
 		app.restbus_new.seen = ''
 		app.restbus_new.picked = 'a database changed since it was added: this is what Create makes of it now'
 		return false
