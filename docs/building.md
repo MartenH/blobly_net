@@ -198,7 +198,7 @@ is the comment at the top of its source file.
 | tool | what it does | described in |
 |---|---|---|
 | `cmd/script` | the headless Lua test runner (usually through `scripts/runtests.sh`) | [scripting.md](scripting.md) |
-| `cmd/restbus` | replay a recording onto live buses with the ECU under test subtracted | [rest_bus.md](rest_bus.md), [simulation.md](simulation.md) |
+| `cmd/restbus` | replay a recording onto live buses with the ECU under test subtracted; `--coverage` measures what the databases give of a rest bus | [rest_bus.md](rest_bus.md), [simulation.md](simulation.md) |
 | `cmd/arxml2dbc` | export an AUTOSAR ARXML as a DBC (and a `[[frame]]` fragment for blobly_emb) | [dbc_attributes.md](dbc_attributes.md) |
 | `cmd/flash` | flash an image through a blobly_emb bootloader over ISO-TP | [scripting.md](scripting.md) |
 | `cmd/lin_monitor` | watch or run a LIN bus, every frame decoded through an LDF | [lin.md](lin.md) |

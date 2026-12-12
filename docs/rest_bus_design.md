@@ -1,0 +1,133 @@
+# A rest bus from the databases and a recording — design
+
+> Status: phase 0 is built, the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
+> Each phase records here what it shipped when it lands.
+
+## Why
+
+An ECU on a bench needs the car around it. Today there are two ways to play that car, chosen per
+bus ([rest_bus.md](rest_bus.md)): simulated nodes from the database, which a test can steer but
+which send only what the database states; or a replayed recording, which is real but cannot be
+steered, answers nothing, and carries the recorded counters and checksums.
+
+On a real multi-bus project neither is enough, because of what its databases leave out:
+
+- **Messages whose send type sits on their signals.** A message with no message-level send type
+  and signals marked on-write, on-change or if-active is read today as never sent.
+- **Messages the application sends on a timer of its own.** Periodic on the wire, no cycle time
+  in the file. Only the wire knows the period.
+- **Traffic with no period at all**: object lists in bursts, transport sessions, events.
+- **Protection and NM declared in another spelling** than the one the reader takes: E2E on the
+  CRC signal with file-level offsets, NM through the database's NM attributes. Unread, every such
+  frame goes out unprotected and no node announces.
+- **Start values are init values.** A running vehicle sends something else in most signals.
+
+A recording of the vehicle holds all of it. The plan is to take it from there once, into files,
+and let the simulation send it.
+
+## The idea
+
+![The databases, the ECU under test's name and an optional recording go into New rest bus, a dialog that is also one call from Python or the command line. It makes a bus per database with every sender but the ECU under test simulated, matches recorded buses to the databases by the ids they carry, extracts per message the cycle the database does not state, the steady values and the non-periodic occurrences, and prints a coverage report. It writes the project, and beside it per bus a profile of learned cycles and steady values and a track of the non-periodic messages. At run time Blobly Net is the only sender: a generator per message, timed by the database's cycle, a learned cycle or the track, sending start values, steady values, the track's payload or what a script sets, each frame stamped with a fresh E2E counter and CRC. No recording is played at run time.](rest-bus-plan.drawio.svg)
+
+**There is one sender, the simulation engine, and the recording only builds its generators.**
+The recording is read once, when the rest bus is created. What it teaches is written to files
+beside the project, and at run time nothing plays it. So everything the database-driven rest bus
+can do holds for every message: counters and checksums are stamped per frame, a test sets any
+signal, and any message can be dropped or corrupted on purpose.
+
+The database stays the source of truth for what it does state. The files add only what it does
+not.
+
+## Per message: when and what
+
+![Four kinds of message. Cyclic as declared: the generator sends on the database's cycle, with steady values from the profile. Cyclic with more sends on a change: the cycle plus a change of a signal that declares it, with steady values and a value track where the changes matter. No cycle declared but periodic on the wire: a cycle learned from the recording, or for NM the database's NM attributes, with steady values. Sporadic or in bursts: the track gives both the occurrences and the payloads. Whatever the source, the engine stamps each frame's E2E counter and CRC fresh, and a fault or a value a script sets is applied before the checksum.](rest-bus-sources.drawio.svg)
+
+The extract holds each message of the other nodes against its database entry and files it as one
+of these four, by how regular its intervals are and whether they match a declared cycle. The
+class decides where the generator's timing and values come from. A message the recording never
+shows keeps what the database says about it.
+
+## New rest bus…
+
+A dialog, in the Configuration panel beside **Import ARXML...**:
+
+1. add the databases, one bus each, and give each an interface;
+2. pick the ECU under test from the nodes the databases name;
+3. optionally add a recording. Its buses are matched to the databases by the ids they carry, and
+   the match is shown for correction;
+4. read the coverage report, then **Create**.
+
+It writes a complete project and the files beside it, and opens it. Underneath is one GUI-free
+function in `blobly/`, so Python and `cmd/restbus`
+([source checkout only](building.md#command-line-tools-source-checkout-only)) create the same
+rest bus from the same inputs.
+
+## The files
+
+```yaml
+project:
+  name: Rest bus
+  under_test: [SUT_ECU]            # every other sender of every row's database is simulated
+
+buses:
+  - name: CAN1
+    adapter: socketcan
+    address: can0
+    databases: [db/CAN1.dbc]
+    learned: restbus/CAN1.yaml     # optional: what the recording taught
+```
+
+The profile, one per bus, by message and signal **name**, so it follows a signal the database
+moves:
+
+```yaml
+source: { recording: drive.mf4, database: db/CAN1.dbc }   # with the content hash of each
+track: CAN1.log
+messages:
+  - { message: WheelSpeeds, values: { WheelFL: 61.5, WheelFR: 61.4 } }   # declared cyclic
+  - { message: LaneHeader,  cycle_ms: 70, values: { LaneCount: 2 } }     # no cycle in the database
+  - { message: Object00,    track: true }                                # non-periodic
+```
+
+The track is a candump `.log`, the format the recorder already writes: only the frames of the
+tracked messages. The engine sends them at their recorded offsets on its own clock, looped, each
+through the node's normal send path.
+
+A profile names the database content it was extracted against. Start says when the database has
+changed since: learned cycles and values still apply by name, a track's payloads are raw bytes
+and need extracting again.
+
+## Phases
+
+![Five phases in order. 0, the yardstick: a coverage report of what the rest bus sends right, with the wrong timing, or never, held against a recording. 1, the database read fully: E2E as the file spells it, signal send types, NM from its attributes, under_test in one line. 2, the profile: learned cycles and steady values by name in a file beside the project. 3, the track: non-periodic messages sent by the engine and re-stamped, J1939 transfers re-sent as messages. 4, answers: request and answer pairs found in the recording and proposed as rules, UDS for the ECU's own requests. The New rest bus dialog grows with them.](rest-bus-phases.drawio.svg)
+
+0. **The yardstick.** A coverage report from the databases, a recording and the ECU under test:
+   per bus, which of the other nodes' messages the rest bus would send with the right timing, the
+   wrong timing, or never, and which E2E declarations hold when the CRC is recomputed over the
+   recorded frames. Every later phase is judged by this report moving.
+   *Built:* `restbus --coverage` ([rest_bus.md](rest_bus.md#how-much-of-the-rest-bus-the-databases-give)),
+   over `blobly/restbus`.
+1. **The database, read fully.** No recording needed.
+   - E2E declared on the CRC signal (`E2EProfile`, `E2EDataId`, `E2EDataLength`, the file's
+     Profile 1 and 5 offsets), onto the per-window protection that exists.
+   - Signal send types (`GenSigSendType` and its cycle attributes): a message with no
+     message-level type is sent as its signals say, and only a signal that declares it triggers a
+     send.
+   - NM from the database's NM attributes, as one more source of a wire's NM configuration, so
+     the simulated nodes announce with nothing in the project.
+   - `under_test:`, and the dialog's first form: databases and the ECU in, a project out.
+2. **The profile.** The extract, learned cycles and steady values, the `learned:` key, and the
+   recording in the dialog.
+3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
+   recording is rejoined and sent as its message, by the sender that exists.
+4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
+   recording (a message of another node that follows a change in one of ours at a steady delay, a
+   status signal that follows a request signal) are proposed as rules for a person to confirm;
+   UDS requests the ECU sends as a client are answered by the per-node servers. Its shape is
+   decided after phases 0–3 show what is still missing.
+
+## What stays out
+
+- **A bus with no database** stays a plain replay row, as today.
+- **Container PDUs and SecOC**: not read, said at load.
+- **Closed-loop behaviour beyond a rule** belongs in a script.

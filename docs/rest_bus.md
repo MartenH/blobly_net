@@ -366,6 +366,61 @@ row plays at Start; headless (the Lua runner, Python) it comes up as a plain bus
 the script calls `replay.start` / `net.replay`
 ([replay](simulation.md#replay--playing-a-recording-onto-a-bus)).
 
+## How much of the rest bus the databases give
+
+Before choosing per bus between the database and a recording, measure. With the databases, a
+recording of the vehicle and the name of the ECU under test, `restbus --coverage` says per
+recorded bus what the nodes around the ECU sent, and what the simulated nodes send of it from
+the database alone. It sends nothing and changes nothing.
+
+```sh
+restbus --coverage --source capture.mf4 --exclude SUT_ECU \
+    --dbc db/CAN01.dbc --dbc db/CAN02.dbc
+```
+
+```text
+CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
+  other nodes sent 71 messages, 58012 frames; from the database alone the simulation
+    sends at the recorded cycle                       52   81.3 % of the frames
+    sends at another cycle than recorded               3    4.0 % of the frames
+    never sends, though periodic in the recording      9   11.2 % of the frames
+    never sends, and not periodic in the recording     7    3.5 % of the frames
+  their protection: 14 windows declared
+    stamped, and the recording reads as declared      12
+    not stamped: the declaration cannot be applied     2
+      2 x it names neither a counter nor a crc signal
+  the ECU under test sent 27 messages, 23110 frames
+  nobody's by the database: 2 ids it does not define (128 frames), 0 messages with no transmitter (0 frames)
+  never recorded: 12 messages of other nodes, 5 of them sent by the simulation all the same
+  nodes never heard: REAR_ECU
+```
+
+- **Which database a bus is read through.** The one defining the most of the ids the bus
+  carries: by exact id, and for a database that declares J1939 by parameter group too. A bus is
+  left unread, with the reason, where two databases define equally many or the nearest defines
+  fewer than half; `--map CAN3,,db/CAN03.dbc` reads a bus through a database whatever its ids
+  say.
+- **The cycle.** A simulated node sends a message on the cycle its database states. That is the
+  recorded cycle when the typical recorded gap lies within a fifth of it. A message the database
+  gives no cycle — none stated, or a send type that is not cyclic — is never sent on its own; the
+  recording says whether it came on a period all the same (eight gaps in ten within a quarter of
+  the typical one) or not.
+- **Protection.** Each E2E window a database declares is read against the recorded frames: the
+  checksum computed again, the counter followed. A window reads as declared when no more than
+  one frame in a hundred disagrees. A declaration that cannot be applied leaves its message
+  unprotected, and the reason is counted.
+- **Never recorded, never heard.** Messages the database defines and the recording does not
+  show, and the nodes with none of their messages in it — nodes this vehicle does not have, most
+  often. Naming them in `simulate:` adds traffic the ECU never met.
+
+`--detail` lists the messages behind every line but the first: each with the database's cycle and
+the recorded one, each window that reads otherwise, each id nobody claims. A J1939 message
+recorded from a source address its database does not spell is counted with its group, and said:
+a simulated node sends it under the database's id. Frames of J1939 transfers and remote frames
+are counted and not judged. The databases' own load notes go to stderr. A large `.mf4` is read as
+a stream. The report is the yardstick of [the rest bus built from a recording](rest_bus_design.md),
+whose later steps move its numbers.
+
 ## Running it
 
 **In the GUI.** Open the project and press **▶ Start**. The **Simulation** panel lists each bus

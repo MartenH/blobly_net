@@ -17,6 +17,16 @@
 // All mapped buses replay from ONE time-sorted stream against ONE clock, so the recording's
 // cross-bus ordering survives — the relationship a gateway polices.
 //
+// HOW MUCH OF THE REST BUS THE DATABASES ALREADY GIVE — what the nodes around the ECU under test
+// sent in the recording, against what the simulation sends from the databases alone (the cycle,
+// the protection), a recorded bus read through the database defining its ids:
+//
+//   restbus --coverage --source capture.mf4 --exclude SUT_ECU \
+//       --dbc com/CAN01.dbc --dbc com/CAN02.dbc
+//
+// A --map <recorded bus>,<interface>,<dbc> there reads that bus through that database whatever
+// its ids say (the interface is not used); --detail lists the messages one by one.
+//
 //   --list                 show the recording's buses and stop
 //   --dry-run              do the subtraction and report it, transmit nothing
 //   --speed 1.0            playback rate; --loop to repeat
@@ -31,6 +41,7 @@ import blobly.mf4
 import os
 import blobly.player
 import blobly.replay
+import blobly.restbus
 import time
 import blobly.transport
 
@@ -46,6 +57,9 @@ struct Opts {
 	dry_run       bool
 	replay_unattr bool
 	maps          []string // raw --map values: <recorded bus>,<interface>,<dbc>
+	coverage      bool
+	detail        bool
+	dbcs          []string // every --dbc given: the databases a coverage reads the buses through
 }
 
 fn main() {
@@ -56,7 +70,12 @@ fn main() {
 		eprintln('restbus: ${err}')
 		eprintln('usage: restbus --source <file.mf4> --bus <name|iface> --dbc <file.dbc> --exclude <NODE> --iface <iface>')
 		eprintln('       restbus --source <file.mf4> --list')
+		eprintln('       restbus --coverage --source <file.mf4> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--detail]')
 		exit(2)
+	}
+	if o.coverage {
+		run_coverage(o)
+		return
 	}
 	if o.list {
 		// Through the SURVEY, not the loader: one pass over the stream, nothing of the recording
@@ -301,6 +320,51 @@ fn report_pump(sent u64, failed u64, first_err string, read_err string) {
 	}
 }
 
+// run_coverage prints how much of the rest bus the databases give (blobly/restbus): each --dbc a
+// database a recorded bus may be read through, each --map a bus read through its database.
+fn run_coverage(o Opts) {
+	mut paths := o.dbcs.clone()
+	mut pinned := [][]string{} // a recorded bus and its database's path
+	for m in o.maps {
+		parts := m.split(',').map(it.trim_space())
+		pinned << [parts[0], parts[2]]
+		paths << parts[2]
+	}
+	// each file once, whichever way it was given
+	mut place := map[string]int{}
+	mut sources := []restbus.Source{}
+	for path in paths {
+		real := candb.canonical_database_ref(path)
+		if real in place {
+			continue
+		}
+		loaded := candb.open_database(path) or {
+			eprintln('restbus: ${path}: ${err}')
+			exit(1)
+		}
+		for n in loaded.notes {
+			eprintln('restbus: ${n}')
+		}
+		place[real] = sources.len
+		sources << restbus.Source{
+			name: path
+			db:   loaded.db
+		}
+	}
+	report := restbus.cover_file(o.source, restbus.Options{
+		under_test: o.exclude
+		sources:    sources
+		pins:       pinned.map(restbus.Pin{
+			bus:    it[0]
+			source: place[candb.canonical_database_ref(it[1])]
+		})
+	}) or {
+		eprintln('restbus: ${o.source}: ${err}')
+		exit(1)
+	}
+	println(report.lines(o.detail).join('\n'))
+}
+
 // run_multi replays several recorded buses at once: one stream, one clock, one open bus per
 // destination. See blobly/player/multibus.v for why the buses must not each get their own
 // player — a gateway ECU polices the timing BETWEEN them.
@@ -533,6 +597,9 @@ fn parse_args() !Opts {
 	mut dry := false
 	mut replay_unattr := true
 	mut maps := []string{}
+	mut coverage := false
+	mut detail := false
+	mut dbcs := []string{}
 	mut i := 1
 	for i < os.args.len {
 		a := os.args[i]
@@ -549,6 +616,12 @@ fn parse_args() !Opts {
 			'--drop-unattributed' {
 				replay_unattr = false
 			}
+			'--coverage' {
+				coverage = true
+			}
+			'--detail' {
+				detail = true
+			}
 			else {
 				if i + 1 >= os.args.len {
 					return error('${a} needs a value')
@@ -557,7 +630,10 @@ fn parse_args() !Opts {
 				match a {
 					'--source' { source = v }
 					'--bus' { bus = v }
-					'--dbc' { dbc = v }
+					'--dbc' {
+						dbc = v
+						dbcs << v
+					}
 					'--iface' { iface = v }
 					'--exclude' { exclude << v.split(',').map(it.trim_space()).filter(it != '') }
 					'--speed' { speed = v.f64() }
@@ -573,6 +649,30 @@ fn parse_args() !Opts {
 	}
 	if source == '' {
 		return error('--source is required')
+	}
+	if coverage {
+		for m in maps {
+			if m.split(',').len != 3 {
+				return error('--map takes <recorded bus>,<interface>,<dbc> — got "${m}"')
+			}
+		}
+		if exclude.len == 0 {
+			return error('--coverage needs --exclude: the node that is the ECU under test')
+		}
+		if dbcs.len + maps.len == 0 {
+			return error('--coverage needs a database: --dbc, once per bus')
+		}
+		if list || dry || loop || !replay_unattr || bus != '' || iface != '' || speed != 1.0 {
+			return error('--coverage takes --source, --exclude, --dbc, --map and --detail only')
+		}
+		return Opts{
+			source:   source
+			exclude:  exclude
+			maps:     maps
+			coverage: true
+			detail:   detail
+			dbcs:     dbcs
+		}
 	}
 	if !list && maps.len > 0 {
 		if bus != '' || dbc != '' || iface != '' {
