@@ -1,7 +1,7 @@
 """J1939 from Python: Channel.j1939 against projects/j1939-script.blobnet, three rows on one
 in-process wire. The tests play every node themselves: Peer (SA 0x21) and Other (SA 0x00) send,
 J1939 (its database declares J1939) listens — but on the Conn wire the simulated Engine (SA 0x00)
-answers an RTS/CTS connection aimed at it."""
+answers an RTS/CTS connection aimed at it, and a Request for a group it sends."""
 import os
 import threading
 
@@ -115,6 +115,15 @@ def test_message_send_to_one_node_is_a_connection_the_simulated_node_answers(net
     m = peer.j1939().expect_pgn(0xEF00, 1000, sa=0x21)
     assert (m.bam, m.da, m.data) == (False, 0x00, sent.data)
     assert peer.j1939().faults() == []
+
+
+def test_the_simulated_node_answers_a_request_for_a_group_it_sends(net, rows):
+    peer = net.channels.ConnPeer
+    eec1 = net.channels.Conn.messages.EEC1  # no cycle: the simulated Engine sends it when asked
+    assert peer.recv(100) is None
+    peer.send(jid(6, 0xEA00, 0x00, 0xF9), bytes([0x04, 0xF0, 0x00]), ext=True)
+    assert len(peer.expect(eec1.id, 500, ext=True).data) == 8
+    assert peer.recv(100) is None  # once
 
 
 def test_a_connection_nobody_answers_raises_timeout(rows):

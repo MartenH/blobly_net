@@ -900,8 +900,8 @@ for _, a in ipairs(j1939.addresses("J1939", 200)) do log(a.sa, a.name.function_n
 ```
 
 `tests/j1939.lua` is the suite: a BAM, an RTS/CTS connection played from both sides, sent by name
-to the simulated node that answers it and answered by `j1939.answer`, a sequence gap and a stall,
-address claims and a contested one.
+to the simulated node that answers it and answered by `j1939.answer`, a Request the simulated
+node answers, a sequence gap and a stall, address claims and a contested one.
 
 ### Network management — nm.*
 

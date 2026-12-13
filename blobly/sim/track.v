@@ -94,6 +94,12 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		}
 		e.track << TrackPoint{f.at_ms, at[0], at[1], data, -1}
 	}
+	// asked for before its first occurrence is sent (SimMessage.answer), a message is that one
+	for p in e.track {
+		if e.ecus[p.ecu].messages[p.msg].rec.len == 0 {
+			e.ecus[p.ecu].messages[p.msg].rec = p.data
+		}
+	}
 	for key, n in resized {
 		msg := e.ecus[sender[key][0]].messages[sender[key][1]].msg
 		e.say_once('track|${msg.name}', '${msg.name}: ${n} of its ${frames[key]} recorded frames are not the ${msg.payload_len()} bytes its database gives it, and are sent at that length')
@@ -138,7 +144,16 @@ fn (e &Engine) track_due() ?f64 {
 fn (mut e Engine) place_track() {
 	e.track_pass = e.trk.pass
 	e.track_i = 0
+	// what each message sent last, which a Request for it is answered with: in a later pass its
+	// final occurrence, then what this pass has sent of it
+	if e.trk.pass > 0 {
+		for p in e.track {
+			e.ecus[p.ecu].messages[p.msg].rec = p.data
+		}
+	}
 	for e.track_i < e.track.len && e.track[e.track_i].at_ms <= e.trk.upto_ms {
+		p := e.track[e.track_i]
+		e.ecus[p.ecu].messages[p.msg].rec = p.data
 		e.track_i++
 	}
 	if e.track_i >= e.track.len {
@@ -180,7 +195,7 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 		p := e.track[e.track_i]
 		mut m := &e.ecus[p.ecu].messages[p.msg]
 		m.rec = p.data
-		m.rec_to = p.to
+		m.to = p.to
 		m.emit(now_ms, mut e, e.ecus[p.ecu].name, send)
 		e.trk.pass = e.track_pass
 		e.trk.upto_ms = p.at_ms

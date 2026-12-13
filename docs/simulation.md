@@ -252,6 +252,9 @@ to model diagnostics. For real diagnostic behaviour use the scripting layer (bel
 
 The response's frame format (standard or extended) comes from the DBC message with that id.
 
+A J1939 Request (PGN 0xEA00) needs no rule: a simulated node answers it for every parameter group
+it sends ([j1939.md](j1939.md#a-request-for-a-parameter-group)).
+
 ## End-to-end protection (counter + checksum)
 
 **This is usually what stands between a simulation that works and one a real ECU ignores.**

@@ -132,8 +132,9 @@ fn main() {
 			if !runnable && i < engine.ecus.len {
 				runnable = engine.ecus[i].rules.len > 0
 				for m in engine.ecus[i].messages {
-					// an NM message is the node's announcement (sim.unsent_note's rule)
-					if m.sends() || m.msg.nm {
+					// an NM message is the node's announcement (sim.unsent_note's rule), and
+					// a J1939 one is sent when a Request asks for it
+					if m.sends() || m.msg.nm || m.on_request() {
 						runnable = true
 						break
 					}

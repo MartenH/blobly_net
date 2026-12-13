@@ -123,9 +123,14 @@ pub mut:
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
 	ev       ChangeState // sending on a change (Message.on_change)
 	// sent by the row's track (candb.Message.by_track, track.v): the payload of the occurrence
-	// being sent, and for a transfer the address it goes to (-1: the message's own)
-	rec    []u8
-	rec_to int = -1
+	// being sent
+	rec []u8
+	// the address the frame being built goes to where that is not the message's own (-1): a
+	// recorded transfer's (track.v), or the one an answer to a J1939 Request goes to (answer)
+	to int = -1
+	// a J1939 Request asked for it (Engine.requested) and the next step answers: the address a
+	// PDU1 group then goes to, -1 for none asked
+	asked int = -1
 	chg      ChangeRule  // the message's rule for that, read once (change_rule)
 }
 
@@ -205,6 +210,12 @@ pub fn (mut m SimMessage) advance_e2e() {
 	// not here: leaving the pointer unadvanced meant the first recovered frame repeated the
 	// frozen value all over again.
 	m.e2e_n = v + 1
+}
+
+// on_request is whether a J1939 Request can ask for the message: an extended one its database
+// declares J1939, which has a parameter group (Engine.requested).
+pub fn (m SimMessage) on_request() bool {
+	return m.msg.j1939 && m.msg.ext
 }
 
 // sends is whether the node sends the message on its own: on its cycle, at the occurrences its
@@ -332,8 +343,8 @@ fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 
 // build encodes the message's payload at time t (s) into a CAN frame, faulted and protected, so
 // the checksum covers the values set and the fill. A message sent by its row's track starts
-// from the payload of the occurrence being sent (recorded, track.v), a transfer of it addressed
-// as it was recorded.
+// from the payload of the occurrence being sent (recorded, track.v). A J1939 message goes to
+// `to` where that is set: a transfer as it was recorded, an answer to its requester.
 pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
 	mut data := if m.msg.by_track && m.rec.len > 0 { m.recorded(t) } else { m.payload(t, m.set) }
 	// An out-of-range value goes in BEFORE protection, so the frame arrives with a valid
@@ -342,9 +353,8 @@ pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
 	// End-to-end protection goes over the finished payload — the counter and checksum have to
 	// reflect what is actually on the wire, including every generator's contribution.
 	m.stamp_e2e(mut data)
-	to := m.msg.by_track && m.rec_to >= 0
 	f := transport.CanFrame{
-		id:       if to { j1939.sent_to(m.msg.id, u8(m.rec_to)) } else { m.msg.id }
+		id:       if m.to >= 0 { j1939.sent_to(m.msg.id, u8(m.to)) } else { m.msg.id }
 		extended: m.msg.ext
 		data:     data
 	}
@@ -575,6 +585,9 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 			if e.ecus[i].announces(m.msg.id, m.msg.ext) {
 				continue
 			}
+			if m.asked >= 0 && !e.waits(*m) {
+				m.answer(now_ms, mut e, e.ecus[i].name, send)
+			}
 			if m.msg.by_track {
 				continue
 			}
@@ -643,6 +656,39 @@ fn (mut e Engine) record_sent(last LastSent) {
 			}
 		}
 	}
+}
+
+// waits is whether the answer a Request is owed stays owed for now: one that goes out as an
+// RTS/CTS connection (emit's rule) while a connection from its address to the node that asked
+// is going on, since connect opens no second.
+fn (e &Engine) waits(m SimMessage) bool {
+	if m.asked == int(j1939.addr_global)
+		|| !e.conns.any(it.sa == u8(m.msg.id & 0xFF) && it.da == u8(m.asked)) {
+		return false
+	}
+	f := transport.CanFrame{
+		id:       j1939.sent_to(m.msg.id, u8(m.asked))
+		extended: m.msg.ext
+		data:     []u8{len: if m.msg.by_track && m.rec.len > 0 {
+			m.rec.len
+		} else {
+			m.msg.payload_len()
+		}}
+		row:      e.row
+	}
+	out := transport.framed_for_wire(e.iface, project.declared_format(m.msg).stamp(f) or { f })
+	return j1939.needs_connection(f, m.msg.j1939, out.fd)
+}
+
+// answer sends the message once more, as a J1939 Request asked (Engine.requested): a PDU1 group
+// to the address asked for it, a message sent by the row's track with the payload of the
+// occurrence it sent last (its first, before any).
+fn (mut m SimMessage) answer(now_ms f64, mut e Engine, ecu string, send fn (f transport.CanFrame) bool) {
+	was := m.to
+	m.to = m.asked
+	m.asked = -1
+	m.emit(now_ms, mut e, ecu, send)
+	m.to = was
 }
 
 // emit builds the message's frame at now_ms and hands it to `send` through the engine `e` it
@@ -734,8 +780,8 @@ pub fn since_ms(t0_ns u64) f64 {
 	return f64(time.sys_mono_now() - t0_ns) / 1e6
 }
 
-// next_due_ms is when the engine's next cyclic message, track occurrence, change send's next repetition, NM
-// announcement, BAM frame (its pacer's) or connection frame (one step holds for the next) is due
+// next_due_ms is when the engine's next cyclic message, track occurrence, change send's next repetition, answer
+// to a J1939 Request, NM announcement, BAM frame (its pacer's) or connection frame (one step holds for the next) is due
 // on its clock, or none. A released announcement is not due: it sends nothing until a request.
 pub fn (e &Engine) next_due_ms() ?f64 {
 	mut next := 0.0
@@ -758,6 +804,11 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 	}
 	for ecu in e.ecus {
 		for m in ecu.messages {
+			// a Request's answer is due now, unless it waits for a connection to end
+			if m.asked >= 0 && !e.waits(m) && (!any || e.now_ms < next) {
+				next = e.now_ms
+				any = true
+			}
 			if m.msg.by_track {
 				continue
 			}
@@ -957,7 +1008,8 @@ fn (mut e Engine) conn_ended(o j1939.Originator, out j1939.ConnOut) {
 }
 
 // end_connections aborts (reason 250) every RTS/CTS connection the engine sends or answers, each
-// abort handed to `send`, and lets their lanes go: for a loop that is ending with the engine.
+// abort handed to `send`, lets their lanes go, and forgets the Requests it has yet to answer:
+// for a loop that is ending with the engine, or parking it.
 pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	for mut o in e.conns {
 		for f in o.stop().frames {
@@ -970,6 +1022,11 @@ pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	e.answer = []
 	for f in e.answers.stop() {
 		send(f)
+	}
+	for mut ecu in e.ecus {
+		for mut m in ecu.messages {
+			m.asked = -1
+		}
 	}
 }
 
@@ -1011,6 +1068,43 @@ fn (mut e Engine) j1939_frame(f transport.CanFrame) []transport.CanFrame {
 		out << e.answers.feed(f, e.now_ms)
 	}
 	return out
+}
+
+// requested notes a J1939 Request (PGN 0xEA00, the group asked for in its first three bytes, low
+// byte first) for the next step to answer: each message its nodes send of that group that its
+// database declares J1939 (on_request) — from the address asked, or from any where every node
+// was asked (0xFF) — is sent once more, a PDU1 group to the requester, or to every node where
+// every node was asked or two nodes asked before a step answered. Left to others: a message a
+// response rule answers this frame with (the rule's), and of several nodes sending one message
+// by the row's track all but its sender there (attach_track). A node with no address (0xFE) has
+// none to be answered at. A group none of them sends is left unanswered: no acknowledgement.
+fn (mut e Engine) requested(f transport.CanFrame) {
+	if !f.extended || f.rtr || f.data.len < 3 || j1939.pgn(f.id) != j1939.pgn_request {
+		return
+	}
+	id := j1939.decompose(f.id)
+	if id.sa >= j1939.addr_null {
+		return
+	}
+	group := u32(f.data[0]) | u32(f.data[1]) << 8 | u32(f.data[2]) << 16
+	for mut ecu in e.ecus {
+		for mut m in ecu.messages {
+			if !m.on_request() || j1939.pgn(m.msg.id) != group
+				|| ecu.announces(m.msg.id, m.msg.ext) || (m.msg.by_track && m.rec.len == 0)
+				|| ecu.rules.any(it.req_id == f.id && it.resp_id == m.msg.id
+				&& it.resp_ext == m.msg.ext) {
+				continue
+			}
+			mut to := int(j1939.addr_global)
+			if id.da() != j1939.addr_global {
+				if id.da() != u8(m.msg.id & 0xFF) {
+					continue
+				}
+				to = int(id.sa)
+			}
+			m.asked = if m.asked >= 0 && m.asked != to { int(j1939.addr_global) } else { to }
+		}
+	}
 }
 
 // j1939_addresses is every source address its nodes send a J1939 message from.
@@ -1059,13 +1153,14 @@ pub fn (mut e Engine) run_for(mut bus transport.Bus, duration_ms int) {
 
 // on_frame returns the response frames triggered by a received frame, a response rule's; what the
 // transport protocol makes of it (j1939_frame) — a CTS's packets, an answer to an RTS — the next
-// step sends (send_conn).
+// step sends (send_conn), as it does the message a J1939 Request asks for (requested).
 //
 // Takes `mut` because a protected response has to advance its own counter: a request-driven
 // message has period 0, so due_frames never touches it and its send count would otherwise
 // stay at zero forever — a receiver checking the counter would reject every single response.
 pub fn (mut e Engine) on_frame(f transport.CanFrame) []transport.CanFrame {
 	e.answer << e.j1939_frame(f)
+	e.requested(f)
 	mut out := []transport.CanFrame{}
 	for i := 0; i < e.ecus.len; i++ {
 		for r in e.ecus[i].rules {

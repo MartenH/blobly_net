@@ -1,7 +1,7 @@
 # Blobly Net project — J1939 from a script (#507), zero drivers, no hardware.
 #
-# Three rows on ONE in-process wire, so a script plays every node itself: nothing here
-# simulates J1939 (the engine reads it, it answers nothing).
+# Three rows on ONE in-process wire, where a script plays every node itself (nothing on that
+# wire is simulated; a simulated node answers on the fourth, below).
 #
 #   J1939  the listener: its database declares J1939 (VFrameFormat J1939PG), so every row on
 #          its wire rejoins transport-protocol messages from its handle's first read
@@ -19,7 +19,8 @@
 #
 # and a fourth where the engine answers: the simulated Engine (it sends EEC1 from SA 0x00)
 # answers an RTS/CTS connection aimed at 0x00, so a script sending PropA_Cfg (0x21 to 0x00) by
-# name gets its CTS and acknowledgement:
+# name gets its CTS and acknowledgement, and a Request for EEC1 (which the database gives no
+# cycle) with EEC1:
 #
 #   Conn (simulates Engine), ConnPeer
 #
