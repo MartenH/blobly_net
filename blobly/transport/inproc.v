@@ -190,7 +190,8 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 // for a frame another receive already took is a wake-up that finds the queue empty and waits on.
 pub fn (mut b InprocBus) recv(timeout_ms int) !CanFrame {
 	if b.sends_only {
-		return error('inproc:${b.name}: opened for sending only')
+		// typed as the carrier's end, so a loop that drains until it is gone ends
+		return carrier_gone('inproc:${b.name}: opened for sending only')
 	}
 	if timeout_ms < 0 {
 		frame := <-b.queue or { return carrier_gone(inproc_closed) }

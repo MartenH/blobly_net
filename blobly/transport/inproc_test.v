@@ -201,9 +201,18 @@ fn test_inproc_closed_bus_says_closed() {
 fn test_a_sending_handle_is_no_subscriber() {
 	mut rx := open('inproc:SEND1') or { panic(err) }
 	defer { rx.close() }
-	b0 := gc_heap_usage().total_bytes
+	// the least of three opens, so an allocation elsewhere in the process is not charged to it
+	mut opened := u64(max_u64)
+	for _ in 0 .. 3 {
+		b0 := gc_heap_usage().total_bytes
+		mut probe := open_sending('inproc:SEND1') or { panic(err) }
+		used := gc_heap_usage().total_bytes - b0
+		probe.close()
+		if used < opened {
+			opened = used
+		}
+	}
 	mut tx := open_sending('inproc:SEND1') or { panic(err) }
-	opened := gc_heap_usage().total_bytes - b0
 	defer { tx.close() }
 	tx.send(CanFrame{ id: 0x321, data: [u8(7)] }) or { panic(err) }
 	got := rx.recv(500) or { panic(err) }
@@ -211,6 +220,8 @@ fn test_a_sending_handle_is_no_subscriber() {
 	rx.send(CanFrame{ id: 0x322, data: [u8(8)] }) or { panic(err) }
 	if _ := tx.recv(0) {
 		assert false, 'a sending handle must not receive'
+	} else {
+		assert err is CarrierGone
 	}
 	rlock inproc_reg {
 		hub := inproc_reg.hubs['SEND1'] or { panic('no hub') }

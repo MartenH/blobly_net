@@ -915,7 +915,7 @@ fn (mut app App) toggle_record() {
 	}
 }
 
-// note_self_sent says, once per message per wire per run, that a frame this app HAS PUT on the
+// note_self_sent_locked says, once per message per wire per run, that a frame this app HAS PUT on the
 // wire carries a message the project's `verify:` lists (#95).
 //
 // CALLED FROM THE SEND'S SUCCESS PATH, not from note_emit. note_emit runs BEFORE the driver has
