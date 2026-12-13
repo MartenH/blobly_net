@@ -95,13 +95,17 @@ pub fn (mut s IsotpSpot) add(f transport.CanFrame, t_s f64) {
 			}
 		}
 		2 {
+			if f.data.len < 2 {
+				st.bad = true
+				return
+			}
 			if st.ff && f.data[0] & 0x0F == 1 {
 				st.multi = true
 			}
 			st.ff = false
 		}
 		3 {
-			if f.data[0] & 0x0F > 2 {
+			isotp.parse_flow_control(f.data) or {
 				st.bad = true
 				return
 			}

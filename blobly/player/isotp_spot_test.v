@@ -61,6 +61,11 @@ fn test_what_takes_an_id_out() {
 	s.add(cf(0x300, [u8(0x45), 0x10, 0x01]), 0.1)
 	// a flow control with a status ISO 15765-2 does not define
 	s.add(cf(0x301, [u8(0x35), 0x00, 0x00]), 0)
+	// a flow control or a consecutive frame too short to be one
+	s.add(cf(0x306, [u8(0x30)]), 0)
+	s.add(cf(0x307, [u8(0x31), 0x00]), 0)
+	s.add(cf(0x308, [u8(0x10), 0x09, 0x22, 0xF1, 0x90, 0, 0, 0]), 0)
+	s.add(cf(0x308, [u8(0x21)]), 0.01)
 	// a Single Frame longer than its frame
 	s.add(cf(0x302, [u8(0x07), 0x22, 0xF1]), 0)
 	// a First Frame of a length a Single Frame holds
