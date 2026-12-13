@@ -129,11 +129,11 @@ def test_a_recording_that_cannot_teach_is_refused_and_nothing_written(tmp_path):
     assert "cycle_ms: 50" in (tmp_path / "bench" / "cabin.yaml").read_text()
 
 
-# a create over a recording long enough to be interrupted, Ctrl-C raised 50 ms into it — the
-# native call's answer noted, since the interrupt is raised only once it has returned — then one
-# over the example's recording, which the cancel must not reach
+# a create over a recording long enough to be interrupted, Ctrl-C raised 20 ms into its native
+# call — whose answer is noted, since the interrupt is raised only once it has returned — then
+# one over the example's recording, which the cancel must not reach
 INTERRUPTED = textwrap.dedent("""
-    import os, shutil, signal, sys, threading, time
+    import os, shutil, signal, sys, threading
     sys.path.insert(0, sys.argv[1])
     import blobly
     from blobly import _lib
@@ -141,7 +141,15 @@ INTERRUPTED = textwrap.dedent("""
     lib, answers = _lib.lib(), []
     native = lib.bb_restbus_create
 
+    def ctrl_c():
+        if sys.platform == "win32":
+            signal.raise_signal(signal.SIGINT)  # the console's Ctrl-C handler runs on a thread too
+        else:
+            os.kill(os.getpid(), signal.SIGINT)
+
     def noted(*args):
+        if not answers:
+            threading.Timer(0.02, ctrl_c).start()
         answers.append(native(*args))
         return answers[-1]
 
@@ -151,17 +159,7 @@ INTERRUPTED = textwrap.dedent("""
     with open(os.path.join(out, "long.log"), "w") as f:
         f.write("".join("(%d.%06d) can1 200#02AF\\n" % divmod(i * 10000, 1000000)
                         for i in range(600000)))
-    sent = []
-
-    def ctrl_c():
-        sent.append(time.monotonic())
-        if sys.platform == "win32":
-            signal.raise_signal(signal.SIGINT)  # the console's Ctrl-C handler runs on a thread too
-        else:
-            os.kill(os.getpid(), signal.SIGINT)
-
     path = os.path.join(out, "bench.blobnet")
-    threading.Timer(0.05, ctrl_c).start()
     try:
         blobly.restbus.create(path, "Body", {"cabin": db}, recording=os.path.join(out, "long.log"))
         print("created")

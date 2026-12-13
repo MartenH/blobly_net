@@ -65,7 +65,7 @@ pub mut:
 	// project file's name without its extension)
 	profiles_dir string
 	// asked as the recording is read, and once more before a file is written, where given: true
-	// gives the create up (`stopped`) with nothing written
+	// gives the create up (Stopped) with nothing written
 	stop fn () bool = unsafe { nil }
 }
 
@@ -249,7 +249,12 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 		pins:       pins
 		learn:      true
 		stop:       plan.stop
-	}) or { return error('${recording}: ${err.msg()}') }
+	}) or {
+		if err is Stopped {
+			return err
+		}
+		return error('${recording}: ${err.msg()}')
+	}
 	mut profiles := []Profile{}
 	mut notes := []string{}
 	mut files := []string{}
@@ -559,7 +564,7 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 	}
 	c := create_at(path, plan)!
 	if plan.stop != unsafe { nil } && plan.stop() {
-		return error('stopped')
+		return Stopped{}
 	}
 	c.write(path, overwrite)!
 	return c

@@ -63,7 +63,8 @@ def create(path: _Path, under_test: str | Iterable[str],
     (bench/cabin.log). The returned lines say what each bus learned.
 
     Reading a recording takes as long as the recording is large; Ctrl-C ends it, with nothing
-    written.
+    written (a recording read into memory whole, a candump log or a small MF4, once it is read;
+    one that arrives as the files are being written finds them written).
 
     Raises Refused with nothing written: a database that does not load, an ECU under test no
     database names (the nodes they name are listed), two buses of one name or on one wire, an

@@ -651,7 +651,7 @@ fn (mut s StopAt) stop() bool {
 	return s.at > 0 && s.asks >= s.at
 }
 
-// A create given up at any of its asks is refused `stopped` and writes nothing: each of the
+// A create given up at any of its asks ends Stopped and writes nothing: each of the
 // three readings of the recording asks at its first row, and the create once before it writes.
 fn test_a_create_given_up_writes_nothing() {
 	root := os.join_path(os.dir(@FILE), '..', '..')
@@ -692,7 +692,7 @@ fn test_a_create_given_up_writes_nothing() {
 				assert os.is_file(os.join_path(dir, 'bench', 'cabin.log')) == with_recording
 			} else {
 				assert at > 0 && s.asks == at, err.msg()
-				assert err.msg().ends_with('stopped'), err.msg()
+				assert err is Stopped, err.msg()
 				assert !os.exists(path) && !os.exists(os.join_path(dir, 'bench'))
 			}
 		}

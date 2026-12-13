@@ -2005,8 +2005,9 @@ int bb_lin_close(int h);
  *
  * bb_restbus_cancel, from any thread, has the create in progress give up: asked as the rows of
  * its recording are read (a recording loaded whole, once it is loaded) and once more before a
- * file is written, after which the create answers BB_ERR_CANCELLED with nothing written. One
- * asked before the create began is forgotten, so a host asks again until its call has returned. */
+ * file is written, after which the create answers BB_ERR_CANCELLED with nothing written. A
+ * create already writing its files finishes, and answers as it would have. One asked before the
+ * create began is forgotten, so a host asks again until its call has returned. */
 #ifndef BB_FROM_V
 int         bb_restbus_create(const char *path, const char *plan, int overwrite);
 int         bb_restbus_cancel(void);

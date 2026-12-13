@@ -38,8 +38,17 @@ pub:
 	// (Report.tracks_s), a long recording's track being its beginning
 	track_cap int = track_cap
 	// asked as the recording's rows are read, where given: true gives the reading up, which then
-	// fails with `stopped`
+	// fails with Stopped
 	stop fn () bool = unsafe { nil }
+}
+
+// Stopped is the error of a reading or a create given up: its `stop` answered true.
+pub struct Stopped {
+	Error
+}
+
+pub fn (s Stopped) msg() string {
+	return 'stopped'
 }
 
 // Gate is a reading's give-up: its `stop` asked at the first row and every 4096 after.
@@ -57,6 +66,11 @@ fn (mut g Gate) open() bool {
 	}
 	g.rows++
 	return !g.shut
+}
+
+// ended is what a reading that failed with `err` ends with: Stopped where the gate shut.
+fn (g Gate) ended(err IError) IError {
+	return if g.shut { IError(Stopped{}) } else { err }
 }
 
 // track_cap is the most frames a bus's track takes of a recording: some ten megabytes of file,
@@ -258,7 +272,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	mut streamed := replay.streams(replay.is_mdf(path), os.file_size(path), mb)
 	mut notes := []string{}
 	if streamed {
-		sv := mf4.survey_file_into(path, mut ids)!
+		sv := mf4.survey_file_into(path, mut ids) or { return ids.gate.ended(err) }
 		if sv.frames == 0 {
 			return error('${os.base(path)} holds no frames')
 		}
@@ -278,7 +292,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		log, buses = replay.load(path)!
 		for i in 0 .. log.len() {
 			if !ids.row(&log, log.rows[i]) {
-				return error('stopped')
+				return Stopped{}
 			}
 		}
 	}
@@ -301,11 +315,11 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		}
 	}
 	if streamed {
-		mf4.survey_file_into(path, mut sink)!
+		mf4.survey_file_into(path, mut sink) or { return sink.gate.ended(err) }
 	} else {
 		for i in 0 .. log.len() {
 			if !sink.row(&log, log.rows[i]) {
-				return error('stopped')
+				return Stopped{}
 			}
 		}
 	}
@@ -355,7 +369,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		if streamed {
 			// a sink that is full stops the reading, which is then no failure
 			mf4.survey_file_into(path, mut picks) or {
-				if !picks.full {
+				if !picks.full && !picks.gate.shut {
 					return err
 				}
 			}
@@ -367,7 +381,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			}
 		}
 		if picks.gate.shut {
-			return error('stopped')
+			return Stopped{}
 		}
 		if picks.full {
 			end = picks.end_s

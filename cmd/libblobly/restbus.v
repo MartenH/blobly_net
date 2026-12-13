@@ -28,7 +28,7 @@ pub fn bb_restbus_create(path &char, plan &char, overwrite i32) i32 {
 	}
 	p.stop = restbus_cancelled
 	c := restbus.create_file(unsafe { cstring_to_vstring(path) }, p, overwrite != 0) or {
-		if restbus_cancelled() {
+		if err is restbus.Stopped {
 			return fail(bb_err_cancelled, 'restbus create: cancelled (bb_restbus_cancel); nothing was written')
 		}
 		return fail(bb_err, 'restbus create: ${err.msg()}')
@@ -37,8 +37,9 @@ pub fn bb_restbus_create(path &char, plan &char, overwrite i32) i32 {
 	return ok()
 }
 
-// bb_restbus_cancel has the bb_restbus_create in progress give up at the next rows it reads of
-// its recording, which then answers BB_ERR_CANCELLED with nothing written. From any thread.
+// bb_restbus_cancel has the bb_restbus_create in progress give up where it next asks (as its
+// recording's rows are read, and before it writes), which then answers BB_ERR_CANCELLED with
+// nothing written; one that asks no more finishes as it would have. From any thread.
 @[export: 'bb_restbus_cancel']
 pub fn bb_restbus_cancel() i32 {
 	stdatomic.store_i64(&bb_restbus_stop, 1)
