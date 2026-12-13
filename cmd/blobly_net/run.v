@@ -594,7 +594,7 @@ fn (mut app App) install_tap(row int, chan_name string, iface string, phys strin
 	anon := tx_bus_key(-1, iface)
 	dest := transport.destination_key(iface)
 	if dest !in anon_failed && !app.has_tap(anon) {
-		if mut b := app.open_tap_phys(iface, phys, org_tx, '', 0, false) {
+		if mut b := app.open_tap_phys(iface, phys, org_tx, '', 0, false, true) {
 			app.file_tap(anon, mut b, gen)
 		} else {
 			anon_failed[dest] = true
@@ -605,7 +605,7 @@ fn (mut app App) install_tap(row int, chan_name string, iface string, phys strin
 	}
 	named := tx_bus_key(row, iface)
 	if row >= 0 && named !in named_failed && !app.has_tap(named) && app.run_live(gen) {
-		if mut b := app.open_tap_phys(iface, phys, org_tx, chan_name, gen, false) {
+		if mut b := app.open_tap_phys(iface, phys, org_tx, chan_name, gen, false, true) {
 			app.file_tap(named, mut b, gen)
 		} else {
 			named_failed[named] = true
@@ -962,7 +962,7 @@ fn (mut app App) start() {
 	app.nm_rec_end = 0
 	// The load starts over HERE, under app.mu and before the transmit locks below are
 	// released: a guardless tap a script kept from the previous run may send the instant
-	// they are, and count_tx_load writes these fields under the lock this reset would
+	// they are, and note_sent writes these fields under the lock this reset would
 	// otherwise race unlocked (codex #263 r4). The first interval opens now, not at the GUI
 	// loop's next roll, so bits emitted before it are not divided by an interval that began
 	// later (r2).
@@ -981,7 +981,7 @@ fn (mut app App) start() {
 	// both too late: rx_loop published it once it had opened, which tied it to the MONITOR, and
 	// then a later take of app.mu still sat after these locks were released. A guardless tap
 	// kept by a Lua tool — explicitly allowed to outlive Stop — can complete a one-shot send in
-	// either window, and note_self_sent would read the previous run's coverage and latch, or an
+	// either window, and note_self_sent_locked would read the previous run's coverage and latch, or an
 	// empty one, and the notice would be lost for good (codex on #289).
 	//
 	// Only the PROVENANCE half of each set: which keys `verify:` describes, and under what name.

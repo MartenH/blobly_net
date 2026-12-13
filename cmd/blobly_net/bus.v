@@ -323,13 +323,11 @@ fn (mut t TapBus) send(frame transport.CanFrame) ! {
 	probe_alloc_note(.inner, pb)
 	pc := probe_alloc_mark()
 	t.sent = wire
-	// The driver has it: it is on the wire, and the wire's load.
-	t.app.count_tx_load(seq, noted, t.iface, wire)
-	// …and only now is it a frame we PUT on the wire, which is what the `verify:` self-send
-	// notice is about (#95). Above the retract path on purpose: a refused send must not warn
-	// about a frame that never went out, nor consume the once-per-run latch that the real
-	// transmission would need.
-	t.app.note_self_sent(t.iface, wire)
+	// The driver has it: it is on the wire, and the wire's load — and only now is it a frame we
+	// PUT on the wire, which is what the `verify:` self-send notice is about (#95). Not on the
+	// retract path: a refused send must not warn about a frame that never went out, nor consume
+	// the once-per-run latch that the real transmission would need.
+	t.app.note_sent(seq, noted, t.iface, wire)
 	// AND ON THE WAY OUT, on the slow cadence: the `warning` rung is the one a failure can never
 	// report, because a controller over the warning limit still transmits. Gated per wire at one
 	// call a second (txhealth.poll_success_ms), and skipped without a lock on every software bus,
@@ -383,20 +381,21 @@ fn (app &App) open_tap_on(iface string, origin string, chan_name string) !transp
 // is checked against `gen` while the send mutex is held. Used by replay, whose worker can be
 // inside a long catch-up batch when the run it belongs to ends.
 fn (app &App) open_tap_on_gen(iface string, origin string, chan_name string, gen u64) !transport.Bus {
-	return app.open_tap_full(iface, origin, chan_name, gen, false)
+	return app.open_tap_full(iface, origin, chan_name, gen, false, false)
 }
 
-// open_tap_full is open_tap_on_gen with the one thing the others cannot express: whether this tap
-// REPRODUCES frames rather than originating them. Replay is the only caller that passes true.
-fn (app &App) open_tap_full(iface string, origin string, chan_name string, gen u64, reproduces bool) !transport.Bus {
+// open_tap_full is open_tap_on_gen with the two things the others cannot express: whether this tap
+// REPRODUCES frames rather than originating them (replay is the only caller that passes true), and
+// whether it is only sent on (transport.open_sending).
+fn (app &App) open_tap_full(iface string, origin string, chan_name string, gen u64, reproduces bool, sends_only bool) !transport.Bus {
 	phys := if iface.contains('@') { iface } else { app.bitrate_iface(iface) }
-	return app.open_tap_phys(iface, phys, origin, chan_name, gen, reproduces)
+	return app.open_tap_phys(iface, phys, origin, chan_name, gen, reproduces, sends_only)
 }
 
 // open_tap_phys is open_tap_full with the PHYSICAL interface already resolved — by a caller
 // that did so under app.mu. bitrate_iface walks app.chans, which the readers write under the
 // lock, so a worker opening a tap must not resolve it unlocked (codex round 6 on #257).
-fn (app &App) open_tap_phys(iface string, phys string, origin string, chan_name string, gen u64, reproduces bool) !transport.Bus {
+fn (app &App) open_tap_phys(iface string, phys string, origin string, chan_name string, gen u64, reproduces bool, sends_only bool) !transport.Bus {
 	// THE ONE FUNNEL, so the refusal is stated once. Every transmit tap opens here — the startup
 	// plan, a generator added or retargeted mid-run, a manual fire, Quick Send — and guarding
 	// only the startup plan (where this began) left the CAN transport reachable from all the
@@ -427,7 +426,7 @@ fn (app &App) open_tap_phys(iface string, phys string, origin string, chan_name 
 	// normalises and RECORDS the frame. Left framing to the bus underneath, the trace could hold a
 	// classic frame while an FD one went out, and a policy change mid-send could make the two
 	// disagree even when both were right (codex #202 r2, r3).
-	mut raw := transport.open(phys)!
+	mut raw := if sends_only { transport.open_sending(phys)! } else { transport.open(phys)! }
 	inner := transport.verbatim(mut raw)
 	return &TapBus{
 		tx_mu:      app.tx_mutex(logical)

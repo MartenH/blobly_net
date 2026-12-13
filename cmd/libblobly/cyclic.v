@@ -59,7 +59,7 @@ fn cyclic_start(row i32, spec cyclic.Spec, want u64) i32 {
 		iface: iface
 		row:   name
 		open:  fn [iface, name] () !transport.Bus {
-			return transport.row_framed(transport.open(iface)!, iface, name)
+			return transport.row_framed(transport.open_sending(iface)!, iface, name)
 		}
 	}, spec) or {
 		// a stopped run is the state's; a wire that cannot be opened, the row's refusal

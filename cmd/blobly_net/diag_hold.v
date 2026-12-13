@@ -391,7 +391,7 @@ fn (mut app App) diag_attach(gen u64, mut h HeldConn) ! {
 	// stack, and the next send through it crashed once the thread was gone (the CAN diagnostic
 	// press, an access violation). check_cmds.sh refuses the alias (scripts/mut_alias.awk).
 	bus := transport.open_stoppable(fn [app, iface, phys, t, gen] () !transport.Bus {
-		return app.open_tap_phys(iface, phys, org_tx, t.chan, gen, false)
+		return app.open_tap_phys(iface, phys, org_tx, t.chan, gen, false, false)
 	}, h.stop)!
 	mut sc := isotp.on_bus(bus, phys, t.rx, t.tx, t.ext) or {
 		mut b := bus

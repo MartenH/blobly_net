@@ -82,7 +82,8 @@ mut:
 	// (panel_trace.v). GUI thread only.
 	gidx    map[string]int
 	ggroups []GAgg
-	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg: kept out of the group, which is sorted and copied
+	gorder  []&GAgg // ggroups in the order drawn, rebuilt per repaint
+	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg
 	glabels map[string]GLabel
 	// The menu-bar wordmark: GL texture id + width/height ratio, 0 until load_logo ran.
 	logo_tex    u32
@@ -261,7 +262,7 @@ mut:
 	tx_health_noted map[string]bool
 	// What each wire's `verify:` describes, INDEXED — built by start() from every SimCfg on the
 	// destination, before a single emitter is released, and only read afterwards. Asked by
-	// note_self_sent on each successful send, which is why it is an index and not a walk: the
+	// note_self_sent_locked on each successful send, which is why it is an index and not a walk: the
 	// predicate it replaced scanned every message of every database on the wire, under this
 	// mutex, for every frame. Keyed by transport.destination_key.
 	verify_cover map[string]sim.Coverage

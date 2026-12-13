@@ -477,14 +477,16 @@ fn (app &App) tx_counts_locked() string {
 	return 'TX ${app.tx_count} · ${org_tx_sim} ${app.tx_sim_count}'
 }
 
-// count_tx_load adds a frame the driver ACCEPTED to its wire's load. After the send and not
-// at note_emit, so a refused frame never needs refunding (codex #263 r1); and onto the row
-// that is RUNNING for the wire rather than the row named by the tap — two enabled rows on one
-// destination share one reader and one running flag, and the load is the wire's, so the
-// alias's frames would otherwise land on a row the panel and the toolbar skip (r1).
-// It settles the send's echo too (settle_emit_locked) when note_emit noted one, under the same lock.
-fn (mut app App) count_tx_load(seq u64, noted bool, iface string, f transport.CanFrame) {
-	key := transport.destination_key(iface)
+// note_sent is what a send the driver ACCEPTED leaves, under one take of app.mu: its echo
+// settled (settle_emit_locked) when note_emit noted one, the frame counted in its wire's load,
+// and the `verify:` notice (note_self_sent_locked).
+//
+// The load is counted after the send and not at note_emit, so a refused frame never needs
+// refunding (codex #263 r1); and onto the row that is RUNNING for the wire rather than the row
+// named by the tap — two enabled rows on one destination share one reader and one running flag,
+// and the load is the wire's, so the alias's frames would otherwise land on a row the panel and
+// the toolbar skip (r1).
+fn (mut app App) note_sent(seq u64, noted bool, iface string, f transport.CanFrame) {
 	pt := probe_lock_begin()
 	app.mu.lock()
 	probe_lock_end(pt)
@@ -494,6 +496,8 @@ fn (mut app App) count_tx_load(seq u64, noted bool, iface string, f transport.Ca
 	if noted {
 		app.settle_emit_locked(seq)
 	}
+	key := app.dest_cached_locked(iface)
+	app.note_self_sent_locked(iface, key, f)
 	i := app.load_owner_locked(key)
 	if i < 0 {
 		return
@@ -509,11 +513,11 @@ fn (mut app App) count_tx_load(seq u64, noted bool, iface string, f transport.Ca
 // nothing is marked yet, and a script's guardless tap can send in that window (r4). The roll
 // runs on the GUI thread, the same thread start() runs on, so it cannot reset that row's
 // bits in between. -1 when no enabled row is on the wire.
-fn (app &App) load_owner_locked(key string) int {
+fn (mut app App) load_owner_locked(key string) int {
 	mut spawning := -1
 	mut enabled := -1
 	for i, c in app.chans {
-		if c.kind != .can || transport.destination_key(c.iface) != key {
+		if c.kind != .can || app.dest_cached_locked(c.iface) != key {
 			continue
 		}
 		if c.running {
@@ -911,7 +915,7 @@ fn (mut app App) toggle_record() {
 	}
 }
 
-// note_self_sent says, once per message per wire per run, that a frame this app HAS PUT on the
+// note_self_sent_locked says, once per message per wire per run, that a frame this app HAS PUT on the
 // wire carries a message the project's `verify:` lists (#95).
 //
 // CALLED FROM THE SEND'S SUCCESS PATH, not from note_emit. note_emit runs BEFORE the driver has
@@ -921,23 +925,15 @@ fn (mut app App) toggle_record() {
 // frame that never existed AND consumed the once-per-run latch, so the real transmission later
 // in the same run could no longer report (codex on #289).
 //
-// Takes app.mu itself: the caller is inside TapBus.send, which must not hold it (note_emit would
-// deadlock).
+// Caller holds app.mu (note_sent).
 //
 // Cheap first: most projects publish no `verify:` at all for a wire, and this runs on every
 // emission — so the empty-set case costs one map lookup and nothing else. The database walk
 // behind verify_covers is what recognises a live J1939 id, whose priority and source address the
 // DBC does not carry, and it is reached only for a wire that has entries to match against.
-fn (mut app App) note_self_sent(iface string, f transport.CanFrame) {
+fn (mut app App) note_self_sent_locked(iface string, dest string, f transport.CanFrame) {
 	if f.rtr {
 		return
-	}
-	dest := transport.destination_key(iface)
-	pt := probe_lock_begin()
-	app.mu.lock()
-	probe_lock_end(pt)
-	defer {
-		app.mu.unlock()
 	}
 	cover := app.verify_cover[dest] or { return }
 	if cover.names.len == 0 {

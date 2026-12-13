@@ -146,8 +146,9 @@ mut:
 	// one sending loop and send-only handle per target wire (by transport.destination_key), for
 	// every generator and background sender on it; under `mu`
 	wires map[string]&cyclic.Wire
-	// how a wire's loop opens its handle: transport.open; a test stalls it
-	gen_opener fn (string) !transport.Bus = transport.open
+	// how a wire's loop opens its handle, which it only sends on: transport.open_sending; a test
+	// stalls it
+	gen_opener fn (string) !transport.Bus = transport.open_sending
 	// the LIN rows, each held by a counted loop (lin.v)
 	lins []&lin.Row
 	// each loop that opens a bus, where its open stands (ready.v); under mu

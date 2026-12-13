@@ -734,7 +734,15 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 	}
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is
 	clock := app.trace_clock(app.snap_rows)
-	app.ggroups.sort_with_compare(fn (a &GAgg, b &GAgg) int {
+	// the groups' places, sorted, not the groups: V's sort is a merge sort through a scratch copy
+	// of the array, and a group carries its newest row — a copy of every group per repaint
+	app.gorder.clear()
+	for i in 0 .. app.ggroups.len {
+		app.gorder << &app.ggroups[i]
+	}
+	app.gorder.sort_with_compare(fn (pa &&GAgg, pb &&GAgg) int {
+		a := *pa
+		b := *pb
 		if a.id != b.id {
 			return if a.id < b.id { -1 } else { 1 }
 		}
@@ -837,7 +845,7 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 		vgui.table_setup_col('cycle (ms)', 78)
 		vgui.table_freeze_top()
 		vgui.table_headers()
-		for g in app.ggroups {
+		for g in app.gorder {
 			r := g.last
 			// ONE key per rendered group. g.last carries the group's identity by construction
 			// (it is a member), and three separately spelled 7-argument calls per row is how a
