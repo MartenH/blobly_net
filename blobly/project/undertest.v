@@ -146,7 +146,7 @@ pub fn under_test_notes(under_test []string, dbs []candb.Database) []string {
 	mut out := []string{}
 	for n in under_test {
 		if n !in known {
-			out << 'under_test: ${n} sends no message of any row\'s databases, so nothing is left out for it'
+			out << 'under_test: ${n} sends no message of the databases a rest bus is derived from, so nothing is left out for it'
 		}
 	}
 	for pair in pairs {
