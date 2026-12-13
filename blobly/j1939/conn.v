@@ -422,12 +422,12 @@ pub fn (mut r Responder) feed(f transport.CanFrame, now_ms f64) []transport.CanF
 	return []
 }
 
-// poll aborts (reason 3) every connection whose packets stopped by `now_ms`.
 // pending is how many connections it is answering, which poll times.
 pub fn (r &Responder) pending() int {
 	return r.conns.len
 }
 
+// poll aborts (reason 3) every connection whose packets stopped by `now_ms`.
 pub fn (mut r Responder) poll(now_ms f64) []transport.CanFrame {
 	mut out := []transport.CanFrame{}
 	mut gone := []u16{}

@@ -1,7 +1,7 @@
 // Setting one signal of a simulated node's message at run time: the rest bus as the database
 // describes it, with a pedal pressed or a door opened. A value set is kept until changed or
 // cleared, in a process-wide table keyed like the fault table (fault_key) and stamped onto the
-// engine with the faults every pass (apply_injected), so the GUI's simulation loop and the
+// engine with the faults on the pass after it changes (apply_injected), so the GUI's simulation loop and the
 // headless runner both serve it. It is written after the generators and before protection, so
 // the checksum covers it, and the other signals, the cycle and the alive counter stay as they are.
 module sim

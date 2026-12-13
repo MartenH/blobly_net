@@ -388,7 +388,8 @@ pub struct Engine {
 pub mut:
 	ecus []SimEcu
 	// the fault and value tables' change counts at this engine's last stamp, and its node count
-	// then (apply_injected): -1 before the first
+	// then (apply_injected): -1 before the first, and what code that replaces a node in place
+	// sets it back to, since only a change of their number is noticed
 	fault_gen    u64
 	value_gen    u64
 	stamped_ecus int = -1
@@ -888,7 +889,8 @@ pub fn sends_on(mut bus transport.Bus) fn (f transport.CanFrame) bool {
 // a receive on `bus` bounded by the next due message, answering the request it brings — the one
 // body the GUI's and the headless runner's loops run each pass.
 pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanFrame) bool, t0_ns u64, iface string, row int, chan_name string) {
-	// re-stamped every pass, so a fault a script injects mid-run takes effect on the next frame
+	// the tables stamped where they changed, so a fault a script injects mid-run takes effect on
+	// the next frame
 	apply_injected(iface, mut e)
 	transmit(mut e, send, since_ms(t0_ns), iface, row, chan_name)
 	if frame := bus.recv(e.recv_wait_ms(since_ms(t0_ns))) {

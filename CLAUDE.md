@@ -794,7 +794,7 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   message kept at a physical value until changed or cleared — `sim.set` / `sim.clear` in Lua,
   `net.set_signal` / `clear_signal` in Python, `bb_sim_set` / `bb_sim_clear` in C. A second
   process-wide table keyed like the faults (`fault_key`), stamped onto the engine by the same
-  `apply_injected` every pass (so the GUI's loop and the headless runner both serve it) and written
+  `apply_injected` on the pass after it changes (so the GUI's loop and the headless runner both serve it) and written
   over the generators, before protection (`apply_set` in `SimMessage.build` and a response rule's
   build), so the checksum covers it. Refused by ONE rule (`FaultTarget.set_signal` /
   `clear_signal`): a node not simulated there, a message it does not send, the frame it announces

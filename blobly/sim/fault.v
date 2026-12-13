@@ -220,10 +220,8 @@ pub fn clear_faults() {
 
 // apply_injected ages timed faults by `elapsed_ms` and stamps the table onto an engine.
 //
-// The ageing happens HERE, on the shared table, not on the engine's copy: the engine is
-// re-stamped from the table every pass, so a countdown kept on the copy would be overwritten
-// with its original value each time and a timed fault would never expire. That is exactly what
-// happened — `tick` existed and nothing called it, so "drop for 500 ms" dropped forever.
+// The ageing happens HERE, on the shared table, not on the engine's copy: the engine holds what
+// a fault does, and the table when it ends, which is a change the next pass stamps.
 // The values set on signals are stamped with them.
 pub fn apply_injected(iface string, mut e Engine) {
 	injected.age_to(time.ticks())
