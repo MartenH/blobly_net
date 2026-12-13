@@ -552,7 +552,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			// fault on vendor hardware reported success and never reached the wire.
 			r.counted()
 			spawn r.sim_loop(ch.iface_with_bitrate(), ch.iface, ci, ch.name, db, nodes, anns,
-				r.opening('${ch.name}: simulated nodes'))
+				ch.track, r.opening('${ch.name}: simulated nodes'))
 			// Diagnostics are per BUS and decided ONCE. Skipping outright after the first
 			// entry on an interface — rather than emptying the server list — is the difference
 			// that matters: the emptied list fell through to the default branch and spawned a
@@ -786,8 +786,8 @@ fn (mut r Run) done() {
 }
 
 // sim_loop runs the channel's simulated ECUs on a dedicated bus handle, sending as the row's own
-// emitter (transport.row_framed).
-fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_name string, db candb.Database, nodes []project.NodeCfg, anns []nm.Announce, ready int) {
+// emitter (transport.row_framed), their tracked messages at the occurrences `track` holds.
+fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_name string, db candb.Database, nodes []project.NodeCfg, anns []nm.Announce, track project.Track, ready int) {
 	defer {
 		r.done()
 	}
@@ -802,6 +802,7 @@ fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_nam
 		engine.ecus << r.build_node(db, n)
 	}
 	engine.attach_announcements(anns)
+	engine.attach_track(track)
 	t0 := time.sys_mono_now()
 	for r.ctl.running {
 		sim.serve_pass(mut engine, mut bus, t0, fault_iface, row, chan_name)

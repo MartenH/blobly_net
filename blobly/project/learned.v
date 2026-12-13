@@ -13,6 +13,8 @@ import yaml
 // each signal at that value, by the rules it sends a database's own cycle and start values by;
 // the databases the trace decodes through are not changed. A protected window the file says its
 // sender does not populate is not stamped: its counter and checksum are signals like the rest.
+// A message that came on no cycle is `track: true`: sent at the occurrences the file's `track:`,
+// a candump log beside it, holds (track.v).
 
 // LearnedValue is one signal's learned value, in physical units.
 pub struct LearnedValue {
@@ -30,6 +32,8 @@ pub:
 	// the protected windows its sender does not populate, each by its signal group's name, else
 	// the message's: not stamped, so their bytes are what the signals' values give
 	unpopulated []string
+	// sent at the occurrences the profile's track holds of it, not on a cycle or a change
+	track bool
 }
 
 // Learned is a row's profile.
@@ -37,12 +41,17 @@ pub struct Learned {
 pub:
 	recording string // what it was read from, as its `source:` says; '' where it says none
 	bus       string // the recorded bus it was read from
-	messages  []LearnedMsg
+	// the candump log holding the occurrences of the tracked messages, as the file names it
+	// (beside the file; '' for none), and the time they span, after which they start over (s)
+	track_file string
+	track_s    f64
+	messages   []LearnedMsg
 }
 
-const learned_keys = ['source', 'messages']
+const learned_keys = ['source', 'track', 'messages']
+const learned_track_keys = ['file', 'span_s']
 const learned_source_keys = ['recording', 'bus']
-const learned_message_keys = ['message', 'cycle_ms', 'unpopulated', 'values']
+const learned_message_keys = ['message', 'cycle_ms', 'unpopulated', 'track', 'values']
 
 // unknown_in names the keys of mapping `v` that `known` does not list.
 fn unknown_in(v yaml.Any, known []string, at string) []string {
@@ -71,8 +80,9 @@ fn number(v yaml.Any) ?f64 {
 // read). Refused: a file or a `source:` that is not a mapping, and, naming the entry, a message
 // with no name, a name that is not text (YAML reads a bare `On` or `No` as a boolean) or named
 // twice, a cycle that is not a whole number of milliseconds above 0, a value that is not a
-// number, an `unpopulated:` that is not a list of names. An empty `cycle_ms:`, `unpopulated:` or
-// `values:` states nothing.
+// number, an `unpopulated:` that is not a list of names, a `track:` that is not a mapping of a
+// file and a span above 0, a message's `track:` that is not true or false, or true where the
+// file names no track or the message states a cycle. An empty `cycle_ms:`, `unpopulated:`, `track:` or `values:` states nothing.
 pub fn parse_learned(text string) !(Learned, []string) {
 	doc := yaml.parse_text(text)!
 	if doc.root !is map[string]yaml.Any && doc.root !is yaml.Null {
@@ -84,6 +94,25 @@ pub fn parse_learned(text string) !(Learned, []string) {
 		return error('source: is not a mapping of `recording:` and `bus:`')
 	}
 	notes << unknown_in(src, learned_source_keys, 'source')
+	trk := doc.value('track')
+	mut track_file := ''
+	mut track_s := 0.0
+	if trk !is yaml.Null {
+		if trk !is map[string]yaml.Any {
+			return error('track: is not a mapping of `file:` and `span_s:`')
+		}
+		notes << unknown_in(trk, learned_track_keys, 'track')
+		file := trk.value('file')
+		if file !is string || file.string() == '' {
+			return error('track: names no file')
+		}
+		track_file = file.string()
+		span := trk.value('span_s')
+		track_s = number(span) or { 0.0 }
+		if track_s <= 0 {
+			return error('track: span_s: ${span.str()} is not a time above 0')
+		}
+	}
 	mut msgs := []LearnedMsg{}
 	mut seen := map[string]bool{}
 	entries := doc.value('messages')
@@ -126,20 +155,33 @@ pub fn parse_learned(text string) !(Learned, []string) {
 					}
 				}
 			}
+			tracked := e.value('track')
+			if tracked !is yaml.Null && tracked !is bool {
+				return error('${name}: track: ${tracked.str()} is not true or false')
+			}
+			if tracked.default_to(false).bool() && track_file == '' {
+				return error('${name}: track: the file names no `track:` to send it from')
+			}
+			if tracked.default_to(false).bool() && cycle > 0 {
+				return error('${name}: states a cycle_ms and track: true; the track sends it on no cycle')
+			}
 			msgs << LearnedMsg{
 				message:     name
 				cycle_ms:    cycle
 				values:      values
 				unpopulated: str_list(e.value('unpopulated'), '${name}: unpopulated')!
+				track:       tracked.default_to(false).bool()
 			}
 		}
 	} else if entries !is yaml.Null {
 		return error('messages: is not a list')
 	}
 	return Learned{
-		recording: src.value('recording').default_to('').string()
-		bus:       src.value('bus').default_to('').string()
-		messages:  msgs
+		recording:  src.value('recording').default_to('').string()
+		bus:        src.value('bus').default_to('').string()
+		track_file: track_file
+		track_s:    track_s
+		messages:   msgs
 	}, notes
 }
 
@@ -159,6 +201,11 @@ pub fn (l Learned) to_yaml() string {
 		b.writeln('  recording: ${yaml_flow_scalar(l.recording)}')
 		b.writeln('  bus: ${yaml_flow_scalar(l.bus)}')
 	}
+	if l.track_file != '' {
+		b.writeln('track:')
+		b.writeln('  file: ${yaml_flow_scalar(l.track_file)}')
+		b.writeln('  span_s: ${learned_num(l.track_s)}')
+	}
 	b.writeln('messages:')
 	for m in l.messages {
 		b.writeln('  - message: ${yaml_scalar(m.message)}')
@@ -167,6 +214,9 @@ pub fn (l Learned) to_yaml() string {
 		}
 		if m.unpopulated.len > 0 {
 			b.writeln('    unpopulated: [${m.unpopulated.map(yaml_scalar(it)).join(', ')}]')
+		}
+		if m.track {
+			b.writeln('    track: true')
 		}
 		if m.values.len > 0 {
 			b.writeln('    values:')
@@ -210,8 +260,9 @@ fn populated(m candb.Message, still []string) []candb.E2eDecl {
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
 // says it is sent on an event alone, or not at all, sent on the cycle too — each signal the
 // entry names, that can take one (takes), starting at the learned value (clamped to what the
-// signal's bits hold, candb.Signal.raw_from_phys), and without the declaration of each window
-// the entry says is not populated, so nothing stamps it.
+// signal's bits hold, candb.Signal.raw_from_phys), without the declaration of each window
+// the entry says is not populated, so nothing stamps it, and marked as sent by the row's track
+// where the entry says so (candb.Message.by_track).
 fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 	mut sigs := m.signals.clone()
 	for v in lm.values {
@@ -229,14 +280,16 @@ fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 	if lm.cycle_ms <= 0 {
 		return candb.Message{
 			...m
-			signals: sigs
-			e2e:     e2e
+			signals:  sigs
+			e2e:      e2e
+			by_track: lm.track
 		}
 	}
 	return candb.Message{
 		...m
 		signals:   sigs
 		e2e:       e2e
+		by_track:  lm.track
 		cycle_ms:  lm.cycle_ms
 		send_type: match m.send_type {
 			.event { candb.SendType.mixed }
@@ -330,19 +383,25 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 
 // learned_notes is what the row's profile names that `db`, the row's databases merged as loaded
 // (not row_db, which no longer declares a window the profile says is not populated), gives
-// nothing to apply to (Learned.unapplied), each line under the row's name.
+// nothing to apply to (Learned.unapplied) or to send (track_notes), each line under the row's
+// name.
 pub fn (ch Channel) learned_notes(db candb.Database) []string {
-	return ch.profile.unapplied(db).map('${ch.name}: learned: ${it}')
+	mut notes := ch.profile.unapplied(db)
+	notes << ch.track_notes(db)
+	return notes.map('${ch.name}: learned: ${it}')
 }
 
 // load_profiles reads each CAN row's `learned:` file, from `dir` (resolve_asset), into the row's
-// profile, and returns what of them is not read, kept as `learned_unread` too: a file that cannot
-// be read or is refused — nothing learned is applied for that row —, a key a profile carries that
-// is not read, and the key on a row that is no CAN bus.
+// profile, and the track file it names (track_path) into the row's track, and returns what of
+// them is not read, kept as `learned_unread` too: a file that cannot be read or is refused —
+// nothing learned is applied for that row —, a key a profile carries that is not read, a track
+// that cannot be read — its messages are then not sent — or holds frames past its span, and
+// the key on a row that is no CAN bus.
 pub fn (mut p Project) load_profiles(dir string) []string {
 	mut notes := []string{}
 	for i, ch in p.channels {
 		p.channels[i].profile = Learned{}
+		p.channels[i].track = Track{}
 		if ch.learned == '' {
 			continue
 		}
@@ -362,6 +421,17 @@ pub fn (mut p Project) load_profiles(dir string) []string {
 		p.channels[i].profile = profile
 		for s in said {
 			notes << '${ch.name}: learned: ${ch.learned}: ${s}'
+		}
+		if profile.track_file != '' {
+			log := os.read_file(track_path(path, profile.track_file)) or {
+				notes << '${ch.name}: learned: the track ${profile.track_file} cannot be read; its messages are not sent'
+				continue
+			}
+			track, past := track_of(log, profile.track_s)
+			p.channels[i].track = track
+			if past > 0 {
+				notes << '${ch.name}: learned: the track ${profile.track_file} holds ${frames_counted(past)} past its span of ${learned_num(profile.track_s)} s, not sent'
+			}
 		}
 	}
 	p.learned_unread = notes

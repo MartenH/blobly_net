@@ -17,7 +17,7 @@ pub fn sut_ecu(db candb.Database) SimEcu {
 	for m in db.messages_from('SUT') {
 		mut sm := SimMessage{
 			msg:       db.filled(m)
-			period_ms: m.cyclic_period()
+			period_ms: if m.by_track { 0 } else { m.cyclic_period() }
 			next_ms:   f64(m.start_delay_ms)
 		}
 		match m.name {
@@ -53,7 +53,7 @@ pub fn sut_ecu(db candb.Database) SimEcu {
 
 // ecu_from_dbc builds a generic ECU for `node`: every message whose DBC
 // transmitter is it, sent cyclically per its GenMsgCycleTime (Message.cyclic_period) from its
-// GenMsgStartDelayTime, with signals held at their start values (no generators configured). A
+// GenMsgStartDelayTime — on no cycle where its row's track sends it (Message.by_track) —, with signals held at their start values (no generators configured). A
 // neutral default until per-signal generators are configured.
 pub fn ecu_from_dbc(db candb.Database, node string) SimEcu {
 	mut ecu := SimEcu{
@@ -62,7 +62,7 @@ pub fn ecu_from_dbc(db candb.Database, node string) SimEcu {
 	for m in db.messages_from(node) {
 		ecu.messages << SimMessage{
 			msg:       db.filled(m)
-			period_ms: m.cyclic_period()
+			period_ms: if m.by_track { 0 } else { m.cyclic_period() }
 			next_ms:   f64(m.start_delay_ms)
 		}
 	}

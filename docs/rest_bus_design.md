@@ -82,7 +82,7 @@ moves:
 
 ```yaml
 source: { recording: drive.mf4, bus: CAN1 }   # and, with the extract, the databases' content hashes
-track: CAN1.log                               # phase 3
+track: { file: CAN1.log, span_s: 312.4 }      # phase 3: the frames, and how long the recording ran
 messages:
   - { message: WheelSpeeds, values: { WheelFL: 61.5, WheelFR: 61.4 } }   # declared cyclic
   - { message: LaneHeader,  cycle_ms: 70, values: { LaneCount: 2 } }     # no cycle in the database
@@ -157,6 +157,10 @@ and need extracting again.
    stamps it.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
+   *Built:* the engine's half ([rest_bus.md](rest_bus.md#a-track)): a learned file's `track:`
+   and a message's `track: true`, read with the project; the simulated node sends such a
+   message at the track's occurrences, the span over again, each through its own send path.
+   Writing the track from a recording comes next.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
    recording (a message of another node that follows a change in one of ours at a steady delay, a
    status signal that follows a request signal) are proposed as rules for a person to confirm;

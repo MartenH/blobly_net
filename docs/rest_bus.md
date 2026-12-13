@@ -616,6 +616,7 @@ buses:
 ```yaml
 # restbus/cabin.yaml
 source: { recording: drive.mf4, bus: can1 }   # where it was read from; a remark, not opened
+track: { file: cabin.log, span_s: 42.5 }      # the frames that came on no cycle, and how long the recording ran
 messages:
   - message: LaneHeader      # no cycle in the database: on the bus it came every 50 ms
     cycle_ms: 50
@@ -630,6 +631,8 @@ messages:
     values:
       HeatCrc: 255
       HeatCounter: 15
+  - message: DoorEvent       # came on no cycle: sent when the recording sent it
+    track: true
 ```
 
 Everything is by **name**, so the file follows a signal the database moves or rescales.
@@ -647,6 +650,16 @@ Everything is by **name**, so the file follows a signal the database moves or re
   are signals like the rest, sent at the values the file gives them, and a script reading the
   bus gets no E2E verdict for it. The message's other windows are stamped as declared, and a
   node's own `protect:` entry for the message still applies: that is the project's word.
+- **`track: true`** is a message that came on no cycle: the simulated node sends it at the
+  moments the recording did, the recording's span over and over. The file's own `track:` says
+  where those are: `file`, a candump `.log` beside the learned file holding the frames of the
+  tracked messages at their times from the recording's start, and `span_s`, how long the
+  recording ran. Each occurrence goes out as a frame the node builds, not as a replayed one:
+  the recorded payload, with a generator the project gives one of its signals and a value a
+  script sets written over it, a fault injected into it, and its declared counter and checksum
+  stamped live. Such a message is sent on no cycle and on no change, so a value set shows at
+  its next occurrence, and the entry states no `cycle_ms`.
+  [More below](#a-track).
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
   decodes through the databases as they are. The frame a node announces network management on is
   its NM PDU on the cluster's cycle, and the file changes nothing of it.
@@ -659,6 +672,7 @@ What cannot be applied is said when the project starts, and the rest of the file
 warning: cabin: learned: the databases define no message LaneFooter
 warning: cabin: learned: DoorState has no signal Ajar
 warning: cabin: learned: SeatHeat declares no protected window Rear
+warning: cabin: learned: the track holds no occurrence of DoorEvent
 ```
 
 A file that cannot be read, or that states something that is no cycle or no number, is said too,
@@ -668,6 +682,38 @@ project with the key declares `version: 16`; an older build would drop it on its
 
 [`projects/restbus-learned.blobnet`](../projects/restbus-learned.blobnet) is the example, run by
 [`tests/rest_bus_learned.lua`](../tests/rest_bus_learned.lua).
+
+### A track
+
+```text
+(0.412000) can1 2A1#0100
+(0.498000) can1 2A1#0000
+(17.250000) can1 2A1#0100
+```
+
+The track is the format `candump -l` and the recorder write, so it can be read, cut and edited
+by hand. Its interface column is not read.
+
+- **Time** runs from 0 to `span_s`, and the track begins again when the span is over: the
+  pause between its last frame and its first is the recording's own. A frame at or past the
+  span is not sent, and said when the project is opened. The bus has one clock for its track:
+  frames of several messages go out in the file's order, and a node switched on while the
+  simulation runs joins the track where it stands.
+- **Which frames.** Those whose id is a tracked message's in the bus's databases. Any other
+  frame in the file is not sent, and counted in a warning at Start; a tracked message the file
+  holds no frame of is named there too.
+- **The payload** is sent at the length the database gives the message. One recorded longer is
+  cut, one recorded shorter is completed with the message's start values (on the multiplexor
+  page it selects itself), and how many is said once when the simulation starts. Bits no signal covers go out as recorded: a `fill:` does
+  not change them.
+- **Who sends it.** The simulated node the database names as the message's sender. Where
+  several simulated nodes send one message, the first of them sends each frame, once.
+- **Falling behind.** For a simulation held up for more than 200 ms (a debugger, a sleeping
+  laptop) the track's clock stood still: what was due follows at its recorded spacing, every
+  message alike, and not in a burst. Editing the simulation while it runs (a node switched
+  on, a generator changed) loses no frame: the track goes on after the last one it sent.
+- A track file that cannot be read is said when the project is opened; its messages are then
+  not sent, and the rest of the learned file still applies.
 
 ### Written from a recording
 
@@ -726,9 +772,10 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   window that was populated, which the simulated node stamps live; the frame a node announces
   network management on. A message
   that came on no cycle is not sent by the result, and the note counts those
-  (`...; 5 messages of other nodes came on no cycle and are not sent`): sending them as recorded
-  is the next step of [the plan](rest_bus_design.md#phases), and until then they are a
-  [replay row](#from-a-recording-instead)'s.
+  (`...; 5 messages of other nodes came on no cycle and are not sent`): a [track](#a-track)
+  sends such a message, and writing one from the recording is the next step of
+  [the plan](rest_bus_design.md#phases). Until then it is written by hand, or the messages are
+  a [replay row](#from-a-recording-instead)'s.
 - **Where the files go.** A folder beside the project named after it (`bench.blobnet`:
   `bench/cabin.yaml`). A bus that learned nothing gets no file. A file in the way is refused like
   the project's own, unless `overwrite=True` (`--force`).

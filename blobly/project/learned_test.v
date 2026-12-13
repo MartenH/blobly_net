@@ -95,9 +95,9 @@ fn test_what_a_profile_cannot_say_is_refused_and_a_key_not_read_is_said() {
 	}]
 	_, notes := parse_learned('sauce: x\nsource: { recording: a, lane: 2 }\nmessages:\n  - message: A\n    cycle: 10\n')!
 	assert notes == [
-		'unknown key `sauce` in the profile (known: source, messages)',
+		'unknown key `sauce` in the profile (known: source, track, messages)',
 		'unknown key `lane` in source (known: recording, bus)',
-		'unknown key `cycle` in A (known: message, cycle_ms, unpopulated, values)',
+		'unknown key `cycle` in A (known: message, cycle_ms, unpopulated, track, values)',
 	]
 }
 
