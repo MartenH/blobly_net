@@ -242,6 +242,20 @@ fn (mut app App) j1939_frame_locked(gate string, key string, f transport.CanFram
 		key, f.id, f.extended)
 }
 
+// j1939_reading_of_locked is the reading j1939_frame_locked gives `f`, alone: for a frame whose
+// row is not built, so no display name is cached without its database name. Caller holds app.mu.
+fn (mut app App) j1939_reading_of_locked(gate string, key string, f transport.CanFrame) string {
+	if app.j1939_on_locked(gate) {
+		i := j1939.decompose(f.id)
+		if j1939.claim_frame(f, i) {
+			if n := j1939.decode_name(f.data) {
+				return '${i.label()} ${n.label()}'
+			}
+		}
+	}
+	return app.j1939_reading_locked(gate, key, f.id, f.extended)
+}
+
 // j1939_obs_locked is the listener for a wire, created on first use. ON THE APP, by wire, not
 // in the reader: an aliased wire's reader is handed to a sibling row when its own is disabled,
 // and a listener local to the loop went with it — a transfer announced before the handoff had

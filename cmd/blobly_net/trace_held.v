@@ -11,6 +11,7 @@ struct GHeld {
 mut:
 	count   int // accepted frames kept in last and prev: 0 (refused ones only, last the newest), 1 or 2
 	cyc     cyclerule.Window
+	cyc_was cyclerule.Window // cyc before `last` was measured, for a refusal of it that comes late
 	refused bool
 	last    TraceRow
 	prev    TraceRow
@@ -42,6 +43,7 @@ fn (mut app App) retire_locked(r TraceRow) {
 		return
 	}
 	new_run := h.count > 0 && (h.last.run != r.run || h.last.imported != r.imported)
+	h.cyc_was = h.cyc
 	h.cyc = cyclerule.step(h.cyc, r.t_ms, new_run)
 	if h.count > 1 {
 		app.gheld_seq.delete(h.prev.seq)
@@ -56,12 +58,30 @@ fn (mut app App) retire_locked(r TraceRow) {
 }
 
 // held_mark_locked gives a verdict that came after its row left the ring to the held row: no
-// echo, or the driver's refusal, which marks the group. Caller holds app.mu.
+// echo, or the driver's refusal, which marks the group and takes the frame out of what it holds —
+// out of its cycle too where it is the newest (an older one stays measured). Caller holds app.mu.
 fn (mut app App) held_mark_locked(seq u64, refused bool) {
 	at := app.gheld_seq[seq] or { return }
 	mut h := &app.gheld[at]
 	if refused {
 		h.refused = true
+		app.gheld_seq.delete(seq)
+		if h.last.seq == seq {
+			h.cyc = h.cyc_was
+			h.cyc_was = cyclerule.Window{}
+			if h.count > 1 {
+				h.last = h.prev
+				h.prev = TraceRow{}
+				h.count = 1
+			} else {
+				// the group's only frame: shown as the refused frame it was
+				h.last.refused = true
+				h.count = 0
+			}
+		} else if h.count > 1 && h.prev.seq == seq {
+			h.prev = TraceRow{}
+			h.count = 1
+		}
 	} else if h.last.seq == seq {
 		h.last.missed = true
 	} else if h.count > 1 && h.prev.seq == seq {

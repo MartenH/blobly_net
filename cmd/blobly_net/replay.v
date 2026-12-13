@@ -378,10 +378,7 @@ fn (mut app App) load_recording(path string) {
 		if !visible {
 			// its group keeps it as a held row, a view of the log's payload until the last, with
 			// the J1939 reading of this moment in the file (own_held_locked adds its name)
-			mut reading := ''
-			if f.extended && app.j1939_on_locked(gate) {
-				_, reading = app.j1939_frame_locked(gate, rk, f, '')
-			}
+			reading := app.j1939_reading_of_locked(gate, rk, f)
 			app.retire_locked(TraceRow{
 				t_ms:     t_row
 				ch:       e.iface

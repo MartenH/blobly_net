@@ -204,9 +204,12 @@ fn (mut app App) reset_trace_locked() {
 	// every key it holds describes rows that are gone.
 	app.glabels.clear()
 	app.gcount = map[string]u64{}
-	app.gheld.clear()
-	app.gheld_at.clear()
-	app.gheld_seq.clear()
+	// replaced, not cleared: a cleared array keeps its elements, and with them every payload
+	app.gheld = []GHeld{}
+	app.gheld_at = map[string]int{}
+	app.gheld_seq = map[u64]int{}
+	app.snap_gheld = []GHeld{}
+	app.snap_held = []TraceRow{}
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from
 	// the previous measurement, or from a loaded file, is not evidence about this one. Nodes

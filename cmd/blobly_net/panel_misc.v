@@ -767,8 +767,9 @@ fn (mut app App) bind_selection(rows []TraceRow) {
 	w := app.sel_watch('')
 	a := &app
 	di := app.sel_db
-	// the held rows first, older than any row of the ring
-	held := app.snap_held
+	// the held rows first, older than any row of the ring, and in the order they were pushed
+	mut held := app.snap_held.clone()
+	held.sort(a.seq < b.seq)
 	app.sel_wire = w.bind(held.len + rows.len, fn [held, rows] (k int) watchrule.Row {
 		return watch_row(if k < held.len { held[k] } else { rows[k - held.len] })
 	}, fn [a] (wire string) bool {

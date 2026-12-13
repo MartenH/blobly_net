@@ -549,11 +549,12 @@ mut:
 	chg     int      // its change times' place in App.gchg — the data column's highlight
 }
 
-// take adds row `r` to the group, and the bytes it changed to `chg`; a held row brings its
-// group's verdict and, where every row of the group is shown (`whole`), its cycle measurement
-// (`meta`): under a text filter the held rows are measured as the ring's are, one by one.
+// take adds row `r` to the group, and the bytes it changed to `chg`; where every row of the group
+// is shown (`whole`), a held row brings the group's refusal verdict and cycle measurement with it
+// (`meta`) — under a text filter the held rows are judged and measured as the ring's are, one by
+// one.
 fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, whole bool) {
-	if r.held > 0 && meta[r.held - 1].refused {
+	if r.held > 0 && whole && meta[r.held - 1].refused {
 		g.refused = true
 	}
 	if r.missed {
