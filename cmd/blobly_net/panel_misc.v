@@ -740,6 +740,17 @@ fn latest_data(rows []TraceRow, w Watch) []u8 {
 	return []u8{}
 }
 
+// latest_held is the payload of the newest of the held rows (App.snap_held) of watch `w`.
+fn latest_held(held []TraceRow, w Watch) []u8 {
+	mut best := -1
+	for i, r in held {
+		if w.covers(watch_row(r)) && r.has_payload() && (best < 0 || r.seq > held[best].seq) {
+			best = i
+		}
+	}
+	return if best < 0 { []u8{} } else { held[best].data }
+}
+
 // sel_watch is the Signals panel's selection as a watch identity, signal aside.
 fn (app &App) sel_watch(sig string) Watch {
 	return watch_ident(u32(app.sel_id), app.sel_ext, app.sel_tp, app.sel_wire, app.sel_da, sig)
@@ -824,7 +835,10 @@ fn draw_signals(mut app App, rows []TraceRow) {
 		vgui.end()
 		return
 	}
-	data := latest_data(rows, sel)
+	mut data := latest_data(rows, sel)
+	if data.len == 0 {
+		data = latest_held(app.snap_held, sel)
+	}
 	if data.len == 0 {
 		vgui.text('${m.name} on ${app.wire_label(sel.wire)}: no frame received yet')
 		vgui.end()

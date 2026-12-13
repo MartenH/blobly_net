@@ -390,6 +390,7 @@ fn (mut app App) load_recording(path string) {
 				esi:      f.esi
 				rtr:      f.rtr
 				data:     f.data
+				e2e:      viol
 				imported: true
 				seq:      app.trace_run_base + u64(i)
 				idx:      u64(i)

@@ -312,31 +312,51 @@ fn (mut app App) dbc_refresh_trace_names() {
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
 	for i, r in app.trace {
-		// NOT a SOME/IP row: its name is its message type, not a DBC lookup, and `lookup_name`
-		// is keyed on (id, ext) alone — so editing an unrelated DBC would rename NOTIFICATION to
-		// whatever CAN frame happens to share the number, or to `unknown`, corrupting a capture
-		// that is already taken.
-		if !r.can() {
-			continue
+		if nr := app.renamed_row(r) {
+			app.trace[i] = nr
 		}
-		base := if r.tp {
-			if m := app.group_message(r) {
-				m.name
-			} else {
-				j1939.pgn_name(j1939.pgn(r.id)) or { '' }
-			}
-		} else {
-			app.lookup_name_on(r.wire, r.id, r.ext)
+	}
+	// and the rows the groups hold, which stay in the grouped view until Clear
+	for mut h in app.gheld {
+		if nr := app.renamed_row(h.last) {
+			h.last = nr
 		}
-		nn := j1939_join(base, r.reading)
-		if nn != r.name {
-			app.trace[i] = TraceRow{
-				...r
-				name: nn
+		if h.count > 1 {
+			if nr := app.renamed_row(h.prev) {
+				h.prev = nr
 			}
 		}
 	}
 	app.mu.unlock()
+}
+
+// renamed_row is `r` under its name in the databases as they are now, none where that is the
+// name it has. Caller holds app.mu.
+fn (app &App) renamed_row(r TraceRow) ?TraceRow {
+	// NOT a SOME/IP row: its name is its message type, not a DBC lookup, and `lookup_name`
+	// is keyed on (id, ext) alone — so editing an unrelated DBC would rename NOTIFICATION to
+	// whatever CAN frame happens to share the number, or to `unknown`, corrupting a capture
+	// that is already taken.
+	if !r.can() {
+		return none
+	}
+	base := if r.tp {
+		if m := app.group_message(r) {
+			m.name
+		} else {
+			j1939.pgn_name(j1939.pgn(r.id)) or { '' }
+		}
+	} else {
+		app.lookup_name_on(r.wire, r.id, r.ext)
+	}
+	nn := j1939_join(base, r.reading)
+	if nn == r.name {
+		return none
+	}
+	return TraceRow{
+		...r
+		name: nn
+	}
 }
 
 fn (app &App) db_path(di int) string {

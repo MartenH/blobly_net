@@ -522,6 +522,7 @@ fn main() {
 		chans := app.snap_chans
 		model_en := app.snap_model_en
 		app.mu.unlock()
+		app.held_rows()
 
 		app.plot_auto_step(rows, frame)
 		pf := probe_alloc_mark()
