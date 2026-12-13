@@ -1,27 +1,31 @@
 module main
 
 import cyclerule
-import blobly.transport
 
 // GHeld is what a group keeps of its rows once they leave the trace ring: its last two accepted
-// frames and the cycle measured over all of them. The grouped view is built from the ring's
-// rows, which on a busy bus are the last fraction of a second, so without it a message sent
-// less often than that had a row only while one of its frames happened to be in the ring —
-// rows came and went and the rows below them moved.
+// frames, the cycle measured over all of them, and whether a frame refused since the last of them
+// left. The grouped view is built from the ring's rows, which on a busy bus are the last fraction
+// of a second, so without it a message sent less often than that had a row only while one of its
+// frames happened to be in the ring — rows came and went and the rows below them moved.
 struct GHeld {
 mut:
-	count int // accepted frames kept in last and prev: 1 or 2
-	cyc   cyclerule.Window
-	last  TraceRow
-	prev  TraceRow
+	count   int // accepted frames kept in last and prev: 0 (refused ones only, last the newest), 1 or 2
+	cyc     cyclerule.Window
+	refused bool
+	last    TraceRow
+	prev    TraceRow
+}
+
+// HeldMeta is what a held group brings to its rows in the grouped view (TraceRow.held).
+struct HeldMeta {
+	cyc     cyclerule.Window
+	refused bool
 }
 
 // retire_locked keeps what the grouped view needs of a row leaving the ring. A refused frame
-// was never on the wire, and leaves its group as it was (GAgg.take's rule). Caller holds app.mu.
+// was never on the wire: it marks the group and leaves its frames and cycle as they were
+// (GAgg.take's rule). Caller holds app.mu.
 fn (mut app App) retire_locked(r TraceRow) {
-	if r.refused {
-		return
-	}
 	k := r.gkey()
 	mut at := app.gheld_at[k] or { -1 }
 	if at < 0 {
@@ -30,13 +34,39 @@ fn (mut app App) retire_locked(r TraceRow) {
 		app.gheld << GHeld{}
 	}
 	mut h := &app.gheld[at]
+	if r.refused {
+		h.refused = true
+		if h.count == 0 {
+			h.last = r
+		}
+		return
+	}
 	new_run := h.count > 0 && (h.last.run != r.run || h.last.imported != r.imported)
 	h.cyc = cyclerule.step(h.cyc, r.t_ms, new_run)
+	if h.count > 1 {
+		app.gheld_seq.delete(h.prev.seq)
+	}
 	if h.count > 0 {
 		h.prev = h.last
 	}
 	h.last = r
 	h.count = if h.count > 0 { 2 } else { 1 }
+	h.refused = false
+	app.gheld_seq[r.seq] = at
+}
+
+// held_mark_locked gives a verdict that came after its row left the ring to the held row: no
+// echo, or the driver's refusal, which marks the group. Caller holds app.mu.
+fn (mut app App) held_mark_locked(seq u64, refused bool) {
+	at := app.gheld_seq[seq] or { return }
+	mut h := &app.gheld[at]
+	if refused {
+		h.refused = true
+	} else if h.last.seq == seq {
+		h.last.missed = true
+	} else if h.count > 1 && h.prev.seq == seq {
+		h.prev.missed = true
+	}
 }
 
 // held_wanted is whether the held rows are read this frame: by a grouped view, or by the Signals
@@ -57,13 +87,16 @@ fn (mut app App) snap_held_locked() {
 }
 
 // held_rows builds the frame's held rows from its snapshot of the groups, each group's oldest
-// first and every one marked with its group's cycle measurement (TraceRow.held). GUI thread.
+// first and every one marked with its group's HeldMeta (TraceRow.held). GUI thread.
 fn (mut app App) held_rows() {
 	app.snap_held.clear()
-	app.snap_hcyc.clear()
+	app.snap_hmeta.clear()
 	for h in app.snap_gheld {
-		app.snap_hcyc << h.cyc
-		mark := app.snap_hcyc.len
+		app.snap_hmeta << HeldMeta{
+			cyc:     h.cyc
+			refused: h.refused
+		}
+		mark := app.snap_hmeta.len
 		if h.count > 1 {
 			app.snap_held << TraceRow{
 				...h.prev
@@ -79,41 +112,28 @@ fn (mut app App) held_rows() {
 
 // own_held_locked makes the held rows of a recording's trimmed part (import_log) their own:
 // their payloads, views of the recording until now, copied, and their frames named as a pushed
-// row is. `gates` and `keys` are the import's reading and wire key per recorded bus.
-// Caller holds app.mu.
-fn (mut app App) own_held_locked(gates map[string]string, keys map[string]string) {
+// row is, by their database name and the J1939 reading they were retired with. Caller holds
+// app.mu.
+fn (mut app App) own_held_locked() {
 	for mut h in app.gheld {
-		h.last = app.owned_row_locked(h.last, gates, keys)
+		h.last = app.owned_row_locked(h.last)
 		if h.count > 1 {
-			h.prev = app.owned_row_locked(h.prev, gates, keys)
+			h.prev = app.owned_row_locked(h.prev)
 		}
 	}
 }
 
-// owned_row_locked is held import row `r` with its payload copied and, for a frame, named as a
-// pushed row is (a rejoined message was named when it was retired).
-fn (mut app App) owned_row_locked(r TraceRow, gates map[string]string, keys map[string]string) TraceRow {
-	data := r.data.clone()
+fn (app &App) owned_row_locked(r TraceRow) TraceRow {
 	if r.tp {
+		// a rejoined message was named when it was retired
 		return TraceRow{
 			...r
-			data: data
+			data: r.data.clone()
 		}
 	}
-	f := transport.CanFrame{
-		id:       r.id
-		extended: r.ext
-		fd:       r.fd
-		brs:      r.brs
-		rtr:      r.rtr
-		data:     data
-	}
-	name, reading := app.j1939_frame_locked(gates[r.ch] or { '' }, keys[r.ch] or { '' }, f,
-		app.lookup_name_on(r.wire, f.id, f.extended))
 	return TraceRow{
 		...r
-		data:    data
-		name:    name
-		reading: reading
+		data: r.data.clone()
+		name: j1939_join(app.lookup_name_on(r.wire, r.id, r.ext), r.reading)
 	}
 }

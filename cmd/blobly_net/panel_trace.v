@@ -550,8 +550,12 @@ mut:
 }
 
 // take adds row `r` to the group, and the bytes it changed to `chg`; a held row brings its
-// group's cycle measurement with it (`hcyc`).
-fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, hcyc []cyclerule.Window) {
+// group's verdict and, where every row of the group is shown (`whole`), its cycle measurement
+// (`meta`): under a text filter the held rows are measured as the ring's are, one by one.
+fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, whole bool) {
+	if r.held > 0 && meta[r.held - 1].refused {
+		g.refused = true
+	}
 	if r.missed {
 		g.missed = true
 	}
@@ -570,7 +574,11 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, hcyc []cyclerule.Wi
 	// whose oldest retained row was refused otherwise carried the whole bus-off interval
 	// in its span, overstating the cycle long after recovery (codex #143 r3)
 	new_run := g.count > 0 && (g.last.run != r.run || g.last.imported != r.imported)
-	g.cyc = if r.held > 0 { hcyc[r.held - 1] } else { cyclerule.step(g.cyc, r.t_ms, new_run) }
+	g.cyc = if r.held > 0 && whole {
+		meta[r.held - 1].cyc
+	} else {
+		cyclerule.step(g.cyc, r.t_ms, new_run)
+	}
 	chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
 	g.count++
 	g.last = r
@@ -735,11 +743,11 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 				}
 				app.gchg << tracecolor.Changes{}
 			}
-			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hcyc)
+			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, filt == '')
 		}
 	}
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is
-	clock := app.trace_clock(app.snap_rows)
+	clock := app.trace_clock(app.snap_rows, app.snap_held)
 	// the groups' places, sorted, not the groups: V's sort is a merge sort through a scratch copy
 	// of the array, and a group carries its newest row — a copy of every group per repaint
 	app.gorder.clear()

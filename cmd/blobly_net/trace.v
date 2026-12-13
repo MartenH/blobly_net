@@ -152,7 +152,7 @@ mut:
 	// measurements in the ring, and the cycle window must restart at each (codex on #266).
 	run u64
 	// In a snapshot only: a row its group kept when it left the ring (App.gheld), and that group's
-	// cycle measurement at App.snap_hcyc[held - 1]; 0 on every row of the ring.
+	// HeldMeta at App.snap_hmeta[held - 1]; 0 on every row of the ring.
 	held int
 }
 
@@ -206,6 +206,7 @@ fn (mut app App) reset_trace_locked() {
 	app.gcount = map[string]u64{}
 	app.gheld.clear()
 	app.gheld_at.clear()
+	app.gheld_seq.clear()
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from
 	// the previous measurement, or from a loaded file, is not evidence about this one. Nodes
@@ -287,6 +288,8 @@ fn (mut app App) expire_pending_locked(now_ms f64) {
 		i := app.row_index_locked(seq)
 		if i >= 0 {
 			app.trace[i].missed = true
+		} else {
+			app.held_mark_locked(seq, false)
 		}
 	}
 }
@@ -401,6 +404,8 @@ fn (mut app App) note_emit(iface string, chan_name string, origin string, f tran
 			i := app.row_index_locked(missed)
 			if i >= 0 {
 				app.trace[i].missed = true
+			} else {
+				app.held_mark_locked(missed, false)
 			}
 		}
 	}
@@ -624,6 +629,9 @@ fn (mut app App) retract_emit(seq u64, origin string, epoch u64, noted bool, def
 		}
 	}
 	i := app.row_index_locked(seq)
+	if i < 0 {
+		app.held_mark_locked(seq, true)
+	}
 	if i >= 0 {
 		app.trace[i].refused = true
 		// the gcount refund, next to the TX-counter refund and under the same epoch guard:

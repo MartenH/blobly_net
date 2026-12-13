@@ -376,7 +376,12 @@ fn (mut app App) load_recording(path string) {
 		}
 		visible := i >= first_row // trimmed rows are never drawn, so they are not built
 		if !visible {
-			// its group keeps it as a held row, a view of the log's payload until the last
+			// its group keeps it as a held row, a view of the log's payload until the last, with
+			// the J1939 reading of this moment in the file (own_held_locked adds its name)
+			mut reading := ''
+			if f.extended && app.j1939_on_locked(gate) {
+				_, reading = app.j1939_frame_locked(gate, rk, f, '')
+			}
 			app.retire_locked(TraceRow{
 				t_ms:     t_row
 				ch:       e.iface
@@ -389,6 +394,7 @@ fn (mut app App) load_recording(path string) {
 				brs:      f.brs
 				esi:      f.esi
 				rtr:      f.rtr
+				reading:  reading
 				data:     f.data
 				e2e:      viol
 				imported: true
@@ -398,7 +404,7 @@ fn (mut app App) load_recording(path string) {
 			})
 		} else {
 			if i == first_row && first_row > 0 {
-				app.own_held_locked(gate_by_bus, rec_keys)
+				app.own_held_locked()
 			}
 			name, reading := app.j1939_frame_locked(gate, rk, f, app.lookup_name_on(row_wire, f.id, f.extended))
 			app.push_row_locked(TraceRow{

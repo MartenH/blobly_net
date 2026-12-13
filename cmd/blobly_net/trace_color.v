@@ -66,16 +66,18 @@ struct TraceClock {
 }
 
 // trace_clock is the fade clock over the capture `rows`: their newest row on each clock.
-fn (app &App) trace_clock(rows []TraceRow) TraceClock {
+fn (app &App) trace_clock(rows []TraceRow, held []TraceRow) TraceClock {
 	mut newest_live := f64(0)
 	mut newest_imported := f64(0)
-	for r in rows {
-		if r.imported {
-			if r.t_ms > newest_imported {
-				newest_imported = r.t_ms
+	for part in [rows, held] {
+		for r in part {
+			if r.imported {
+				if r.t_ms > newest_imported {
+					newest_imported = r.t_ms
+				}
+			} else if r.t_ms > newest_live {
+				newest_live = r.t_ms
 			}
-		} else if r.t_ms > newest_live {
-			newest_live = r.t_ms
 		}
 	}
 	return TraceClock{

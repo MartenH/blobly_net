@@ -27,7 +27,6 @@ import blobly.cyclic
 import blobly.nm
 import rowrule
 import tracecolor
-import cyclerule
 import vgui
 import blobly.uds
 
@@ -69,8 +68,8 @@ mut:
 	// allocates nothing to draw the trace (main.v).
 	snap_rows  []TraceRow
 	snap_gheld []GHeld            // gheld, taken with snap_rows when held_wanted
-	snap_held  []TraceRow          // its rows, built from it after the snapshot (held_rows)
-	snap_hcyc  []cyclerule.Window // their groups' cycle measurements, by TraceRow.held
+	snap_held  []TraceRow  // its rows, built from it after the snapshot (held_rows)
+	snap_hmeta []HeldMeta // their groups' measurements and verdicts, by TraceRow.held
 	snap_trecs []TRec
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
@@ -147,6 +146,7 @@ mut:
 	// group whose frames are all older than the ring's (trace_held.v). Cleared with the trace.
 	gheld    []GHeld
 	gheld_at map[string]int // each group's place in gheld, by its key
+	gheld_seq map[u64]int   // the place of the group holding each held row, by the row's seq
 	// One control block per RUNNING replay group (key = the group's spawn token, the same
 	// identity ReplayState uses). The worker registers it at spawn and removes it on exit;
 	// the Replay panel reads status and writes commands through it, all under app.mu — the

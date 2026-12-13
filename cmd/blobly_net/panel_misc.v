@@ -767,8 +767,10 @@ fn (mut app App) bind_selection(rows []TraceRow) {
 	w := app.sel_watch('')
 	a := &app
 	di := app.sel_db
-	app.sel_wire = w.bind(rows.len, fn [rows] (k int) watchrule.Row {
-		return watch_row(rows[k])
+	// the held rows first, older than any row of the ring
+	held := app.snap_held
+	app.sel_wire = w.bind(held.len + rows.len, fn [held, rows] (k int) watchrule.Row {
+		return watch_row(if k < held.len { held[k] } else { rows[k - held.len] })
 	}, fn [a] (wire string) bool {
 		return a.wire_configured(wire)
 	}, fn [a, w, di] (wire string) bool {
