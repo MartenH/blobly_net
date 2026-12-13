@@ -790,9 +790,9 @@ pub fn text_in(col u32, s string) {
 	vgui_text_in(col, s.str)
 }
 
-// swatch is a small square of `col` at the cursor — filled, or its outline — sized to a line of
-// text, or with `framed` to a framed widget (a button, a checkbox) on its line; the cursor stays
-// on its line.
+// swatch is a small square of `col` at the cursor — filled, or its outline — level with its
+// line's text as the widgets before it placed it; first on its line with `framed`, level with the
+// framed widget (a button, a checkbox) after it. The cursor stays on its line.
 pub fn swatch(col u32, filled bool, framed bool) {
 	vgui_swatch(col, filled, framed)
 }
