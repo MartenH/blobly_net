@@ -27,6 +27,7 @@ import blobly.cyclic
 import blobly.nm
 import rowrule
 import tracecolor
+import cyclerule
 import vgui
 import blobly.uds
 
@@ -67,6 +68,8 @@ mut:
 	// for the rest of the frame without it. GUI thread only. Kept, not cloned, so a frame
 	// allocates nothing to draw the trace (main.v).
 	snap_rows  []TraceRow
+	snap_held  []TraceRow          // the grouped view's held rows (snap_held_locked)
+	snap_hcyc  []cyclerule.Window // their groups' cycle measurements, by TraceRow.held
 	snap_trecs []TRec
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
@@ -139,6 +142,9 @@ mut:
 	// reentrant — taking it again inside the tap constructor deadlocked the GUI thread.
 	tx_map_mu sync.Mutex
 	gcount    map[string]u64 // persistent per-group frame totals (survive the ring trim)
+	// What each group kept of its rows that left the ring, so the grouped view still shows a
+	// group whose frames are all older than the ring's (trace_held.v). Cleared with the trace.
+	gheld map[string]GHeld
 	// One control block per RUNNING replay group (key = the group's spawn token, the same
 	// identity ReplayState uses). The worker registers it at spawn and removes it on exit;
 	// the Replay panel reads status and writes commands through it, all under app.mu — the

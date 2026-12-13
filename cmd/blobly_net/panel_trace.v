@@ -49,7 +49,7 @@ fn (mut app App) toggle_pause() {
 	app.mu.unlock()
 }
 
-fn draw_trace(mut app App, rows []TraceRow, gcount map[string]u64, rx u64) {
+fn draw_trace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, rx u64) {
 	vis, op := vgui.begin_closable('Trace', app.show_trace)
 	app.show_trace = op
 	if !vis {
@@ -138,7 +138,7 @@ fn draw_trace(mut app App, rows []TraceRow, gcount map[string]u64, rx u64) {
 	filt := vgui.buf_str(app.trace_filter_buf).to_lower()
 	if app.trace_grouped {
 		vgui.separator_text('by id (click to expand · click row to select · x = NOT SENT, driver refused · ! = no echo)')
-		draw_trace_grouped(mut app, brows, gcount, filt)
+		draw_trace_grouped(mut app, app.filter_bus(held, app.trace_bus), brows, gcount, filt)
 	} else {
 		vgui.separator_text('frames (newest first)')
 		app.draw_trace_all('trace9', brows, filt)
@@ -148,7 +148,7 @@ fn draw_trace(mut app App, rows []TraceRow, gcount map[string]u64, rx u64) {
 
 // draw_ftrace is the "Trace (filter)" watch list: it shows ONLY the frames you've added
 // (via "+ Add to filter" in the Trace panel, or "+" in Symbols), over the same buffer.
-fn draw_ftrace(mut app App, rows []TraceRow, gcount map[string]u64) {
+fn draw_ftrace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64) {
 	vis, op := vgui.begin_closable('Trace (filter)', app.show_ftrace)
 	app.show_ftrace = op
 	if !vis {
@@ -197,7 +197,9 @@ fn draw_ftrace(mut app App, rows []TraceRow, gcount map[string]u64) {
 		app.ftrace_bus)
 	filt := vgui.buf_str(app.trace_filter2_buf).to_lower()
 	if app.trace_grouped2 {
-		draw_trace_grouped(mut app, frows, gcount, filt)
+		fheld := app.filter_bus(held.filter(it.can() && app.is_fwatched(it.id, it.ext)),
+			app.ftrace_bus)
+		draw_trace_grouped(mut app, fheld, frows, gcount, filt)
 	} else {
 		app.draw_trace_all('ftrace9', frows, filt)
 	}
@@ -530,25 +532,26 @@ mut:
 	tp     bool   // a rejoined J1939 transport-protocol message, not a frame — in the key, so here
 	wire   string // a TP group's wire — in its key, so here
 	count  int
-	// The `cycle (ms)` measurement: the accepted frames it averages over. The ring holds 2000
-	// rows, so this is the cadence over the window the reader is looking at, not over all
-	// time — and not across a silence either: cyclerule restarts it at the run boundary (a
-	// row's seq against trace_run_base) and at a gap out of proportion to the cadence, because
-	// the ring survives a Stop and a window spanning the stopped gap read a 10 Hz message at
-	// hundreds of ms for a long while after.
+	// The `cycle (ms)` measurement: the accepted frames it averages over, at most
+	// cyclerule.max_count of them, carried on from the group's held rows (GHeld) — and not
+	// across a silence: cyclerule restarts it at the run boundary (a row's seq against
+	// trace_run_base) and at a gap out of proportion to the cadence, because the ring survives
+	// a Stop and a window spanning the stopped gap read a 10 Hz message at hundreds of ms for a
+	// long while after.
 	cyc cyclerule.Window
 	// Any frame in this group that never reached the wire. Taken across the whole group, not
 	// from `last`: the newest row is the one whose echo window has had least time to close, so
 	// reading the flag off it would hide every miss but the stalest.
 	missed  bool
 	refused bool
-	last    TraceRow // newest frame of this group in the window
+	last    TraceRow // newest frame of this group, in the ring or held
 	prev    TraceRow // the frame before `last` (empty data if only one seen) — for byte-delta dim
 	chg     int      // its change times' place in App.gchg — the data column's highlight
 }
 
-// take adds row `r` to the group, and the bytes it changed to `chg`.
-fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes) {
+// take adds row `r` to the group, and the bytes it changed to `chg`; a held row brings its
+// group's cycle measurement with it (`hcyc`).
+fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, hcyc []cyclerule.Window) {
 	if r.missed {
 		g.missed = true
 	}
@@ -567,7 +570,7 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes) {
 	// whose oldest retained row was refused otherwise carried the whole bus-off interval
 	// in its span, overstating the cycle long after recovery (codex #143 r3)
 	new_run := g.count > 0 && (g.last.run != r.run || g.last.imported != r.imported)
-	g.cyc = cyclerule.step(g.cyc, r.t_ms, new_run)
+	g.cyc = if r.held > 0 { hcyc[r.held - 1] } else { cyclerule.step(g.cyc, r.t_ms, new_run) }
 	chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
 	g.count++
 	g.last = r
@@ -680,7 +683,7 @@ fn origin_cell(origin string, mark string) {
 const gcol_name = 3
 const gcol_data = 7
 
-fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt string) {
+fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string) {
 	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
 	// added to in place. map.clear() keeps the key and value storage but resets the hash index
 	// to its initial size, so a repaint regrows the index — measured at ~40 KB a repaint at 400
@@ -696,41 +699,44 @@ fn draw_trace_grouped(mut app App, rows []TraceRow, gcount map[string]u64, filt 
 	// without a Start appends live rows, on the app's clock, behind a recording's rows on the
 	// file's, in the same measurement — so a row also says which clock it is on
 	// (TraceRow.imported). Stamps alone can say neither (codex on #266, four rounds).
-	for r in rows {
-		if !trace_pass(r, filt) {
-			continue
-		}
-		// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
-		// two rows, not one row with a count that quietly adds them together.
-		k := r.gkey()
-		mut gi := app.gidx[k] or { -1 }
-		if gi < 0 {
-			gi = app.ggroups.len
-			app.gidx[k] = gi
-			app.ggroups << GAgg{
-				key:    k // the map key, not a second gkey() call: the comparator leans on them being one string
-				origin: r.origin
-				ch:     r.ch
-				id:     r.id
-				ext:         r.ext
-				someip:       r.someip
-				lin:          r.lin
-				someip_type:  r.someip_type
-				someip_iface:     r.someip_iface
-				someip_proto:     r.someip_proto
-				someip_from:      r.someip_from
-				someip_bad_fixed: r.someip_bad_fixed
-				fd:     r.fd
-				brs:    r.brs
-				rtr:    r.rtr
-				tp:     r.tp
-				wire:   r.wire
-				last:   r
-				chg:    gi
+	// the held rows first: each group's are older than any of its rows in the ring
+	for pass in 0 .. 2 {
+		for r in if pass == 0 { held } else { rows } {
+			if !trace_pass(r, filt) {
+				continue
 			}
-			app.gchg << tracecolor.Changes{}
+			// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
+			// two rows, not one row with a count that quietly adds them together.
+			k := r.gkey()
+			mut gi := app.gidx[k] or { -1 }
+			if gi < 0 {
+				gi = app.ggroups.len
+				app.gidx[k] = gi
+				app.ggroups << GAgg{
+					key:    k // the map key, not a second gkey() call: the comparator leans on them being one string
+					origin: r.origin
+					ch:     r.ch
+					id:     r.id
+					ext:         r.ext
+					someip:       r.someip
+					lin:          r.lin
+					someip_type:  r.someip_type
+					someip_iface:     r.someip_iface
+					someip_proto:     r.someip_proto
+					someip_from:      r.someip_from
+					someip_bad_fixed: r.someip_bad_fixed
+					fd:     r.fd
+					brs:    r.brs
+					rtr:    r.rtr
+					tp:     r.tp
+					wire:   r.wire
+					last:   r
+					chg:    gi
+				}
+				app.gchg << tracecolor.Changes{}
+			}
+			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hcyc)
 		}
-		app.ggroups[gi].take(r, mut app.gchg[gi])
 	}
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is
 	clock := app.trace_clock(app.snap_rows)

@@ -335,7 +335,9 @@ fn (mut app App) j1939_finish_locked(mut obs J1939Obs, ch string, gate string, w
 // the table is taking rows (not while paused, not for the trimmed prefix of an import); `count`
 // whether the grouped view's total counts it (as frames are counted: not while paused, but over
 // the whole of an import). Returns how many rows were pushed. Caller holds app.mu.
-fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate string, key string, t_ms f64, origin string, imported bool, push bool, count bool) int {
+// An imported message not pushed (`push` false: the recording's trimmed part) goes to its group's
+// held rows as frame `at` of the file.
+fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate string, key string, t_ms f64, origin string, imported bool, push bool, count bool, at u64) int {
 	mut n := 0
 	for a in done {
 		id := a.id()
@@ -392,6 +394,14 @@ fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate st
 				key: k
 			})
 			n++
+		} else if imported {
+			app.retire_locked(TraceRow{
+				...row
+				key: k
+				seq: app.trace_run_base + at
+				idx: at
+				run: app.trace_run_base
+			})
 		}
 	}
 	return n

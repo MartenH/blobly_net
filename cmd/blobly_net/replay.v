@@ -375,7 +375,30 @@ fn (mut app App) load_recording(path string) {
 			}
 		}
 		visible := i >= first_row // trimmed rows are never drawn, so they are not built
-		if visible {
+		if !visible {
+			// its group keeps it as a held row, a view of the log's payload until the last
+			app.retire_locked(TraceRow{
+				t_ms:     t_row
+				ch:       e.iface
+				origin:   org_rep
+				key:      rep_key
+				wire:     row_wire
+				id:       f.id
+				ext:      f.extended
+				fd:       f.fd
+				brs:      f.brs
+				esi:      f.esi
+				rtr:      f.rtr
+				data:     f.data
+				imported: true
+				seq:      app.trace_run_base + u64(i)
+				idx:      u64(i)
+				run:      app.trace_run_base
+			})
+		} else {
+			if i == first_row && first_row > 0 {
+				app.own_held_locked(gate_by_bus, rec_keys)
+			}
 			name, reading := app.j1939_frame_locked(gate, rk, f, app.lookup_name_on(row_wire, f.id, f.extended))
 			app.push_row_locked(TraceRow{
 				t_ms:     t_row
@@ -397,7 +420,8 @@ fn (mut app App) load_recording(path string) {
 			})
 		}
 		// Counted over the whole file like the frames' groups are; a row only in the window.
-		app.j1939_push_tp_locked(tp_done, e.iface, gate, rk, t_row, org_rep, true, visible, true)
+		app.j1939_push_tp_locked(tp_done, e.iface, gate, rk, t_row, org_rep, true, visible, true,
+			u64(i))
 	}
 	// And once more at the file's end: a transfer still open then waited at least as long as
 	// the recording went on after its last frame, and where that is past its limit it is said
