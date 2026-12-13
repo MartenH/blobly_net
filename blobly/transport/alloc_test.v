@@ -37,8 +37,11 @@ fn test_a_send_and_a_receive_allocate_nothing_per_frame() {
 	never := fn () bool {
 		return false
 	}
-	for _ in 0 .. 10 {
+	// the measured backlog once first: a subscriber's queue grows to its backlog and keeps that size
+	for _ in 0 .. n {
 		tx.send(f)!
+	}
+	for _ in 0 .. n {
 		rx.recv(50)!
 	}
 	b0 := total_allocated()
@@ -142,6 +145,10 @@ fn test_a_watched_handle_allocates_its_echo_note_per_send() {
 		cost := f64(after - before) / f64(n)
 		if per < 0 || cost < per {
 			per = cost
+		}
+		// rx taken empty, so its queue grows to one round's backlog once and not in every round
+		for {
+			rx.recv(0) or { break }
 		}
 	}
 	println('watched send cost: ${per:.0f} bytes per send')

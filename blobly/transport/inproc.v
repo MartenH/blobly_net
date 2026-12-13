@@ -17,7 +17,7 @@ import sync
 import sync.stdatomic
 import time
 
-const inproc_queue_cap = 8192 // per-subscriber buffered frames before overflow drops
+const inproc_queue_cap = 8192 // per-subscriber buffered frames before overflow drops (InprocQueue)
 const inproc_closed = 'bus is closed' // recv on a closed bus: an end, not a quiet wire
 
 // InprocHub is one named medium: the set of buses currently attached to it.
@@ -44,7 +44,7 @@ pub struct InprocBus {
 mut:
 	name  string
 	id    u32
-	queue chan CanFrame
+	queue InprocQueue
 	// posted for frames queued and once at the close, so a receive waits for a frame with a
 	// timeout without a `select`, which allocates its case arrays on every call
 	ready sync.Semaphore
@@ -56,8 +56,8 @@ mut:
 	// Frames a sender dropped because THIS subscriber's queue was full -- the in-process bus's
 	// only loss, counted on the sender's thread and read on the subscriber's (#213).
 	dropped u64
-	// what recv pops into: the pinned V moves a local that `try_pop` writes into onto the heap,
-	// one allocation per frame (docs/known_issues.md)
+	// what recv pops into: the pinned V moves a local that a `mut` argument writes into onto the
+	// heap, one allocation per frame (docs/known_issues.md)
 	rx CanFrame
 }
 
@@ -66,7 +66,6 @@ mut:
 pub fn open_inproc_sender(name string) &InprocBus {
 	mut bus := &InprocBus{
 		name:       name
-		queue:      chan CanFrame{}
 		sends_only: true
 	}
 	bus.ready.init(0)
@@ -93,8 +92,7 @@ fn parse_inproc_iface(iface string) ?string {
 // open_inproc attaches to the named in-process bus, creating it on first use.
 pub fn open_inproc(name string) !&InprocBus {
 	mut bus := &InprocBus{
-		name:  name
-		queue: chan CanFrame{cap: inproc_queue_cap}
+		name: name
 	}
 	bus.ready.init(0)
 	lock inproc_reg {
@@ -162,7 +160,7 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 					continue
 				}
 				mut t := unsafe { s }
-				if t.queue.try_push(f) == .success {
+				if t.queue.push(f) {
 					t.unposted.add(1)
 				} else {
 					stdatomic.add_u64(&t.dropped, 1)
@@ -193,22 +191,21 @@ pub fn (mut b InprocBus) recv(timeout_ms int) !CanFrame {
 		// typed as the carrier's end, so a loop that drains until it is gone ends
 		return carrier_gone('inproc:${b.name}: opened for sending only')
 	}
-	if timeout_ms < 0 {
-		frame := <-b.queue or { return carrier_gone(inproc_closed) }
-		b.ready.try_wait()
-		return frame
-	}
 	deadline := time.sys_mono_now() + u64(timeout_ms) * u64(time.millisecond)
 	for {
-		match b.queue.try_pop(mut b.rx) {
-			.success {
+		match b.queue.pop(mut b.rx) {
+			.got {
 				b.ready.try_wait()
 				return b.rx
 			}
 			.closed {
 				return carrier_gone(inproc_closed)
 			}
-			.not_ready {}
+			.empty {}
+		}
+		if timeout_ms < 0 {
+			b.ready.wait()
+			continue
 		}
 		now := time.sys_mono_now()
 		if now >= deadline {
