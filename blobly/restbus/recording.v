@@ -6,7 +6,9 @@ import blobly.candb
 import blobly.canlog
 import blobly.mf4
 import blobly.player
+import blobly.project
 import blobly.replay
+import math
 import os
 
 // Source is a database and what the report calls it.
@@ -28,9 +30,16 @@ pub:
 	under_test []string // the nodes that are the ECU under test
 	sources    []Source
 	pins       []Pin
-	// also take, per bus, what its profile holds (BusReport.learnt)
+	// also take, per bus, what its profile holds (BusReport.learnt) and its track
 	learn bool
+	// the most frames one bus's track takes: where a bus reaches it the tracks of every bus end
+	// (Report.tracks_s), a long recording's track being its beginning
+	track_cap int = track_cap
 }
+
+// track_cap is the most frames a bus's track takes of a recording: some ten megabytes of file,
+// which a run holds in memory.
+pub const track_cap = 100000
 
 // Report is the coverage of a recording.
 pub struct Report {
@@ -40,6 +49,9 @@ pub:
 	buses      []BusReport
 	unread     []Match // the recorded buses read through no database, and why
 	notes      []string
+	// how much of the recording the buses' tracks hold, in seconds from its beginning, where a
+	// bus's track reached Options.track_cap; 0 where they hold all of it
+	tracks_s f64
 }
 
 // IdSink collects the identities each recorded bus carries.
@@ -89,8 +101,58 @@ fn (mut s MeterSink) row(labels &canlog.Log, r canlog.Row) bool {
 	return true
 }
 
+// TrackSink collects, per recorded bus, the frames of the messages its track sends, each at its
+// time from `t0_s` and under the database's identity, until one bus holds `cap` of them.
+struct TrackSink {
+	t0_s f64
+	cap  int
+mut:
+	full  bool // a bus holds `cap` frames: the tracks end at `end_s`
+	end_s f64
+	raw   canlog.Log
+	of    map[string]int // a bus label's place in `picks`
+	slot  []int          // by the row's bus index: its place, -1 for none, -2 not looked up yet
+	picks []TrackPick
+}
+
+struct TrackPick {
+	to map[u64]Tracked // by the recorded identity
+mut:
+	frames []project.TrackFrame
+}
+
+fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
+	b := int(r.bus)
+	for s.slot.len <= b {
+		s.slot << -2
+	}
+	if s.slot[b] == -2 {
+		s.slot[b] = s.of[labels.labels[b]] or { -1 }
+	}
+	i := s.slot[b]
+	if i < 0 || r.flags & 2 != 0 {
+		return true
+	}
+	to := s.picks[i].to[wire_key(r.id, r.flags & 1 != 0)] or { return true }
+	s.raw.rows.clear()
+	s.raw.rows << r
+	s.picks[i].frames << project.TrackFrame{
+		at_ms: (r.t_s - s.t0_s) * 1000.0
+		id:    to.as_id
+		ext:   to.as_ext
+		data:  s.raw.frame(0).data.clone()
+	}
+	if s.picks[i].frames.len >= s.cap {
+		s.full = true
+		s.end_s = r.t_s
+		return false
+	}
+	return true
+}
+
 // cover_file is the coverage of the recording at `path` — an `.mf4` or a candump `.log` — a
-// large MF4 read as a stream, twice: once for the identities each bus carries, once to meter.
+// large MF4 read as a stream, twice: once for the identities each bus carries, once to meter;
+// and, learning, a third time where a bus leaves messages to its track, for their frames.
 pub fn cover_file(path string, o Options) !Report {
 	return cover_file_at(path, o, replay.stream_mb())
 }
@@ -158,12 +220,68 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			pinned: m.pinned
 		}
 	}
+	// the tracks: one beginning and one span for every bus, so their tracks loop in step
+	mut tracks_s := 0.0
+	if out.any(it.learnt.tracked.len > 0) {
+		mut t0 := math.inf(1)
+		mut end := math.inf(-1)
+		for m in sink.meters {
+			if m.frames > 0 {
+				t0 = math.min(t0, m.first_s)
+				end = math.max(end, m.last_s)
+			}
+		}
+		mut picks := TrackSink{
+			t0_s: t0
+			cap:  o.track_cap
+		}
+		for b in out {
+			mut to := map[u64]Tracked{}
+			for t in b.learnt.tracked {
+				to[wire_key(t.id, t.ext)] = t
+			}
+			picks.of[b.bus] = picks.picks.len
+			picks.picks << TrackPick{
+				to: to
+			}
+		}
+		if streamed {
+			// a sink that is full stops the reading, which is then no failure
+			mf4.survey_file_into(path, mut picks) or {
+				if !picks.full {
+					return err
+				}
+			}
+		} else {
+			for i in 0 .. log.len() {
+				if !picks.row(&log, log.rows[i]) {
+					break
+				}
+			}
+		}
+		if picks.full {
+			end = picks.end_s
+			tracks_s = end - t0
+		}
+		// a span every frame's time lies inside (project.track_of leaves out one at its end)
+		span_ms := math.ceil((end - t0) * 1000.0) + 1
+		for i, b in out {
+			out[i] = BusReport{
+				...b
+				track: project.Track{
+					span_ms: span_ms
+					frames:  picks.picks[i].frames
+				}
+			}
+		}
+	}
 	return Report{
 		source:     os.base(path)
 		under_test: o.under_test
 		buses:      out
 		unread:     unread
 		notes:      arrays.append(notes, notes_of(plan, o))
+		tracks_s:   tracks_s
 	}
 }
 

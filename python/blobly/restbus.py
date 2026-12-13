@@ -57,13 +57,15 @@ def create(path: _Path, under_test: str | Iterable[str],
     is written to a file of its own in a folder beside the project named after it
     (bench.blobnet: bench/cabin.yaml), which the bus's row names as `learned:`: the cycle of a
     message the databases give none, or another one than was recorded, and each signal's usual
-    value where that is not its start value. The returned lines say what each bus learned.
+    value where that is not its start value. A message that came on no cycle is sent when the
+    recording sent it: its frames are the bus's track, a candump log beside that file
+    (bench/cabin.log). The returned lines say what each bus learned.
 
     Raises Refused with nothing written: a database that does not load, an ECU under test no
     database names (the nodes they name are listed), two buses of one name or on one wire, an
     interface that is not a CAN one, a recording that cannot be read, a `recorded` naming no bus
-    of the plan or of the recording, and a file that exists — the project's or a learned one's
-    — unless `overwrite`."""
+    of the plan or of the recording, and a file that exists — the project's, a learned one's
+    or a track's — unless `overwrite`."""
     ecus = [under_test] if isinstance(under_test, str) else list(under_test)
     lines = [f"under_test={_field('under_test', e)}" for e in ecus]
     if name is not None:

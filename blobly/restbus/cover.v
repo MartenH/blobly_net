@@ -7,6 +7,7 @@ module restbus
 import blobly.candb
 import blobly.j1939
 import blobly.player
+import blobly.project
 import blobly.sim
 import blobly.transport
 
@@ -134,6 +135,9 @@ pub:
 	missing   []Missing
 	silent    []string // nodes not under test with messages defined and none recorded
 	learnt    Learnt   // what a learning meter took for the bus's profile (learn.v)
+	// the frames of the messages `learnt` leaves to the track, from the recording's first frame
+	// on any bus read through a database, over the span all those buses share
+	track project.Track
 }
 
 // Fields is a window's counter and checksum, and what the first judged frame held in them.

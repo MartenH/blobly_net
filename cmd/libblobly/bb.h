@@ -1991,11 +1991,13 @@ int bb_lin_close(int h);
  * A database is a .dbc or an .arxml[#Cluster], as the caller reaches it; the file holds references
  * to them from its own directory. With a recording, what a bus learned is a file of its own in a
  * folder beside the project named after it (bench.blobnet: bench/<bus>.yaml), which the bus's
- * row names as `learned:`. Refused (BB_ERR) with nothing written: no bus, no ECU under
+ * row names as `learned:`, and the frames of its messages that came on no cycle a track beside
+ * that file (bench/<bus>.log). Refused (BB_ERR) with nothing written: no bus, no ECU under
  * test, a database that does not load, an ECU under test no database names, two buses of one
  * name or on one wire, an interface that is not a CAN one or carries a rate, a recording that
  * cannot be read, a `recorded=` naming no bus of the plan or of the recording, and a file
- * that exists — the project's or a learned one's — unless `overwrite`. No loaded project and no
+ * that exists — the project's, a learned one's or a track's — unless `overwrite`. No loaded
+ * project and no
  * run is touched; called from one thread at a time. bb_restbus_note is what the last call said,
  * one line each (what the reader said of a database, a rate none states, what each bus simulates,
  * what it learned and from which recorded bus), valid until the next call. */
