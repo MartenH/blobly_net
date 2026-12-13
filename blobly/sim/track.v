@@ -145,6 +145,9 @@ fn (mut e Engine) place_track() {
 	e.track_pass = e.trk.pass
 	e.track_i = 0
 	for e.track_i < e.track.len && e.track[e.track_i].at_ms <= e.trk.upto_ms {
+		// what its message sent last, which a Request for it is answered with
+		p := e.track[e.track_i]
+		e.ecus[p.ecu].messages[p.msg].rec = p.data
 		e.track_i++
 	}
 	if e.track_i >= e.track.len {

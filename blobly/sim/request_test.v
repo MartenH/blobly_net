@@ -91,23 +91,57 @@ fn test_an_answer_leaves_the_cycle_where_it_was() {
 	assert at == [0, 30, 100, 200]
 }
 
-// A group with a destination (PDU1) is answered to who asked; asked of every node, to every node.
-fn test_a_group_with_a_destination_is_answered_to_who_asked() {
-	db := candb.parse_dbc('BU_: Body
+// Cfg is a group with a destination (PDU1, 0xEF00) Body sends from 0x21, in one frame.
+const cfg_dbc = 'BU_: Body
 BO_ 2565799969 Cfg: 8 Body
  SG_ Mode : 0|8@1+ (1,0) [0|255] "" X
 BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
 BA_DEF_DEF_ "VFrameFormat" "J1939PG";
-')!
-	mut e := Engine{
+'
+
+fn cfg_engine() Engine {
+	db := candb.parse_dbc(cfg_dbc) or { panic(err) }
+	return Engine{
 		ecus: [ecu_from_dbc(db, 'Body')]
 	}
+}
+
+// A group with a destination (PDU1) is answered to who asked; asked of every node, or by two
+// nodes before a step answers, to every node.
+fn test_a_group_with_a_destination_is_answered_to_who_asked() {
+	mut e := cfg_engine()
 	e.on_frame(request(0xEF00, 0x21, 0xF9))
 	assert e.due_frames(5).map(it.id) == [u32(0x18EFF921)]
 	e.on_frame(request(0xEF00, 0xFF, 0xF9))
 	assert e.due_frames(10).map(it.id) == [u32(0x18EFFF21)]
+	e.on_frame(request(0xEF00, 0x21, 0xF9))
+	e.on_frame(request(0xEF00, 0x21, 0x31))
+	assert e.due_frames(15).map(it.id) == [u32(0x18EFFF21)]
 	// and its own sends go where the database says, as before
 	assert e.ecus[0].messages[0].build(0).id == 0x18EF0021
+}
+
+fn test_what_a_request_leaves_unanswered() {
+	// a response rule that answers the Request with the message: the answer is the rule's
+	ask := request(0xEF00, 0x21, 0xF9)
+	mut ruled := cfg_engine()
+	ruled.ecus[0].rules << ResponseRule{
+		req_id:   ask.id
+		resp_id:  0x18EF0021
+		resp_ext: true
+	}
+	assert ruled.on_frame(ask).len == 1
+	assert ruled.due_frames(5).len == 0
+	// a node with no address has none to be answered at
+	mut e := cfg_engine()
+	e.on_frame(request(0xEF00, 0x21, 0xFE))
+	assert e.due_frames(5).len == 0
+	// an engine whose loop ends or parks forgets what it has yet to answer
+	e.on_frame(ask)
+	e.end_connections(fn (f transport.CanFrame) bool {
+		return true
+	})
+	assert e.due_frames(10).len == 0
 }
 
 // A message past eight bytes is answered as its transfer: a connection to who asked, or a BAM.
@@ -136,29 +170,43 @@ fn test_a_long_message_is_answered_as_its_transfer() {
 	assert j1939.decompose(frames[0].id).da() == 0xFF
 }
 
-// A message its row's track sends is answered with the occurrence it sent last: the first, asked
-// before any.
-fn test_a_tracked_message_is_answered_with_its_last_occurrence() {
+// tracked_eec1 is Engine sending EEC1 by its row's track: 11.. at 100 ms, 22.. at 400 ms, in a
+// span of a second; with `twice`, a second node listing the message besides.
+fn tracked_eec1(twice bool) Engine {
 	db := candb.parse_dbc('BU_: Engine
 BO_ 2364539904 EEC1: 8 Engine
  SG_ EngSpeed : 24|16@1+ (0.125,0) [0|8031.875] "rpm" X
 BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
 BA_DEF_DEF_ "VFrameFormat" "J1939PG";
-')!
+') or { panic(err) }
 	l, _ := project.parse_learned('track: { file: t.log, span_s: 1 }
 messages:
   - message: EEC1
     track: true
-')!
+') or { panic(err) }
 	t, _ := project.track_of('(0.100000) b 0CF00400#1111111111111111
 (0.400000) b 0CF00400#2222222222222222
 ', l.track_s)
+	ecu := from_project(l.apply(db), project.NodeCfg{ name: 'Engine' })
 	mut e := Engine{
-		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'Engine' })]
+		ecus: [ecu]
+	}
+	if twice {
+		e.ecus << SimEcu{
+			name:     'Second'
+			messages: ecu.messages.clone()
+		}
 	}
 	e.attach_track(t)
+	return e
+}
+
+// A message its row's track sends is answered with the occurrence it sent last: the first, asked
+// before any.
+fn test_a_tracked_message_is_answered_with_its_last_occurrence() {
+	mut e := tracked_eec1(false)
 	mut sent := []string{}
-	for ms := 0; ms <= 500; ms += 10 {
+	for ms := 0; ms <= 450; ms += 10 {
 		if ms in [50, 250] {
 			e.on_frame(request(0xF004, 0x00, 0xF9))
 		}
@@ -167,6 +215,17 @@ messages:
 		}
 	}
 	assert sent == ['50 11', '100 11', '250 11', '400 22']
+	// a rebuilt engine answers with what the track had sent last
+	mut c := Carry{}
+	e.save_state(mut c)
+	mut next := tracked_eec1(false)
+	next.restore_state(c)
+	next.on_frame(request(0xF004, 0x00, 0xF9))
+	assert next.due_frames(460).map(it.data[0]) == [u8(0x22)]
+	// of two nodes listing the message, the one the track sends it from answers
+	mut two := tracked_eec1(true)
+	two.on_frame(request(0xF004, 0x00, 0xF9))
+	assert two.due_frames(10).map(it.data[0]) == [u8(0x11)]
 }
 
 fn test_a_j1939_message_never_sent_on_its_own_is_said_to_answer_a_request() {

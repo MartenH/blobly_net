@@ -212,6 +212,12 @@ pub fn (mut m SimMessage) advance_e2e() {
 	m.e2e_n = v + 1
 }
 
+// on_request is whether a J1939 Request can ask for the message: an extended one its database
+// declares J1939, which has a parameter group (Engine.requested).
+pub fn (m SimMessage) on_request() bool {
+	return m.msg.j1939 && m.msg.ext
+}
+
 // sends is whether the node sends the message on its own: on its cycle, at the occurrences its
 // row's track holds (candb.Message.by_track), or on a change of a generator of it that moves
 // with time, where a change of that signal sends it (step_change).
@@ -980,7 +986,8 @@ fn (mut e Engine) conn_ended(o j1939.Originator, out j1939.ConnOut) {
 }
 
 // end_connections aborts (reason 250) every RTS/CTS connection the engine sends or answers, each
-// abort handed to `send`, and lets their lanes go: for a loop that is ending with the engine.
+// abort handed to `send`, lets their lanes go, and forgets the Requests it has yet to answer:
+// for a loop that is ending with the engine, or parking it.
 pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	for mut o in e.conns {
 		for f in o.stop().frames {
@@ -993,6 +1000,11 @@ pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	e.answer = []
 	for f in e.answers.stop() {
 		send(f)
+	}
+	for mut ecu in e.ecus {
+		for mut m in ecu.messages {
+			m.asked = -1
+		}
 	}
 }
 
@@ -1038,26 +1050,37 @@ fn (mut e Engine) j1939_frame(f transport.CanFrame) []transport.CanFrame {
 
 // requested notes a J1939 Request (PGN 0xEA00, the group asked for in its first three bytes, low
 // byte first) for the next step to answer: each message its nodes send of that group that its
-// database declares J1939 — from the address asked, or from any where every node was asked (0xFF)
-// — is sent once more, a PDU1 group to the requester, or to every node where every node was
-// asked. A group none of them sends is left unanswered: no acknowledgement is sent.
+// database declares J1939 (on_request) — from the address asked, or from any where every node
+// was asked (0xFF) — is sent once more, a PDU1 group to the requester, or to every node where
+// every node was asked or two nodes asked before a step answered. Left to others: a message a
+// response rule answers this frame with (the rule's), and of several nodes sending one message
+// by the row's track all but its sender there (attach_track). A node with no address (0xFE) has
+// none to be answered at. A group none of them sends is left unanswered: no acknowledgement.
 fn (mut e Engine) requested(f transport.CanFrame) {
 	if !f.extended || f.rtr || f.data.len < 3 || j1939.pgn(f.id) != j1939.pgn_request {
 		return
 	}
 	id := j1939.decompose(f.id)
+	if id.sa >= j1939.addr_null {
+		return
+	}
 	group := u32(f.data[0]) | u32(f.data[1]) << 8 | u32(f.data[2]) << 16
 	for mut ecu in e.ecus {
 		for mut m in ecu.messages {
-			if !m.msg.j1939 || !m.msg.ext || j1939.pgn(m.msg.id) != group
-				|| ecu.announces(m.msg.id, m.msg.ext) {
+			if !m.on_request() || j1939.pgn(m.msg.id) != group
+				|| ecu.announces(m.msg.id, m.msg.ext) || (m.msg.by_track && m.rec.len == 0)
+				|| ecu.rules.any(it.req_id == f.id && it.resp_id == m.msg.id
+				&& it.resp_ext == m.msg.ext) {
 				continue
 			}
-			if id.da() == j1939.addr_global {
-				m.asked = int(j1939.addr_global)
-			} else if id.da() == u8(m.msg.id & 0xFF) {
-				m.asked = int(id.sa)
+			mut to := int(j1939.addr_global)
+			if id.da() != j1939.addr_global {
+				if id.da() != u8(m.msg.id & 0xFF) {
+					continue
+				}
+				to = int(id.sa)
 			}
+			m.asked = if m.asked >= 0 && m.asked != to { int(j1939.addr_global) } else { to }
 		}
 	}
 }

@@ -137,7 +137,7 @@ pub fn unsent_note(ecu SimEcu) string {
 			|| ecu.rules.any(it.resp_id == m.msg.id && it.resp_ext == m.msg.ext) {
 			continue
 		}
-		by_request = by_request || (m.msg.j1939 && m.msg.ext)
+		by_request = by_request || m.on_request()
 		rule := m.msg.change_sends()
 		by_signal = by_signal || rule.by_signal
 		by_type = by_type || (rule.by_type && !rule.by_signal)
