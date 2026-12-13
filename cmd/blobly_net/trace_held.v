@@ -104,7 +104,7 @@ fn (mut app App) own_held_locked() {
 }
 
 fn (app &App) owned_row_locked(r TraceRow) TraceRow {
-	if r.tp || r.data.len == 0 {
+	if r.tp {
 		// a rejoined message was named when it was retired
 		return TraceRow{
 			...r
