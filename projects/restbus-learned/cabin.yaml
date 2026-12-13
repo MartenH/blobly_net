@@ -12,3 +12,9 @@ messages:
   - message: DoorState
     values:
       Angle: 35
+  - message: SeatHeat
+    unpopulated: [SeatHeat]
+    values:
+      Level: 30
+      HeatCrc: 255
+      HeatCounter: 15

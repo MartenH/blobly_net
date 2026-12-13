@@ -254,6 +254,120 @@ fn test_a_bus_teaches_the_cycles_and_values_its_database_does_not_state() {
 	assert lane.cyclic_period() == 50 && lane.initial(none) == [u8(2), 175]
 }
 
+// A window whose counter and checksum never change in the recording is one its sender does not
+// populate: the profile names it and learns its fields as signals, and the database a row builds
+// frames from then declares no protection for it.
+fn test_a_window_never_populated_is_named_and_its_fields_are_learned() {
+	db := learn_db()
+	mut frames := [][]f64{}
+	// Guarded on its cycle: its value moves, its checksum stays 0xFF and its counter 15
+	for i in 0 .. 50 {
+		frames << [f64(i) * 0.02, 517, f64(i), 0, 0, 0, 0xFF, 0x0F]
+	}
+	got := learnt_of(mut frames)
+	assert got.windows == 1 && got.values == 3
+	assert got.messages == [
+		project.LearnedMsg{
+			message:     'Guarded'
+			values:      [project.LearnedValue{'GuardedValue', 25},
+				project.LearnedValue{'GuardedCrc', 255}, project.LearnedValue{'GuardedCounter', 15}]
+			unpopulated: ['Guarded']
+		},
+	]
+	profile := project.Learned{
+		bus:      'can0'
+		messages: got.messages
+	}
+	back, said := project.parse_learned(profile.to_yaml()) or { panic(err) }
+	assert said == [] && back == profile
+	assert profile.unapplied(db) == []
+	guarded := profile.apply(db).message_named('Guarded') or { panic('no Guarded') }
+	assert sim.declared_e2e(guarded).len == 0, 'nothing stamps it'
+	assert guarded.initial(none) == [u8(25), 0, 0, 0, 0xFF, 0x0F]
+	plain := db.message_named('Guarded') or { panic('no Guarded') }
+	assert sim.declared_e2e(plain).len == 1, 'the database itself still declares it'
+	// one frame says nothing of whether a window moves: its fields are the simulation's to stamp
+	mut once := [[0.0, 517, 1, 0, 0, 0, 0xFF, 0x0F]]
+	for i in 0 .. 20 {
+		once << [f64(i) * 0.1, 513, 0, 0, 3]
+	}
+	assert learnt_of(mut once).windows == 0
+}
+
+const groups_dbc = 'BU_: Ecu SUT
+BO_ 291 EngineData: 8 Ecu
+ SG_ Speed_CRC : 0|8@1+ (1,0) [0|255] "" SUT
+ SG_ Speed_Counter : 8|4@1+ (1,0) [0|15] "" SUT
+ SG_ Speed : 16|16@1+ (1,0) [0|65535] "" SUT
+ SG_ Torque_CRC : 32|8@1+ (1,0) [0|255] "" SUT
+ SG_ Torque_Counter : 40|4@1+ (1,0) [0|15] "" SUT
+ SG_ Torque : 48|16@1+ (1,0) [0|65535] "" SUT
+BA_ "E2ECrcSignal" SG_ 291 Speed_CRC "Speed_CRC";
+BA_ "E2ECounterSignal" SG_ 291 Speed_CRC "Speed_Counter";
+BA_ "E2EProfile" SG_ 291 Speed_CRC "P01";
+BA_ "E2EDataId" SG_ 291 Speed_CRC 68;
+BA_ "E2ECrcSignal" SG_ 291 Torque_CRC "Torque_CRC";
+BA_ "E2ECounterSignal" SG_ 291 Torque_CRC "Torque_Counter";
+BA_ "E2EProfile" SG_ 291 Torque_CRC "P01";
+BA_ "E2EDataId" SG_ 291 Torque_CRC 69;
+SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;
+SIG_GROUP_ 291 TorqueGroup 1 : Torque_CRC Torque_Counter Torque;
+'
+
+// Of two protected signal groups in one message, the one the recording never populated is named
+// by its group, and the other stays the simulation's to stamp.
+fn test_a_signal_group_never_populated_is_named_by_its_group() {
+	db := candb.parse_dbc(groups_dbc) or { panic(err) }
+	engine := db.messages[0]
+	mut st := sim.E2eStamper{}
+	mut m := new_learning_meter(db, ['SUT'])
+	for i in 0 .. 40 {
+		mut data := engine.template()
+		st.stamp(engine, mut data) or { panic(err) }
+		// the torque group as its sender leaves it: one checksum and one counter throughout
+		data[4] = 0xFF
+		data[5] = 0x0F
+		m.add(transport.CanFrame{
+			id:   291
+			data: data
+		}, f64(i) * 0.02)
+	}
+	got := m.done('can0', '', 'groups.dbc').learnt
+	assert got.windows == 1 && got.messages.len == 1
+	assert got.messages[0].unpopulated == ['TorqueGroup']
+	assert got.messages[0].values == [project.LearnedValue{'Torque_CRC', 255},
+		project.LearnedValue{'Torque_Counter', 15}]
+	profile := project.Learned{
+		messages: got.messages
+	}
+	assert profile.unapplied(db) == []
+	left := sim.declared_e2e(profile.apply(db).messages[0])
+	assert left.len == 1 && left[0].group == 'SpeedGroup'
+}
+
+// A message declaring the whole payload and, inside it, a signal group: the group's declaration
+// is kept out by the payload's, and stays out when the payload's window is not populated.
+fn test_an_unpopulated_window_lets_no_overlapping_declaration_in() {
+	db := candb.parse_dbc(groups_dbc.replace('SIG_GROUP_ 291 SpeedGroup 1 : Speed_CRC Speed_Counter Speed;\n',
+		'').replace(' SG_ 291 Speed_CRC ', ' BO_ 291 ')) or { panic(err) }
+	engine := db.messages[0]
+	whole := sim.declared_e2e(engine)
+	assert whole.len == 1 && whole[0].group == '', 'the payload\'s window, the group\'s refused'
+	named := fn [db, engine] (window string) []sim.E2e {
+		profile := project.Learned{
+			messages: [project.LearnedMsg{
+				message:     'EngineData'
+				unpopulated: [window]
+			}]
+		}
+		assert profile.unapplied(db) == []
+		return sim.declared_e2e(profile.apply(db).messages[0])
+	}
+	assert named('EngineData').len == 0
+	// the group's own, named: the payload's window is still the one stamped
+	assert named('TorqueGroup') == whole
+}
+
 fn test_a_message_on_a_period_only_in_a_burst_learns_no_cycle() {
 	mut frames := [][]f64{}
 	// Wheel on its cycle for ten seconds: the length of the bus's recording

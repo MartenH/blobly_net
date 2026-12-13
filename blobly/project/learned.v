@@ -11,7 +11,8 @@ import yaml
 // — the cycle it came on and the value each signal held. It is put onto the database the row's
 // frames are built from (row_db), so a simulated node sends the message on that cycle and starts
 // each signal at that value, by the rules it sends a database's own cycle and start values by;
-// the databases the trace decodes through are not changed.
+// the databases the trace decodes through are not changed. A protected window the file says its
+// sender does not populate is not stamped: its counter and checksum are signals like the rest.
 
 // LearnedValue is one signal's learned value, in physical units.
 pub struct LearnedValue {
@@ -26,6 +27,9 @@ pub:
 	message  string
 	cycle_ms int            // the cycle it came on; 0 for none learned
 	values   []LearnedValue // in the file's order
+	// the protected windows its sender does not populate, each by its signal group's name, else
+	// the message's: not stamped, so their bytes are what the signals' values give
+	unpopulated []string
 }
 
 // Learned is a row's profile.
@@ -38,7 +42,7 @@ pub:
 
 const learned_keys = ['source', 'messages']
 const learned_source_keys = ['recording', 'bus']
-const learned_message_keys = ['message', 'cycle_ms', 'values']
+const learned_message_keys = ['message', 'cycle_ms', 'unpopulated', 'values']
 
 // unknown_in names the keys of mapping `v` that `known` does not list.
 fn unknown_in(v yaml.Any, known []string, at string) []string {
@@ -67,7 +71,8 @@ fn number(v yaml.Any) ?f64 {
 // read). Refused: a file or a `source:` that is not a mapping, and, naming the entry, a message
 // with no name, a name that is not text (YAML reads a bare `On` or `No` as a boolean) or named
 // twice, a cycle that is not a whole number of milliseconds above 0, a value that is not a
-// number. An empty `cycle_ms:` or `values:` states nothing.
+// number, an `unpopulated:` that is not a list of names. An empty `cycle_ms:`, `unpopulated:` or
+// `values:` states nothing.
 pub fn parse_learned(text string) !(Learned, []string) {
 	doc := yaml.parse_text(text)!
 	if doc.root !is map[string]yaml.Any && doc.root !is yaml.Null {
@@ -122,9 +127,10 @@ pub fn parse_learned(text string) !(Learned, []string) {
 				}
 			}
 			msgs << LearnedMsg{
-				message:  name
-				cycle_ms: cycle
-				values:   values
+				message:     name
+				cycle_ms:    cycle
+				values:      values
+				unpopulated: str_list(e.value('unpopulated'), '${name}: unpopulated')!
 			}
 		}
 	} else if entries !is yaml.Null {
@@ -159,6 +165,9 @@ pub fn (l Learned) to_yaml() string {
 		if m.cycle_ms > 0 {
 			b.writeln('    cycle_ms: ${m.cycle_ms}')
 		}
+		if m.unpopulated.len > 0 {
+			b.writeln('    unpopulated: [${m.unpopulated.map(yaml_scalar(it)).join(', ')}]')
+		}
 		if m.values.len > 0 {
 			b.writeln('    values:')
 			for v in m.values {
@@ -175,10 +184,34 @@ fn takes(m candb.Message, s candb.Signal) bool {
 	return s.is_scalar() && s.fits(m.payload_len())
 }
 
+// window_called is the name of the window declaration `d` of message `m` protects: its signal
+// group's, else the message's — what a simulation calls it too (sim.E2e.label).
+fn window_called(m candb.Message, d candb.E2eDecl) string {
+	w := m.e2e_window(d) or { return '' }
+	return m.window_name(w.name)
+}
+
+// populated is the message's declarations, in their precedence (candb.Message.e2e_in_order),
+// less the windows named `still` and less each declaration that follows one of them and shares a
+// byte with it: left in, a declaration the named window kept out would apply in its place.
+fn populated(m candb.Message, still []string) []candb.E2eDecl {
+	mut gone := []candb.E2eDecl{}
+	mut out := []candb.E2eDecl{}
+	for d in m.e2e_in_order() {
+		if window_called(m, d) in still {
+			gone << d
+		} else if !gone.any(m.e2e_overlap(it, d)) {
+			out << d
+		}
+	}
+	return out
+}
+
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
-// says it is sent on an event alone, or not at all, sent on the cycle too — and each signal the
+// says it is sent on an event alone, or not at all, sent on the cycle too — each signal the
 // entry names, that can take one (takes), starting at the learned value (clamped to what the
-// signal's bits hold, candb.Signal.raw_from_phys).
+// signal's bits hold, candb.Signal.raw_from_phys), and without the declaration of each window
+// the entry says is not populated, so nothing stamps it.
 fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 	mut sigs := m.signals.clone()
 	for v in lm.values {
@@ -192,15 +225,18 @@ fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
 			}
 		}
 	}
+	e2e := if lm.unpopulated.len == 0 { m.e2e } else { populated(m, lm.unpopulated) }
 	if lm.cycle_ms <= 0 {
 		return candb.Message{
 			...m
 			signals: sigs
+			e2e:     e2e
 		}
 	}
 	return candb.Message{
 		...m
 		signals:   sigs
+		e2e:       e2e
 		cycle_ms:  lm.cycle_ms
 		send_type: match m.send_type {
 			.event { candb.SendType.mixed }
@@ -248,7 +284,7 @@ fn names_listed(names []string) string {
 
 // unapplied is what of the profile `db`, the row's databases merged, gives nothing to apply to:
 // the messages it does not define, and per message the signals it does not have, that carry no
-// number, or that lie past its payload.
+// number, or that lie past its payload, and the windows it does not declare.
 pub fn (l Learned) unapplied(db candb.Database) []string {
 	mut notes := []string{}
 	mut gone := []string{}
@@ -280,6 +316,11 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 		if past.len > 0 {
 			notes << '${lm.message}: ${names_listed(past)} ${if past.len == 1 { 'lies' } else { 'lie' }} past its payload'
 		}
+		declared := m.e2e.filter(it.declared()).map(window_called(m, it))
+		unknown := lm.unpopulated.filter(it !in declared)
+		if unknown.len > 0 {
+			notes << '${lm.message} declares no protected window ${names_listed(unknown)}'
+		}
 	}
 	if gone.len > 0 {
 		notes.prepend('the databases define no message ${names_listed(gone)}')
@@ -287,7 +328,8 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 	return notes
 }
 
-// learned_notes is what the row's profile names that `db`, the row's databases merged, gives
+// learned_notes is what the row's profile names that `db`, the row's databases merged as loaded
+// (not row_db, which no longer declares a window the profile says is not populated), gives
 // nothing to apply to (Learned.unapplied), each line under the row's name.
 pub fn (ch Channel) learned_notes(db candb.Database) []string {
 	return ch.profile.unapplied(db).map('${ch.name}: learned: ${it}')

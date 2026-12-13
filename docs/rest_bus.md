@@ -547,7 +547,8 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
     never sends, though periodic in the recording      9   11.2 % of the frames
     never sends, and not periodic in the recording     7    3.5 % of the frames
   their protection: 14 windows declared
-    stamped, and the recording reads as declared      12
+    stamped, and the recording reads as declared      11
+    stamped, and the recording never populates it      1
     not stamped: the declaration cannot be applied     2
       2 x it names neither a counter nor a crc signal
   the ECU under test sent 27 messages, 23110 frames
@@ -572,8 +573,12 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
   times the traffic recorded.
 - **Protection.** Each E2E window a database declares is read against the recorded frames: the
   checksum computed again, the counter followed. A window reads as declared when no more than
-  one frame in a hundred disagrees. A declaration that cannot be applied leaves its message
-  unprotected, and the reason is counted.
+  one frame in a hundred disagrees. A window whose counter and checksum never change over the
+  recording, the checksum not the declared one, is one its sender does not populate in this
+  vehicle: counted apart, since the
+  simulation's live counter and checksum there are traffic the real bus never carried
+  ([a recording says so](#written-from-a-recording)). A declaration that cannot be applied
+  leaves its message unprotected, and the reason is counted.
 - **Never recorded, never heard.** Messages the database defines and the recording does not
   show, and the nodes with none of their messages in it — nodes this vehicle does not have, most
   often. Naming them in `simulate:` adds traffic the ECU never met.
@@ -620,6 +625,11 @@ messages:
   - message: DoorState       # the database's cycle is kept; one signal's value
     values:
       Angle: 35
+  - message: SeatHeat        # declared protected; on the bus the window was never populated
+    unpopulated: [SeatHeat]
+    values:
+      HeatCrc: 255
+      HeatCounter: 15
 ```
 
 Everything is by **name**, so the file follows a signal the database moves or rescales.
@@ -631,6 +641,12 @@ Everything is by **name**, so the file follows a signal the database moves or re
   value. A generator in the project and a value a script sets still go over it, and clearing
   that value returns the signal to the learned one. A value the signal's bits cannot hold is
   held to the nearest they can.
+- **`unpopulated`** names the protected windows of the message that its sender does not
+  populate: each by its signal group's name, or by the message's where the window is the whole
+  payload. The database's declaration no longer stamps such a window. Its counter and checksum
+  are signals like the rest, sent at the values the file gives them, and a script reading the
+  bus gets no E2E verdict for it. The message's other windows are stamped as declared, and a
+  node's own `protect:` entry for the message still applies: that is the project's word.
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
   decodes through the databases as they are. The frame a node announces network management on is
   its NM PDU on the cluster's cycle, and the file changes nothing of it.
@@ -642,6 +658,7 @@ What cannot be applied is said when the project starts, and the rest of the file
 ```text
 warning: cabin: learned: the databases define no message LaneFooter
 warning: cabin: learned: DoorState has no signal Ajar
+warning: cabin: learned: SeatHeat declares no protected window Rear
 ```
 
 A file that cannot be read, or that states something that is no cycle or no number, is said too,
@@ -672,7 +689,7 @@ print("\n".join(notes))
 
 ```text
 cabin on inproc:cabin (500000): simulates Camera, Door; Body left out
-cabin: learned from recorded bus can1 (3.9 s, 160 frames): 1 cycle its databases do not state, 3 signal values, in bench/cabin.yaml
+cabin: learned from recorded bus can1 (3.9 s, 200 frames): 1 cycle its databases do not state, 6 signal values, 1 protected window its sender does not populate, in bench/cabin.yaml
 cabin: its databases state no baudrate; set to 500000
 ```
 
@@ -700,8 +717,14 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
   sixteen); for one that moved, one from the middle of where it was (its median, to a
   sixty-fourth of the signal's range). A multiplexor or a signal with named values that held
   more than sixteen learns none, since the middle of names is no name.
-- **Not learned:** the messages of the ECU under test; a declared E2E counter and checksum, which
-  the simulated node stamps live; the frame a node announces network management on. A message
+- **A protected window never populated.** Some senders leave a declared E2E window empty: its
+  counter and checksum hold one value through every recorded frame (two frames at least), and
+  the checksum is not the one the declaration gives. The file names the window under
+  `unpopulated:` and gives its counter and checksum the values they held, so the simulated node
+  sends the window as it was recorded.
+- **Not learned:** the messages of the ECU under test; the counter and checksum of a protected
+  window that was populated, which the simulated node stamps live; the frame a node announces
+  network management on. A message
   that came on no cycle is not sent by the result, and the note counts those
   (`...; 5 messages of other nodes came on no cycle and are not sent`): sending them as recorded
   is the next step of [the plan](rest_bus_design.md#phases), and until then they are a

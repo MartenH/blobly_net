@@ -97,7 +97,7 @@ fn test_what_a_profile_cannot_say_is_refused_and_a_key_not_read_is_said() {
 	assert notes == [
 		'unknown key `sauce` in the profile (known: source, messages)',
 		'unknown key `lane` in source (known: recording, bus)',
-		'unknown key `cycle` in A (known: message, cycle_ms, values)',
+		'unknown key `cycle` in A (known: message, cycle_ms, unpopulated, values)',
 	]
 }
 
@@ -129,6 +129,50 @@ fn test_a_profile_puts_its_cycles_and_values_on_the_database() {
 	clamped := wide.apply(db).message_named('DoorState')?
 	assert clamped.signal_named('Open')?.start()? == 255.0
 	assert clamped.signal_named('Angle')?.start()? == -74.0
+}
+
+const guarded_dbc = 'BU_: Body Door
+BO_ 300 Guarded: 4 Door
+ SG_ Level : 0|8@1+ (1,0) [0|255] "" Body
+ SG_ GuardCrc : 16|8@1+ (1,0) [0|255] "" Body
+ SG_ GuardCtr : 24|4@1+ (1,0) [0|15] "" Body
+BA_DEF_ BO_ "E2ECounterSignal" STRING;
+BA_DEF_ BO_ "E2ECrcSignal" STRING;
+BA_DEF_ BO_ "E2EProfile" STRING;
+BA_DEF_ BO_ "E2EDataId" INT 0 65535;
+BA_DEF_DEF_ "E2ECounterSignal" "";
+BA_DEF_DEF_ "E2ECrcSignal" "";
+BA_DEF_DEF_ "E2EProfile" "";
+BA_DEF_DEF_ "E2EDataId" 0;
+BA_ "E2ECounterSignal" BO_ 300 "GuardCtr";
+BA_ "E2ECrcSignal" BO_ 300 "GuardCrc";
+BA_ "E2EProfile" BO_ 300 "P01";
+BA_ "E2EDataId" BO_ 300 77;
+'
+
+// A window the profile says is not populated loses its declaration on the database the row
+// builds frames from, and its counter and checksum start where the profile says.
+fn test_a_window_a_profile_says_is_not_populated_is_not_declared() {
+	db := candb.parse_dbc(guarded_dbc)!
+	l, notes := parse_learned('messages:
+  - message: Guarded
+    unpopulated: [Guarded]
+    values:
+      GuardCrc: 255
+      GuardCtr: 15
+')!
+	assert notes == [] && l.messages[0].unpopulated == ['Guarded']
+	again, _ := parse_learned(l.to_yaml())!
+	assert again == l
+	assert l.unapplied(db) == []
+	m := l.apply(db).message_named('Guarded') or { panic('no Guarded') }
+	assert m.e2e.len == 0 && m.initial(none) == [u8(0), 0, 0xFF, 0x0F]
+	assert db.messages[0].e2e.len == 1, 'the database itself keeps it'
+	// a window the message does not declare is said, and one that is not a list refused
+	other, _ := parse_learned('messages:\n  - message: Guarded\n    unpopulated: [Rear]\n')!
+	assert other.unapplied(db) == ['Guarded declares no protected window Rear']
+	assert other.apply(db).messages[0].e2e.len == 1
+	assert refusal('messages:\n  - message: Guarded\n    unpopulated: { a: 1 }\n') == 'Guarded: unpopulated: is a list of names, not a mapping'
 }
 
 fn test_what_a_profile_names_and_the_database_lacks_is_said() {

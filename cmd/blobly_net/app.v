@@ -1659,10 +1659,11 @@ fn (mut app App) rebuild_from_proj() {
 	for w in project.under_test_notes(app.proj.under_test, rest_dbs) {
 		app.elog('project: ${w}')
 	}
-	// what a row's profile names that the databases this rebuild loaded for it lack
-	for ci, ch in app.proj.channels {
-		if ch.profile.messages.len > 0 && ci < app.dbs_by_row.len {
-			for w in ch.learned_notes(candb.merge_dbs(app.dbs_by_row[ci])) {
+	// what a row's profile names that the databases this rebuild loaded for it lack — asked of
+	// them as loaded: the row's own no longer declare a window the profile says is not populated
+	for ch in app.proj.channels {
+		if ch.profile.messages.len > 0 {
+			for w in ch.learned_notes(candb.merge_dbs(app.loaded_dbs_for(ch.databases.map(app.db_ref(it))))) {
 				app.elog('project: ${w}')
 			}
 		}

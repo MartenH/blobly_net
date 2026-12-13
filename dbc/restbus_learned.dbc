@@ -17,7 +17,25 @@ BO_ 513 DoorState: 2 Door
 BO_ 514 BodyCommand: 1 Body
  SG_ Wake : 0|1@1+ (1,0) [0|1] "" Camera,Door
 
+BO_ 515 SeatHeat: 4 Door
+ SG_ Level : 0|8@1+ (1,0) [0|100] "%" Body
+ SG_ HeatCrc : 16|8@1+ (1,0) [0|255] "" Body
+ SG_ HeatCounter : 24|4@1+ (1,0) [0|15] "" Body
+
 BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_ "E2ECounterSignal" STRING;
+BA_DEF_ BO_ "E2ECrcSignal" STRING;
+BA_DEF_ BO_ "E2EProfile" STRING;
+BA_DEF_ BO_ "E2EDataId" INT 0 65535;
 BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_DEF_DEF_ "E2ECounterSignal" "";
+BA_DEF_DEF_ "E2ECrcSignal" "";
+BA_DEF_DEF_ "E2EProfile" "";
+BA_DEF_DEF_ "E2EDataId" 0;
 BA_ "GenMsgCycleTime" BO_ 513 100;
 BA_ "GenMsgCycleTime" BO_ 514 100;
+BA_ "GenMsgCycleTime" BO_ 515 100;
+BA_ "E2ECounterSignal" BO_ 515 "HeatCounter";
+BA_ "E2ECrcSignal" BO_ 515 "HeatCrc";
+BA_ "E2EProfile" BO_ 515 "P01";
+BA_ "E2EDataId" BO_ 515 515;

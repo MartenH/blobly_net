@@ -110,15 +110,15 @@ pub mut:
 
 // label is the window's name as a script reads it: its group's, else the message's.
 pub fn (e E2e) label(m candb.Message) string {
-	return if e.group != '' { e.group } else { m.name }
+	return m.window_name(e.group)
 }
 
 // bytes is the first byte of the window and the one past its last, within the message's payload.
 pub fn (e E2e) bytes(m candb.Message) (int, int) {
-	if e.length == 0 {
-		return 0, m.payload_len()
-	}
-	return e.offset, e.offset + e.length
+	return candb.E2eWindow{
+		offset: e.offset
+		length: e.length
+	}.bytes(m.payload_len())
 }
 
 // window_of clips the window to `n`, the bytes the profile covers of the frame as it stands.

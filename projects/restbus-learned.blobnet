@@ -3,7 +3,8 @@
 # One in-process CAN bus and its database, the ECU under test named once (`under_test: [Body]`),
 # and `learned:` naming a file beside the project that holds what a recording of the real bus
 # showed and the database does not state: LaneHeader's cycle (the database gives it none, so
-# without the file Camera would never send it) and the values its signals held.
+# without the file Camera would never send it), the values its signals held, and SeatHeat's
+# protected window, which its sender never populated and which is therefore sent as recorded.
 # docs/rest_bus.md says what the file changes. It is what `restbus --create` wrote from the
 # recording beside it (restbus-learned/drive.log, four seconds of the bus), which a run never opens.
 #

@@ -382,6 +382,31 @@ pub:
 	length int
 }
 
+// bytes is the window's first byte and the one past its last in a payload of `n` bytes: the
+// whole payload where it has no length.
+pub fn (w E2eWindow) bytes(n int) (int, int) {
+	if w.length == 0 {
+		return 0, n
+	}
+	return w.offset, w.offset + w.length
+}
+
+// e2e_overlap: the windows of two of the message's declarations share a byte. A declaration
+// whose window cannot be found (e2e_window) shares none.
+pub fn (m Message) e2e_overlap(a E2eDecl, b E2eDecl) bool {
+	wa := m.e2e_window(a) or { return false }
+	wb := m.e2e_window(b) or { return false }
+	a0, a1 := wa.bytes(m.payload_len())
+	b0, b1 := wb.bytes(m.payload_len())
+	return a0 < b1 && b0 < a1
+}
+
+// window_name is what a protected window of the message is called, by its signal group's name
+// (E2eWindow.name): that name, else the message's for the whole payload.
+pub fn (m Message) window_name(group string) string {
+	return if group != '' { group } else { m.name }
+}
+
 // e2e_declared: the file declares E2E for this message in any window.
 pub fn (m Message) e2e_declared() bool {
 	return m.e2e.any(it.declared())
