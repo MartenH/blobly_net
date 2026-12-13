@@ -167,14 +167,19 @@ fn vgui_text_in(col u32, s &char) {
 	C.igPopStyleColor(1)
 }
 
-// vgui_swatch: a square about two thirds of the font's size, centred on the line (a text line,
-// or a framed widget's), half its size before what follows.
+// vgui_swatch: a square about two thirds of the font's size, centred on the line's text (where
+// the widgets before it on the line put it, or a framed widget's after it), half its size before
+// what follows.
 fn vgui_swatch(col u32, filled bool, framed bool) {
 	h := if framed { C.igGetFrameHeight() } else { C.igGetTextLineHeight() }
 	s := C.igImFloor_Float(C.igGetFontSize() * 0.62)
 	p := C.igGetCursorScreenPos()
+	mut off := unsafe { C.igGetCurrentWindow().DC.CurrLineTextBaseOffset }
+	if framed && off == 0 {
+		off = C.igGetStyle().FramePadding.y
+	}
 	x0 := C.igImFloor_Float(p.x)
-	y0 := C.igImFloor_Float(p.y + (h - s) * 0.5)
+	y0 := C.igImFloor_Float(p.y + off + (C.igGetTextLineHeight() - s) * 0.5)
 	dl := C.igGetWindowDrawList()
 	if filled {
 		C.ImDrawList_AddRectFilled(dl, imgui.vec2(x0, y0).c(), imgui.vec2(x0 + s, y0 + s).c(),
