@@ -28,7 +28,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 16
+pub const schema_version = 17
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -42,6 +42,11 @@ pub const schema_version = 16
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v17 — ids a replay withholds whoever sends them (a replay's `withhold:`, #734), which an older
+	// build drops on its next structured save, and the recording's diagnostics play back blind
+	if p.channels.any(if r := it.replay { r.withhold.len > 0 } else { false }) {
+		return 17
+	}
 	// v16 — what a recording taught about a bus (a CAN row's `learned:`), which an older build
 	// drops on its next structured save, and the bus goes back to what its databases state alone
 	if p.channels.any(it.learned != '') {
@@ -253,8 +258,11 @@ pub:
 	// transmitter of its own frames instead of arbitrating against a recording of itself.
 	// Resolved through the channel's databases by DBC sender.
 	exclude []string
-	speed   f64 = 1.0
-	repeat  bool // yaml key `loop`
+	// Ids NOT replayed, whoever sends them (`withhold:`): traffic the databases cannot attribute,
+	// diagnostics as a rule, which played back blind answers beside the live ECU (#734).
+	withhold []player.IdRange
+	speed    f64 = 1.0
+	repeat   bool // yaml key `loop`
 }
 
 // replay_speed_of reads a replay speed typed as text: surrounding space is ignored (V3's `f64()`
@@ -1477,6 +1485,18 @@ fn parse_channel(c yaml.Any) !Channel {
 			rp = Replay{
 				...rp
 				exclude: ex.array().as_strings()
+			}
+		}
+		if w := r.value_opt('withhold') {
+			if w is map[string]yaml.Any {
+				return error('channel "${ch.name}": replay withhold: a list of ids, not a mapping')
+			}
+			items := if w is yaml.Null { []string{} } else { w.array().as_strings() }
+			rp = Replay{
+				...rp
+				withhold: player.parse_id_ranges(items) or {
+					return error('channel "${ch.name}": replay withhold: ${err.msg()}')
+				}
 			}
 		}
 		ch.replay = rp

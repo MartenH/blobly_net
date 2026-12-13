@@ -501,6 +501,34 @@ The row's **Scan recording** button lists the recording's buses and, per bus, th
 attributes frames to, with counts; tick the ECU under test to fill `exclude:`. The Replay panel
 pauses, seeks, changes speed and loops while it runs.
 
+### Diagnostics in a recording
+
+A recording of a car with a tester attached holds the tester's requests and the ECU's answers,
+usually on ids the DBC does not define (0x7E0/0x7E8, 0x18DAxxyy), so no node exclusion can
+leave them out. Replayed, the recorded requests reach the live ECU, which answers them, and the
+recorded answers go out too; a live multi-frame answer waits for a Flow Control, and the only
+one coming is the recording's. **`withhold:`** lists ids that are not replayed, whoever sends
+them, as ids and ranges:
+
+```yaml
+    replay: { source: logs/drive.mf4, bus: CAN1, exclude: [SUT_ECU],
+              withhold: [0x7DF, 0x7E0-0x7EF, 0x18DA0000-0x18DAFFFF] }
+```
+
+An id matches a frame of that number of either kind (an 11-bit frame is never past 0x7FF). The
+replay's report counts what the list withheld apart from what the exclusion did.
+
+**Scan recording**, the replay's report and `restbus --dry-run` say which ids the DBC does not
+define carry ISO-TP, and which of them answer each other:
+`ISO-TP on ids the database does not define, replayed blind beside the live ECU: 0x7DF, 0x7E0,
+0x7E8 (answering each other: 0x7E0 / 0x7E8) — add 0x7DF, 0x7E0, 0x7E8 to withhold: to leave them out`. An id is
+named when every frame on it is a well-formed ISO-TP frame and one of them shows what only ISO-TP
+does: a First Frame followed by its first Consecutive Frame, a Flow Control, or a Single Frame
+carrying a UDS or OBD service or its answer. Cyclic signal data breaks the framing within a few
+frames; a signal message that never does and whose first bytes spell a service would be named
+too. In the GUI a **withhold them** button under the line adds the ids to the row's `withhold:`
+field. `projects/replay-withhold.blobnet` replays a recording with a tester on it both ways.
+
 Headless, `cmd/restbus` does the same from a source checkout (`./scripts/setup_env.sh` installs
 the toolchain); `restbus` below stands for `v -enable-globals run cmd/restbus/main.v`:
 
@@ -509,6 +537,7 @@ restbus --source capture.mf4 --list                  # the buses the recording h
 restbus --source capture.mf4 --bus CAN1 --dbc db/vehicle.dbc --exclude SUT_ECU --iface can0
 restbus ... --dry-run                                # what the subtraction would do, sending nothing
 restbus ... --drop-unattributed                      # withhold frames no DBC transmitter claims
+restbus ... --withhold 0x7DF,0x7E0-0x7EF             # withhold these ids, whoever sends them
 restbus --source capture.mf4 --exclude SUT_ECU \
     --map CAN1,can0,db/CAN01.dbc --map CAN2,can1,db/CAN02.dbc
 ```
@@ -522,7 +551,7 @@ way.
 
 Prefer a recording when the ECU's behaviour depends on realistic signal values, jitter or event
 traffic no generator reproduces. Prefer the database for everything else: a recording cannot
-answer a request, its counters and checksums are the recorded ones (a receiver policing counter
+answer a request (withhold its recorded diagnostics, above, and nothing answers them), its counters and checksums are the recorded ones (a receiver policing counter
 continuity flags each loop wrap), and nothing in it can be changed or broken on demand. The two
 mix: a replay row for one bus beside database-driven rows for the others. In the GUI the replay
 row plays at Start; headless (the Lua runner, Python) it comes up as a plain bus and plays when

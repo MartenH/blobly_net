@@ -33,8 +33,9 @@ pub:
 	name    string
 	iface   string // what is opened: the row's interface with its bitrate
 	bus     string
-	db      candb.Database
-	exclude []string
+	db       candb.Database
+	exclude  []string
+	withhold []player.IdRange // ids withheld whoever sends them (the row's `withhold:`)
 }
 
 // Opener opens a target's bus (`iface`, for the row `name`): transport.open by default; the GUI's
@@ -200,7 +201,8 @@ pub fn plan_until(source string, targets []Target, stop fn () bool) !Plan {
 			src:     src
 			dst:     t.iface
 			db:      t.db
-			exclude: t.exclude.clone()
+			exclude:  t.exclude.clone()
+			withhold: t.withhold.clone()
 		}
 		dbs << t.db
 		excluded << t.exclude
@@ -236,8 +238,16 @@ pub fn plan_until(source string, targets []Target, stop fn () bool) !Plan {
 	for i, b in prep.buses {
 		r := b.report
 		total += r.kept
-		gone := r.withheld_excluded + r.withheld_unattributed + r.remote
-		notes << '${targets[i].name}: ${r.kept} frames, ${gone} withheld${if r.remote > 0 { ' (${r.remote} remote request(s), never replayed)' } else { '' }}'
+		mut line := '${targets[i].name}: ${r.kept} frames, ${r.withheld()} withheld${if r.remote > 0 { ' (${r.remote} remote request(s), never replayed)' } else { '' }}'
+		wnote := r.withheld_note()
+		if wnote != '' {
+			line += '; ${wnote}'
+		}
+		inote := r.isotp.note()
+		if inote != '' {
+			line += '; ${inote}'
+		}
+		notes << line
 	}
 	if total == 0 {
 		prep.close()
@@ -620,7 +630,8 @@ pub fn start_rows(rows []Row, a Ask) !&Session {
 			iface:   r.iface
 			bus:     if a.bus != '' { a.bus } else { cfg.bus }
 			db:      r.db
-			exclude: a.exclude or { cfg.exclude }
+			exclude:  a.exclude or { cfg.exclude }
+			withhold: cfg.withhold
 		}
 	}
 	return start(source, targets,

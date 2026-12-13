@@ -1,0 +1,42 @@
+# Blobly Net project — a replay that leaves a recording's diagnostics out (#734), zero drivers.
+#
+# ../samples/diag-replay.log holds Powertrain (0x100) at 10 Hz beside a tester's UDS exchange
+# with an ECU on 0x7E0/0x7E8 (a session change, a read answered in several frames with its flow
+# control) and tester-present on 0x7DF. blobly_net.dbc defines none of the three diagnostic ids,
+# so no node exclusion can leave them out: played back on a bench they put a second answer and
+# a stale flow control beside the live ECU.
+#
+# DIAG withholds them by id; BLIND does not, and its replay's report names the ids carrying
+# ISO-TP — as does Scan recording in the Configuration panel, with a button that withholds them.
+#
+#   ./scripts/runtests.sh tests/replay_withhold.lua
+project:
+  name: replay-withhold
+  version: 17
+
+channels:
+  - name: DIAG
+    type: can
+    interface: inproc:WITHHOLD
+    bitrate: 500000
+    mode: replay
+    enabled: true
+    databases:
+      - ../dbc/blobly_net.dbc
+    replay:
+      source: ../samples/diag-replay.log
+      withhold: [0x7DF, 0x7E0-0x7EF]
+      speed: 1.0
+      loop: false
+  - name: BLIND
+    type: can
+    interface: inproc:BLIND
+    bitrate: 500000
+    mode: replay
+    enabled: true
+    databases:
+      - ../dbc/blobly_net.dbc
+    replay:
+      source: ../samples/diag-replay.log
+      speed: 1.0
+      loop: false

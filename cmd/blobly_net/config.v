@@ -2,6 +2,7 @@ module main
 
 import blobly.candb
 import blobly.doip
+import blobly.player
 import os
 import time
 import genhome
@@ -83,6 +84,7 @@ fn (mut app App) sync_cfg_bufs() {
 			rsrc = r.source
 			rspeed = '${r.speed}'
 		}
+		wh_txt := withhold_text(ch)
 		app.cfg_bufs << CfgBuf{
 			name_buf:         mkbuf(ch.name, 48)
 			network_buf:      mkbuf(ch.network, 48)
@@ -97,6 +99,7 @@ fn (mut app App) sync_cfg_bufs() {
 			vin_buf:          mkbuf(ch.vin, 20)
 			replay_src_buf:   mkbuf(rsrc, path_cap(rsrc))
 			replay_speed_buf: mkbuf(rspeed, 12)
+			replay_withhold_buf: mkbuf(wh_txt, withhold_room(wh_txt))
 		}
 	}
 }
@@ -224,10 +227,21 @@ fn (mut app App) commit_cfg() {
 			// — after which a multi-bus recording fails to resolve and the ECU under test is no
 			// longer subtracted, with nothing on screen having changed.
 			old := ch.replay or { project.Replay{} }
+			wh_txt := vgui.buf_str(b.replay_withhold_buf)
+			withhold := withhold_of(wh_txt) or {
+				app.notify('${ch.name}: replay withhold "${wh_txt}": ${err.msg()}; keeping ${old.withhold.map(it.str()).join(', ')}')
+				app.cfg_invalid << CfgInvalid{
+					idx:  i
+					name: ch.name
+					why:  'replay withhold: ${err.msg()}'
+				}
+				old.withhold
+			}
 			ch.replay = project.Replay{
 				...old
-				source: vgui.buf_str(b.replay_src_buf)
-				speed:  project.replay_speed_of(vgui.buf_str(b.replay_speed_buf))
+				source:   vgui.buf_str(b.replay_src_buf)
+				speed:    project.replay_speed_of(vgui.buf_str(b.replay_speed_buf))
+				withhold: withhold
 			}
 		}
 	}
@@ -1135,6 +1149,34 @@ fn (mut app App) set_replay_bus(ci int, bus string) {
 		return project.Replay{
 			...old
 			bus: bus
+		}
+	})
+}
+
+// withhold_room sizes the withhold field: some forty ranges, and never less than what it holds,
+// since a field shorter than its list is truncated by the next commit.
+fn withhold_room(s string) int {
+	return if s.len + 256 > 1024 { s.len + 256 } else { 1024 }
+}
+
+// withhold_text is a row's `withhold:` as its field shows it.
+fn withhold_text(ch project.Channel) string {
+	r := ch.replay or { return '' }
+	return r.withhold.map(it.str()).join(', ')
+}
+
+// withhold_of reads the withhold field: the ids and ranges it lists, by commas.
+fn withhold_of(text string) ![]player.IdRange {
+	return player.parse_id_ranges(text.split(',').filter(it.trim_space() != ''))
+}
+
+// set_replay_withhold puts `ranges` in row ci's `withhold:` and its field.
+fn (mut app App) set_replay_withhold(ci int, ranges []player.IdRange) {
+	ws := ranges.clone()
+	app.update_replay(ci, fn [ws] (old project.Replay) project.Replay {
+		return project.Replay{
+			...old
+			withhold: ws.clone()
 		}
 	})
 }

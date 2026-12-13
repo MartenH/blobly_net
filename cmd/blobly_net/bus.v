@@ -2,6 +2,7 @@ module main
 
 import os
 import sync
+import blobly.player
 import blobly.project
 import blobly.transport
 import taprule
@@ -57,6 +58,7 @@ struct Chan {
 	replay_src     string
 	replay_bus     string
 	replay_exclude []string
+	replay_withhold []player.IdRange
 	replay_speed   f64 = 1.0
 	replay_loop    bool
 mut:

@@ -29,6 +29,7 @@ pub:
 	db                  candb.Database
 	exclude             []string
 	replay_unattributed bool = true
+	withhold            []IdRange // ids withheld whoever sends them (`withhold:`)
 }
 
 // BusPlan is what one mapping did, kept per bus rather than summed. A total would hide the case
@@ -113,7 +114,9 @@ pub fn new_planner(specs []BusSpec) Planner {
 		specs: specs
 	}
 	for sp in specs {
-		p.walkers << new_walker(sp.db, sp.exclude, sp.replay_unattributed)
+		mut w := new_walker(sp.db, sp.exclude, sp.replay_unattributed)
+		w.withhold = sp.withhold.clone()
+		p.walkers << w
 		p.tallies << Tally{}
 		p.sources << 0
 	}
@@ -175,7 +178,8 @@ pub fn (p Planner) plans() []BusPlan {
 			// spread, so every count in Subtraction is carried; only `kept` is set here
 			report: Subtraction{
 				...r
-				kept: p.sources[i] - r.withheld_excluded - r.withheld_unattributed - r.remote
+				kept:  p.sources[i] - r.withheld()
+				isotp: p.walkers[i].spot.found()
 			}
 		}
 	}

@@ -876,6 +876,8 @@ mut:
 	// Replay
 	replay_src_buf   []u8
 	replay_speed_buf []u8
+	// the row's `withhold:` as typed, ids and ranges by commas; applied once it reads
+	replay_withhold_buf []u8
 }
 
 // SimCfg is one channel's in-process simulation workload (simulated ECUs + its DBC).
@@ -1507,6 +1509,7 @@ fn (mut app App) rebuild_from_proj() {
 			replay_src:     if r := ch.replay { app.resolve_asset(r.source) } else { '' }
 			replay_bus:     if r := ch.replay { r.bus } else { '' }
 			replay_exclude: if r := ch.replay { r.exclude.clone() } else { []string{} }
+			replay_withhold: if r := ch.replay { r.withhold.clone() } else { []player.IdRange{} }
 			replay_speed:   if r := ch.replay { player.usable_speed(r.speed) } else { 1.0 }
 			replay_loop:    if r := ch.replay { r.repeat } else { false }
 		}

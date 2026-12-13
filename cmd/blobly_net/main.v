@@ -275,6 +275,16 @@ fn main() {
 	if os.getenv('BLOBLY_CFG_ROWS_OPEN') != '' {
 		app.cfg_rows_open = true
 	}
+	// And every replay row's recording scanned, so the census under it is screenshot-verified.
+	if os.getenv('BLOBLY_REPLAY_SCAN') != '' {
+		for i, ch in app.proj.channels {
+			if r := ch.replay {
+				if ch.mode == .replay {
+					app.start_replay_scan(i, app.resolve_asset(r.source))
+				}
+			}
+		}
+	}
 	// Open the Discover dialog; and ask these DoIP hosts (comma-separated host[:port]), so the
 	// Discover dialog and a DoIP bus row are screenshot-verified with entities found.
 	if os.getenv('BLOBLY_SHOW_DISCOVER') != '' {

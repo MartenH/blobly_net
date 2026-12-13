@@ -47,6 +47,7 @@
 //
 //   --list                 show the recording's buses and stop
 //   --dry-run              do the subtraction and report it, transmit nothing
+//   --withhold <id|lo-hi>,...  ids not replayed whoever sends them (diagnostics the DBC does not define)
 //   --speed 1.0            playback rate; --loop to repeat
 //   --drop-unattributed    withhold messages the DBC defines but does not attribute
 //
@@ -69,6 +70,7 @@ struct Opts {
 	dbc           string
 	iface         string
 	exclude       []string
+	withhold      []player.IdRange // --withhold: ids not replayed, whoever sends them
 	speed         f64
 	loop          bool
 	list          bool
@@ -91,7 +93,7 @@ fn main() {
 	player.raise_timer_resolution()
 	o := parse_args() or {
 		eprintln('restbus: ${err}')
-		eprintln('usage: restbus --source <file.mf4> --bus <name|iface> --dbc <file.dbc> --exclude <NODE> --iface <iface>')
+		eprintln('usage: restbus --source <file.mf4> --bus <name|iface> --dbc <file.dbc> --exclude <NODE> [--withhold <id|lo-hi>,...] --iface <iface>')
 		eprintln('       restbus --source <file.mf4> --list')
 		eprintln('       restbus --coverage --source <file.mf4> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--detail]')
 		eprintln('       restbus --create <out.blobnet> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--map <name>,<iface>,<dbc>] [--name <project>] [--force]')
@@ -175,6 +177,7 @@ fn main() {
 			db:                  db
 			exclude:             o.exclude
 			replay_unattributed: o.replay_unattr
+			withhold:            o.withhold
 		},
 	]) or {
 		eprintln('restbus: ${o.source}: ${err}')
@@ -195,6 +198,9 @@ fn main() {
 	println('bus      ${o.bus} -> ${iface}: ${plan.source} frames over ${span:.2f}s')
 	println('database ${os.base(o.dbc)}: ${db.messages.len} messages, ${db.nodes.len} nodes')
 	println('exclude  ${o.exclude.join(', ')}: ${rep.withheld_excluded} frames withheld')
+	if o.withhold.len > 0 {
+		println('withhold ${o.withhold.map(it.str()).join(', ')}: ${rep.withheld_by_id} frames withheld')
+	}
 	println('replay   ${rep.kept} frames')
 	if rep.unattributed > 0 {
 		verb := if o.replay_unattr {
@@ -208,6 +214,10 @@ fn main() {
 	if rep.unknown > 0 {
 		println('  note: ${rep.unknown} frames on ${rep.unknown_ids.len} id(s) are not in the DBC at all — replayed')
 		println('        ${hex_ids(rep.unknown_ids)}')
+	}
+	isotp_note := rep.isotp.note()
+	if isotp_note != '' {
+		println('  note: ${isotp_note}')
 	}
 	if rep.pgn_matched > 0 {
 		println('  note: ${rep.pgn_matched} frames matched a J1939 message by PGN (the DBC spells another source address)')
@@ -429,6 +439,7 @@ fn run_multi(o Opts, rec &replay.Source) {
 			db:                  db
 			exclude:             o.exclude
 			replay_unattributed: o.replay_unattr
+			withhold:            o.withhold
 		}
 	}
 	// A node no mapped database has heard of subtracts nothing at all, and the run then replays
@@ -476,12 +487,15 @@ fn run_multi(o Opts, rec &replay.Source) {
 	}
 	println('source   ${o.source}')
 	println('exclude  ${o.exclude.join(', ')}')
+	if o.withhold.len > 0 {
+		println('withhold ${o.withhold.map(it.str()).join(', ')}')
+	}
 	println('bus            interface        recorded  withheld    replay  notes')
 	mut total := 0
 	for b in plan.buses {
 		r := b.report
 		mut notes := []string{}
-		withheld := r.withheld_excluded + r.withheld_unattributed + r.remote
+		withheld := r.withheld()
 		if b.source == 0 {
 			notes << 'NO FRAMES — check the mapping'
 		} else if r.kept == 0 {
@@ -499,6 +513,9 @@ fn run_multi(o Opts, rec &replay.Source) {
 			if r.remote > 0 {
 				why << 'remote requests (never replayed)'
 			}
+			if r.withheld_by_id > 0 {
+				why << '--withhold'
+			}
 			notes << if why.len > 0 {
 				'silent: all frames withheld by ${why.join(' + ')}'
 			} else {
@@ -510,6 +527,9 @@ fn run_multi(o Opts, rec &replay.Source) {
 		}
 		if r.remote > 0 {
 			notes << '${r.remote} remote request(s) not replayed'
+		}
+		if r.withheld_by_id > 0 {
+			notes << r.withheld_note()
 		}
 		if r.unknown > 0 {
 			notes << '${r.unknown} frames on ${r.unknown_ids.len} id(s) not in the DBC'
@@ -529,6 +549,12 @@ fn run_multi(o Opts, rec &replay.Source) {
 		nm := name_of[b.src] or { b.src }
 		println('${nm:-14} ${b.dst:-16} ${b.source:9} ${withheld:9} ${r.kept:9}  ${notes.join('; ')}')
 		total += r.kept
+	}
+	for b in plan.buses {
+		n := b.report.isotp.note()
+		if n != '' {
+			println('  note: ${name_of[b.src] or { b.src }}: ${n}')
+		}
 	}
 	span := plan.end_s - plan.t0_s
 	println('replay   ${total} frames over ${span:.2f}s across ${plan.buses.len} bus(es)')
@@ -649,6 +675,7 @@ fn parse_args() !Opts {
 	mut dbc := ''
 	mut iface := ''
 	mut exclude := []string{}
+	mut withhold := []player.IdRange{}
 	mut speed := 1.0
 	mut loop := false
 	mut list := false
@@ -705,6 +732,11 @@ fn parse_args() !Opts {
 					}
 					'--iface' { iface = v }
 					'--exclude' { exclude << v.split(',').map(it.trim_space()).filter(it != '') }
+					'--withhold' {
+						withhold << player.parse_id_ranges(v.split(',').filter(it.trim_space() != '')) or {
+							return error('--withhold: ${err.msg()}')
+						}
+					}
 					'--speed' { speed = v.f64() }
 					'--map' {
 						maps << v
@@ -736,7 +768,7 @@ fn parse_args() !Opts {
 			}
 		}
 		if list || dry || loop || !replay_unattr || bus != '' || iface != '' || speed != 1.0
-			|| coverage || detail {
+			|| coverage || detail || withhold.len > 0 {
 			return error('--create takes --exclude, --dbc, --map, --name, --force, --source and --recorded only')
 		}
 		return Opts{
@@ -748,6 +780,9 @@ fn parse_args() !Opts {
 			source:   source
 			recorded: recorded
 		}
+	}
+	if withhold.len > 0 && (coverage || list) {
+		return error('--withhold goes with a replay (--bus or --map, or --dry-run)')
 	}
 	if name != '' || force || recorded.len > 0 {
 		return error('--name, --force and --recorded go with --create')
@@ -812,6 +847,7 @@ fn parse_args() !Opts {
 		dbc:           dbc
 		iface:         iface
 		exclude:       exclude
+		withhold:      withhold
 		speed:         speed
 		loop:          loop
 		list:          list

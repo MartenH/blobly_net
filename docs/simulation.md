@@ -1244,10 +1244,12 @@ ticking it on a row that has already finished does nothing at all — that end i
 Restart is what moves it. Panel changes are transport-transient, like speed: `loop:` in the
 project is what a Stop/Start restores, and the row says so while the two differ.
 
-Two keys carry the facts a recording cannot supply — `bus:` (which recorded bus feeds this
+Three keys carry the facts a recording cannot supply — `bus:` (which recorded bus feeds this
 channel; a multi-bus `.mf4` holds several and their names are the recording's, not the
-project's) and `exclude:` (nodes whose messages are withheld, resolved through the channel's
-databases by DBC sender).
+project's), `exclude:` (nodes whose messages are withheld, resolved through the channel's
+databases by DBC sender) and `withhold:` (ids withheld whoever sends them, as ids and ranges —
+`[0x7DF, 0x7E0-0x7EF]` — for traffic the databases do not attribute, diagnostics as a rule;
+[rest_bus.md](rest_bus.md#diagnostics-in-a-recording)).
 
 **Scan fills those keys from facts.** The Configure replay row's **Scan recording** button
 decodes the file off the UI thread and shows what is in it: every bus with its frame count
@@ -1256,7 +1258,9 @@ counts, because on a captured vehicle bus the busiest node is usually the ECU no
 the bench. Tick a node to put it in `exclude:`; frames with no declared sender and ids the
 DBC does not define are counted separately and replay regardless (the same policy the replay
 itself applies — the preview and the subtraction share one attribution, `player.census`
-beside the `Decider`). Scan is display-only: Start opens the recording for itself either way.
+beside the `Decider`), less what the row's `withhold:` field leaves out, which is counted as
+the field is edited. Ids the DBCs do not define that carry ISO-TP are named, with a **withhold
+them** button. Scan is display-only: Start opens the recording for itself either way.
 
 **A large `.mf4` is streamed.** From `BLOBLY_MF4_STREAM_MB` MiB (64 by default; `0` streams every
 `.mf4`) a recording is not loaded: Start and Scan read it once for its buses and census, and it
