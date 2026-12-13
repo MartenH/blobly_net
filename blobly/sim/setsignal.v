@@ -1,7 +1,7 @@
 // Setting one signal of a simulated node's message at run time: the rest bus as the database
 // describes it, with a pedal pressed or a door opened. A value set is kept until changed or
 // cleared, in a process-wide table keyed like the fault table (fault_key) and stamped onto the
-// engine with the faults every pass (apply_injected), so the GUI's simulation loop and the
+// engine with the faults on the pass after it changes (apply_injected), so the GUI's simulation loop and the
 // headless runner both serve it. It is written after the generators and before protection, so
 // the checksum covers it, and the other signals, the cycle and the alive counter stay as they are.
 module sim
@@ -26,6 +26,7 @@ pub struct ValueTable {
 mut:
 	mu     sync.Mutex
 	values map[string][]SetValue
+	gen    u64 // moved by every change: a value set or let go
 }
 
 // put holds `signal` of the message under `key` at `value`, replacing a value set before. Into a
@@ -43,6 +44,7 @@ fn (mut t ValueTable) put(key string, signal string, value f64) {
 		vs << SetValue{signal, value}
 	}
 	t.values[key] = vs
+	t.gen++
 	t.mu.unlock()
 }
 
@@ -55,6 +57,7 @@ fn (mut t ValueTable) drop(key string, signal string) {
 	} else {
 		t.values[key] = vs
 	}
+	t.gen++
 	t.mu.unlock()
 }
 
@@ -68,12 +71,19 @@ fn (mut t ValueTable) get(key string) []SetValue {
 fn (mut t ValueTable) clear() {
 	t.mu.lock()
 	t.values.clear()
+	t.gen++
 	t.mu.unlock()
 }
 
-// apply_to stamps the table onto an engine: each message's set values, none where nothing is set.
-fn (mut t ValueTable) apply_to(iface string, mut e Engine) {
+// apply_to stamps the table onto an engine: each message's set values, none where nothing is set;
+// only where it changed since the engine's last stamp, or everything is `fresh`.
+fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	t.mu.lock()
+	if !fresh && t.gen == e.value_gen {
+		t.mu.unlock()
+		return
+	}
+	e.value_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := fault_key(iface, e.ecus[i].name, e.ecus[i].messages[j].msg.name)

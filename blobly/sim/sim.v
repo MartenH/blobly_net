@@ -387,6 +387,12 @@ pub mut:
 pub struct Engine {
 pub mut:
 	ecus []SimEcu
+	// the fault and value tables' change counts at this engine's last stamp, and its node count
+	// then (apply_injected): -1 before the first, and what code that replaces a node in place
+	// sets it back to, since only a change of their number is noticed
+	fault_gen    u64
+	value_gen    u64
+	stamped_ecus int = -1
 	// the wire and row its frames go out on (transmit sets them), which decide whether a J1939
 	// message's frame goes out classic and so as a BAM
 	iface string
@@ -602,17 +608,9 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 		}
 	}
 	e.step_nm(now_ms, send)
-	t0 := time.sys_mono_now()
-	for d in e.tp.take(now_ms) {
-		sent := send(d.frame)
-		if e.tp.settle(d, sent, j1939.returned_ms(now_ms, t0)) {
-			if last := e.tp_sent[d.tag] {
-				e.record_sent(last)
-			}
-		}
-		if !e.tp.has(d.tag) {
-			e.tp_sent.delete(d.tag)
-		}
+	// a pacer or responder with nothing in hand is not asked: an empty answer is an allocation
+	if e.tp.pending() > 0 {
+		e.step_tp(now_ms, send)
 	}
 	// a transfer replaced while waiting, or dropped, carries no frame any more
 	if e.tp_sent.len > e.tp.pending() {
@@ -637,7 +635,26 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 			k--
 		}
 	}
-	e.send_conn(e.answers.poll(now_ms), send)
+	if e.answers.pending() > 0 {
+		e.send_conn(e.answers.poll(now_ms), send)
+	}
+}
+
+// step_tp hands `send` the BAM frames due, and makes a whole transfer's frame its message's last
+// sent.
+fn (mut e Engine) step_tp(now_ms f64, send fn (f transport.CanFrame) bool) {
+	t0 := time.sys_mono_now()
+	for d in e.tp.take(now_ms) {
+		sent := send(d.frame)
+		if e.tp.settle(d, sent, j1939.returned_ms(now_ms, t0)) {
+			if last := e.tp_sent[d.tag] {
+				e.record_sent(last)
+			}
+		}
+		if !e.tp.has(d.tag) {
+			e.tp_sent.delete(d.tag)
+		}
+	}
 }
 
 // record_sent makes `last` its message's last sent, unless a later frame of it already is.
@@ -802,10 +819,12 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 			any = true
 		}
 	}
+	// by reference: a message carries its whole database message, which a copy per pass would copy
 	for ecu in e.ecus {
-		for m in ecu.messages {
+		for j in 0 .. ecu.messages.len {
+			m := &ecu.messages[j]
 			// a Request's answer is due now, unless it waits for a connection to end
-			if m.asked >= 0 && !e.waits(m) && (!any || e.now_ms < next) {
+			if m.asked >= 0 && !e.waits(*m) && (!any || e.now_ms < next) {
 				next = e.now_ms
 				any = true
 			}
@@ -856,14 +875,24 @@ pub fn (e &Engine) recv_wait_ms(now_ms f64) int {
 	return if wait < loop_wait_ms { int(wait) } else { loop_wait_ms }
 }
 
+// sends_on is the send a simulation loop hands serve_pass and end_connections: a frame onto `bus`,
+// true once the bus took it. A loop builds it once, since a closure is an allocation.
+pub fn sends_on(mut bus transport.Bus) fn (f transport.CanFrame) bool {
+	return fn [mut bus] (f transport.CanFrame) bool {
+		bus.send(f) or { return false }
+		return true
+	}
+}
+
 // serve_pass is one turn of the simulation loop of project row `row`, started at `t0_ns`
-// (time.sys_mono_now): the injected faults, what is due sent, then a receive bounded by the next
-// due message, answering the request it brings — the one body the GUI's and the headless
-// runner's loops run each pass.
-pub fn serve_pass(mut e Engine, mut bus transport.Bus, t0_ns u64, iface string, row int, chan_name string) {
-	// re-stamped every pass, so a fault a script injects mid-run takes effect on the next frame
+// (time.sys_mono_now): the injected faults, what is due sent through `send` (sends_on(bus)), then
+// a receive on `bus` bounded by the next due message, answering the request it brings — the one
+// body the GUI's and the headless runner's loops run each pass.
+pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanFrame) bool, t0_ns u64, iface string, row int, chan_name string) {
+	// the tables stamped where they changed, so a fault a script injects mid-run takes effect on
+	// the next frame
 	apply_injected(iface, mut e)
-	transmit(mut e, mut bus, since_ms(t0_ns), iface, row, chan_name)
+	transmit(mut e, send, since_ms(t0_ns), iface, row, chan_name)
 	if frame := bus.recv(e.recv_wait_ms(since_ms(t0_ns))) {
 		for resp in e.on_frame(frame) {
 			bus.send(resp) or {}
@@ -879,9 +908,15 @@ pub fn serve_pass(mut e Engine, mut bus transport.Bus, t0_ns u64, iface string, 
 // queued, or a message neither one frame nor the transport protocol carries, which is said once
 // (take_notes).
 fn (mut e Engine) emit(f transport.CanFrame, msg candb.Message, send fn (f transport.CanFrame) bool, last LastSent) bool {
+	if !msg.j1939 {
+		return send(f) // goes alone, whatever the wire's format
+	}
 	out := transport.framed_for_wire(e.iface, transport.CanFrame{ ...f, row: e.row })
 	if j1939.needs_connection(f, msg.j1939, out.fd) {
 		return e.connect(f, msg, send)
+	}
+	if j1939.goes_alone(f, msg.j1939, out.fd) {
+		return send(f) // no array built for the frame that goes out as itself
 	}
 	frames := j1939.message_frames(f, msg.j1939, out.fd) or {
 		e.say_once('${msg.name}/${msg.id}', '${msg.name} is never sent: ${err.msg()}')
@@ -1120,16 +1155,13 @@ fn (e &Engine) j1939_addresses() []u8 {
 	return out
 }
 
-// transmit sends what is due on `bus` from the engine of project row `row` and publishes what a
-// described server's live DIDs read, each pass of serve_pass.
-pub fn transmit(mut e Engine, mut bus transport.Bus, now_ms f64, iface string, row int, chan_name string) {
+// transmit sends what is due through `send` from the engine of project row `row` and publishes
+// what a described server's live DIDs read, each pass of serve_pass.
+pub fn transmit(mut e Engine, send fn (f transport.CanFrame) bool, now_ms f64, iface string, row int, chan_name string) {
 	e.iface = iface
 	e.row = chan_name
 	apply_nm_requests(iface, row, mut e)
-	e.step(now_ms, fn [mut bus] (f transport.CanFrame) bool {
-		bus.send(f) or { return false }
-		return true
-	})
+	e.step(now_ms, send)
 	publish_live(iface, chan_name, e)
 }
 

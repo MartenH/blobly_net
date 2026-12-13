@@ -203,6 +203,7 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 	mut carry := sim.Carry{}
 	mut local_gen := u64(0) // rebuild when a.sim_gen changes (ECU enable/disable)
 	mut built := false
+	send := sim.sends_on(mut bus)
 	t0 := time.sys_mono_now()
 	for a.running {
 		// A CHANNEL THAT HAS LEFT THE RUN takes its simulation with it. rx_loop disables a
@@ -229,10 +230,7 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 			// switched off, seconds late, and a queue allowed to fill drops frames for everyone
 			// sharing the wire. Read and discard. recv's own 5 ms timeout paces an idle bus, so
 			// the drain ends on the first empty read and the sleep only bounds the retry rate.
-			engine.end_connections(fn [mut bus] (f transport.CanFrame) bool {
-				bus.send(f) or { return false }
-				return true
-			})
+			engine.end_connections(send)
 			for _ in 0 .. 1024 {
 				bus.recv(5) or { break }
 			}
@@ -266,15 +264,12 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 		// serve_pass applies ONE fault source, the module's table — Lua's sim.fault() writes it too.
 		// The panel used to write a map on App that only the panel read, so a script launched
 		// from the Script panel reported success and changed nothing on the bus.
-		sim.serve_pass(mut engine, mut bus, t0, sc.iface, sc.proj_idx, sc.pch.name)
+		sim.serve_pass(mut engine, mut bus, send, t0, sc.iface, sc.proj_idx, sc.pch.name)
 		for note in engine.take_notes() {
 			notify_gen(app, gen, '${sc.pch.name}: simulation: ${note}')
 		}
 	}
-	engine.end_connections(fn [mut bus] (f transport.CanFrame) bool {
-		bus.send(f) or { return false }
-		return true
-	})
+	engine.end_connections(send)
 	bus.close()
 }
 

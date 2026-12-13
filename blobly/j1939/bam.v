@@ -29,7 +29,7 @@ pub fn message_frames(f transport.CanFrame, declared bool, fd bool) ![]transport
 
 // goes_alone is whether a message's frame `f` goes out as itself: not declared J1939, going out
 // CAN-FD, or short enough for one classic frame.
-fn goes_alone(f transport.CanFrame, declared bool, fd bool) bool {
+pub fn goes_alone(f transport.CanFrame, declared bool, fd bool) bool {
 	return !declared || fd || f.data.len < tp_min_size
 }
 

@@ -154,11 +154,11 @@ fn test_timed_fault_ages_on_the_shared_table() {
 
 	t.age_to(1000) // establishes the clock
 	t.age_to(1040)
-	t.apply_to('inproc:B', mut e)
+	t.apply_to('inproc:B', mut e, false)
 	assert e.ecus[0].messages[0].fault.kind == .drop, 'still in force after 40ms'
 
 	t.age_to(1120) // past its 100ms lifetime
-	t.apply_to('inproc:B', mut e)
+	t.apply_to('inproc:B', mut e, false)
 	assert e.ecus[0].messages[0].fault.kind == .none_, 'must have expired'
 	assert t.get(fault_key('inproc:B', 'ECU', 'Msg')).kind == .none_, 'and be gone from the table'
 
@@ -528,4 +528,49 @@ fn test_a_clear_restarts_the_clock() {
 	assert t.get('k').active()
 	t.age_to(60_600)
 	assert !t.get('k').active()
+}
+
+// A table is stamped onto an engine only when it changed since the engine's last stamp, or the
+// engine's nodes did; an untouched pass leaves what the engine holds alone.
+fn test_a_table_is_stamped_only_when_it_changed() {
+	mut t := FaultTable{}
+	mut e := Engine{
+		ecus: [SimEcu{
+			name:     'ECU'
+			messages: [SimMessage{ msg: faulted_msg(), period_ms: 10 }]
+		}]
+	}
+	e.ecus[0].messages[0].msg.name = 'Msg'
+	key := fault_key('inproc:B', 'ECU', 'Msg')
+	t.apply_to('inproc:B', mut e, false)
+	t.set(key, Fault{ kind: .drop })
+	t.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].fault.kind == .drop
+	// nothing changed: what the engine holds is not stamped anew
+	e.ecus[0].messages[0].fault = Fault{}
+	t.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].fault.kind == .none_
+	t.apply_to('inproc:B', mut e, true)
+	assert e.ecus[0].messages[0].fault.kind == .drop
+	// a fault that expires is a change
+	t.set(key, Fault{ kind: .drop, remaining_ms: 10 })
+	t.apply_to('inproc:B', mut e, false)
+	t.age_to(1000)
+	t.age_to(1020)
+	t.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].fault.kind == .none_
+	// cleared too
+	t.set(key, Fault{ kind: .bad_crc })
+	t.apply_to('inproc:B', mut e, false)
+	t.clear()
+	t.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].fault.kind == .none_
+	// a value set or let go
+	mut v := ValueTable{}
+	v.put(key, 'S', 1)
+	v.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].set.len == 1
+	v.drop(key, '')
+	v.apply_to('inproc:B', mut e, false)
+	assert e.ecus[0].messages[0].set.len == 0
 }
