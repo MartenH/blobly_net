@@ -8,7 +8,8 @@ const inproc_queue_first = 16
 // InprocQueue is one in-process subscriber's frames in arrival order: a ring that doubles as
 // frames back up, to inproc_queue_cap, so a subscriber that keeps up holds a few slots and not
 // the most a burst may need (8192 frames, 1.1 MB, on every handle). It keeps its largest size,
-// since a burst that came once comes again, and growing is its only allocation.
+// since a burst that came once comes again, and growing is its only allocation — made by the
+// sender, under the hub's locks, once per size.
 struct InprocQueue {
 mut:
 	mu     &sync.Mutex = sync.new_mutex()

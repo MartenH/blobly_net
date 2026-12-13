@@ -85,6 +85,13 @@ fn test_a_receive_that_waits_allocates_nothing_per_frame() {
 	rx.recv(0) or {}
 	n := 200
 	f := alloc_frame()
+	// a backlog first, so rx's queue has grown past what a stalled receive leaves
+	for _ in 0 .. n {
+		tx.send(f)!
+	}
+	for _ in 0 .. n {
+		rx.recv(50)!
+	}
 	t := spawn fn [mut tx, f, n] () {
 		time.sleep(20 * time.millisecond)
 		for _ in 0 .. n {

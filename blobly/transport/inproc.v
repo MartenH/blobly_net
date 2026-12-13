@@ -56,9 +56,6 @@ mut:
 	// Frames a sender dropped because THIS subscriber's queue was full -- the in-process bus's
 	// only loss, counted on the sender's thread and read on the subscriber's (#213).
 	dropped u64
-	// what recv pops into: the pinned V moves a local that a `mut` argument writes into onto the
-	// heap, one allocation per frame (docs/known_issues.md)
-	rx CanFrame
 }
 
 // open_inproc_sender is a handle on the named bus that sends and never receives: not one of the
@@ -139,9 +136,10 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 	f.hw_ns = 0
 	f.hw_domain = ''
 	f.placed_ns = 0
-	// UNDER the registry's read lock, and through try_push: a non-blocking push either lands
-	// the frame or reports the queue full, so nothing here waits on a subscriber while holding
-	// the lock — which is what lets the fan-out skip the target list a send used to build first. That
+	// UNDER the registry's read lock, and through a push that either lands the frame or reports
+	// the queue full, taking the subscriber's queue lock only for a slot's copy (or the ring's
+	// growth, once per size), so nothing here waits for a subscriber to read while holding the
+	// lock — which is what lets the fan-out skip the target list a send used to build first. That
 	// list, and the `select` per target it was walked with (V builds its case arrays per
 	// statement), were ~1.2 KB of garbage per frame, on the thread whose collections are the
 	// replay stutter (#299's follow-up). Same outcome per subscriber: delivered, or dropped and
@@ -192,11 +190,12 @@ pub fn (mut b InprocBus) recv(timeout_ms int) !CanFrame {
 		return carrier_gone('inproc:${b.name}: opened for sending only')
 	}
 	deadline := time.sys_mono_now() + u64(timeout_ms) * u64(time.millisecond)
+	mut f := CanFrame{}
 	for {
-		match b.queue.pop(mut b.rx) {
+		match b.queue.pop(mut f) {
 			.got {
 				b.ready.try_wait()
-				return b.rx
+				return f
 			}
 			.closed {
 				return carrier_gone(inproc_closed)
