@@ -41,6 +41,26 @@ fn test_an_announcing_node_sends_its_pdu_on_the_cycle() {
 	assert nm_frames_at(mut e, 850).len == 1
 }
 
+// A database message on the announced frame that states a cycle of its own is not sent besides
+// the announcement, and is not what the loop waits for: the announcement's next cycle is.
+fn test_a_cyclic_message_on_the_announced_frame_does_not_keep_the_loop_awake() {
+	mut e := nm_engine()
+	e.ecus[0].messages = [
+		SimMessage{
+			msg:       candb.Message{
+				name: 'NM_Body'
+				id:   0x511
+				dlc:  8
+			}
+			period_ms: 100
+		},
+	]
+	assert nm_frames_at(mut e, 0).len == 1
+	assert nm_frames_at(mut e, 150).len == 0
+	assert e.next_due_ms()? == 200
+	assert e.recv_wait_ms(150) > 0
+}
+
 // the announcement goes out as the database's message of that frame would: classic where the
 // file says so, whatever the row
 fn test_an_announcement_takes_the_format_its_message_declares() {
