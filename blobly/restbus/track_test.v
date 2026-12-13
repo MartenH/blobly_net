@@ -624,7 +624,9 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 		assert whole.frames.map(it.data.len).sorted() == [8, 8, 20, 20]
 	}
 	// single frames at two priorities are two identities, the track holding the one with the
-	// most frames; the transfers are that one's too, though they were filed with the other
+	// most frames; the transfers are that one's too, though they were filed with the other.
+	// Hours, sent on the database's cycle, came the same way with a transfer longer than the
+	// database gives it: counted
 	dir := os.join_path(os.vtmp_dir(), 'restbus_track_prio2_${os.getpid()}')
 	os.rmdir_all(dir) or {}
 	os.mkdir_all(dir)!
@@ -643,6 +645,23 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 	for at in [0.8, 1.3, 1.6] {
 		es << at_s(at, single)
 	}
+	es << at_s(2.0, transport.CanFrame{
+		...single
+		id: 0x18FEE521
+	})
+	for k, f in j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFEE5, 0xFF, 0x21)
+		extended: true
+		data:     []u8{len: 24}
+	})! {
+		es << at_s(2.1 + 0.01 * k, f)
+	}
+	for at in [2.3, 2.5, 2.7] {
+		es << at_s(at, transport.CanFrame{
+			...single
+			id: 0x0CFEE521
+		})
+	}
 	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
 	r := cover_file(os.join_path(dir, 'haul.log'), Options{
 		under_test: ['SUT']
@@ -652,6 +671,7 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 	b := r.buses[0]
 	assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true}]
 	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false}]
+	assert b.learnt.misfits == 1
 	whole, _ := b.track.rejoined(db)
 	assert whole.frames.map(it.data.len) == [20, 8, 8, 8]
 }

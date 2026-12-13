@@ -154,14 +154,15 @@ fn (mut t Track) held_in(data []u8) {
 }
 
 // transfers_under is how many whole transfers came under track `t`'s identity whatever its
-// priority: they are filed in one track (Meter.groups), which single frames of another priority
-// are not.
-fn (m &Meter) transfers_under(t Track) int {
+// priority, and how many of them were misfits: they are filed in one track (Meter.groups), which
+// single frames of another priority are not. What learnt asks of a message's transfers it asks
+// here.
+fn (m &Meter) transfers_under(t Track) (int, int) {
 	if !t.s.ext {
-		return 0
+		return 0, 0
 	}
-	i := m.groups[group_key(t.s.id)] or { return 0 }
-	return m.tracks[i].transfers
+	i := m.groups[group_key(t.s.id)] or { return 0, 0 }
+	return m.tracks[i].transfers, m.tracks[i].misfits
 }
 
 // cycle_of is a recorded period as the cycle to send on: the nearest millisecond — or, within a
@@ -226,7 +227,8 @@ pub fn (m &Meter) learnt() Learnt {
 		named[msg.name] = true
 		timing := t.gaps.timing()
 		mut cycle := 0
-		if timing.periodic(span_s) && (t.s.cycle_ms > 0 || t.misfits == 0) {
+		whole, misfit := m.transfers_under(t)
+		if timing.periodic(span_s) && (t.s.cycle_ms > 0 || misfit == 0) {
 			came := cycle_of(timing.period_ms)
 			if t.s.cycle_ms == 0 {
 				cycle = came
@@ -239,10 +241,10 @@ pub fn (m &Meter) learnt() Learnt {
 		by_track := t.s.cycle_ms == 0 && cycle == 0
 		if by_track {
 			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext}
-			if m.transfers_under(t) > 0 {
+			if whole > 0 {
 				carried << Carried{j1939.pgn(t.s.id), u8(t.s.id & 0xFF), msg.id, u64(t.transfers) == t.s.frames}
 			}
-		} else if t.misfits > 0 {
+		} else if misfit > 0 {
 			misfits++
 		}
 		// a window whose counter and checksum never changed is one its sender does not populate:
