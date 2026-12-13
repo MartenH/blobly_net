@@ -761,7 +761,8 @@ fn (app &App) sel_watch(sig string) Watch {
 // define THAT message at its id (`watchrule.Ident.bind`). Until such a row arrives it stays unbound and shows
 // nothing, rather than every wire's rows at once.
 fn (mut app App) bind_selection(rows []TraceRow) {
-	if app.sel_id < 0 || app.sel_wire != '' {
+	// and not before the held rows are in the frame's snapshot (the panel just opened)
+	if app.sel_id < 0 || app.sel_wire != '' || !app.held_taken {
 		return
 	}
 	w := app.sel_watch('')

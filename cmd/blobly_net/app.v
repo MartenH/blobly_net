@@ -27,6 +27,7 @@ import blobly.cyclic
 import blobly.nm
 import rowrule
 import tracecolor
+import cyclerule
 import vgui
 import blobly.uds
 
@@ -67,7 +68,8 @@ mut:
 	// for the rest of the frame without it. GUI thread only. Kept, not cloned, so a frame
 	// allocates nothing to draw the trace (main.v).
 	snap_rows  []TraceRow
-	snap_gheld []GHeld            // gheld, taken with snap_rows when held_wanted
+	snap_gheld []cyclerule.Held[TraceRow] // gheld, taken with snap_rows when held_wanted
+	held_taken bool                          // whether this frame's snapshot took it
 	snap_held  []TraceRow  // its rows, built from it after the snapshot (held_rows)
 	snap_hmeta []HeldMeta // their groups' measurements and verdicts, by TraceRow.held
 	snap_trecs []TRec
@@ -144,7 +146,7 @@ mut:
 	gcount    map[string]u64 // persistent per-group frame totals (survive the ring trim)
 	// What each group kept of its rows that left the ring, so the grouped view still shows a
 	// group whose frames are all older than the ring's (trace_held.v). Cleared with the trace.
-	gheld    []GHeld
+	gheld    []cyclerule.Held[TraceRow]
 	gheld_at map[string]int // each group's place in gheld, by its key
 	gheld_seq map[u64]int   // the place of the group holding each held row, by the row's seq
 	// One control block per RUNNING replay group (key = the group's spawn token, the same

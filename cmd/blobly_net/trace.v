@@ -205,10 +205,10 @@ fn (mut app App) reset_trace_locked() {
 	app.glabels.clear()
 	app.gcount = map[string]u64{}
 	// replaced, not cleared: a cleared array keeps its elements, and with them every payload
-	app.gheld = []GHeld{}
+	app.gheld = []cyclerule.Held[TraceRow]{}
 	app.gheld_at = map[string]int{}
 	app.gheld_seq = map[u64]int{}
-	app.snap_gheld = []GHeld{}
+	app.snap_gheld = []cyclerule.Held[TraceRow]{}
 	app.snap_held = []TraceRow{}
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from

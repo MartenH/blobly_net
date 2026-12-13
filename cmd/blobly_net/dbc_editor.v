@@ -321,10 +321,14 @@ fn (mut app App) dbc_refresh_trace_names() {
 		if nr := app.renamed_row(h.last) {
 			h.last = nr
 		}
-		if h.count > 1 {
-			if nr := app.renamed_row(h.prev) {
-				h.prev = nr
-			}
+		if nr := app.renamed_row(h.prev) {
+			h.prev = nr
+		}
+		if nr := app.renamed_row(h.before) {
+			h.before = nr
+		}
+		if nr := app.renamed_row(h.refused_row) {
+			h.refused_row = nr
 		}
 	}
 	app.mu.unlock()

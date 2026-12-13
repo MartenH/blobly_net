@@ -362,6 +362,18 @@ fn trace_idx_t_cells(r TraceRow) {
 }
 
 // trace_pass: case-insensitive substring match over id / name / ch / dir / data.
+// origin_filter_of is the origin a trace filter selects on its own, '' where it searches the row.
+fn origin_filter_of(filt string) string {
+	return match filt {
+		's', 'sim' {
+			org_tx_sim
+		}
+		else {
+			if filt in [org_tx, org_tx_sim, org_rep, org_rx].map(it.to_lower()) { filt } else { '' }
+		}
+	}
+}
+
 fn trace_pass(r TraceRow, filt string) bool {
 	if filt == '' {
 		return true
@@ -374,14 +386,7 @@ fn trace_pass(r TraceRow, filt string) bool {
 	// simulation. Anything else searches the row as before.
 	// `tx-s` is awkward to type, so `s` and `sim` reach the simulation too; `tx`, `rx` and `rep`
 	// are already short. An alias only ever selects an origin — it never widens the search.
-	origin_filter := match filt {
-		's', 'sim' {
-			org_tx_sim
-		}
-		else {
-			if filt in [org_tx, org_tx_sim, org_rep, org_rx].map(it.to_lower()) { filt } else { '' }
-		}
-	}
+	origin_filter := origin_filter_of(filt)
 
 	if origin_filter != '' {
 		return r.origin.to_lower() == origin_filter.to_lower()
@@ -533,7 +538,7 @@ mut:
 	wire   string // a TP group's wire — in its key, so here
 	count  int
 	// The `cycle (ms)` measurement: the accepted frames it averages over, at most
-	// cyclerule.max_count of them, carried on from the group's held rows (GHeld) — and not
+	// cyclerule.max_count of them, carried on from the group's held rows (cyclerule.Held) — and not
 	// across a silence: cyclerule restarts it at the run boundary (a row's seq against
 	// trace_run_base) and at a gap out of proportion to the cadence, because the ring survives
 	// a Stop and a window spanning the stopped gap read a 10 Hz message at hundreds of ms for a
@@ -550,9 +555,9 @@ mut:
 }
 
 // take adds row `r` to the group, and the bytes it changed to `chg`; where every row of the group
-// is shown (`whole`), a held row brings the group's refusal verdict and cycle measurement with it
-// (`meta`) — under a text filter the held rows are judged and measured as the ring's are, one by
-// one.
+// is shown (`whole`: no filter, or an origin), a held row brings the group's refusal verdict and
+// cycle measurement with it (`meta`) — under a text filter the held rows are judged and measured
+// as the ring's are, one by one.
 fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, whole bool) {
 	if r.held > 0 && whole && meta[r.held - 1].refused {
 		g.refused = true
@@ -708,6 +713,8 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 	// without a Start appends live rows, on the app's clock, behind a recording's rows on the
 	// file's, in the same measurement — so a row also says which clock it is on
 	// (TraceRow.imported). Stamps alone can say neither (codex on #266, four rounds).
+	// whether the filter passes a group's rows all or none — an origin is part of the group key
+	whole := filt == '' || origin_filter_of(filt) != ''
 	// the held rows first: each group's are older than any of its rows in the ring
 	for pass in 0 .. 2 {
 		for r in if pass == 0 { held } else { rows } {
@@ -744,7 +751,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 				}
 				app.gchg << tracecolor.Changes{}
 			}
-			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, filt == '')
+			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, whole)
 		}
 	}
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is
