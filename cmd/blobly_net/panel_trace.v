@@ -555,10 +555,10 @@ mut:
 }
 
 // take adds row `r` to the group, and the bytes it changed to `chg`; where every row of the group
-// is shown (`whole`: no filter, or an origin), a held row brings the group's refusal verdict and
-// cycle measurement with it (`meta`) — under a text filter the held rows are judged and measured
+// is shown (`whole`: no filter, or an origin), a held row brings the group's refusal verdict,
+// cycle measurement (`meta`) and byte changes (`hchg`) with it — under a text filter the held rows are judged and measured
 // as the ring's are, one by one.
-fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, whole bool) {
+fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hchg []tracecolor.Changes, whole bool) {
 	if r.held > 0 && whole && meta[r.held - 1].refused {
 		g.refused = true
 	}
@@ -589,7 +589,11 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, wh
 	} else {
 		cyclerule.step(g.cyc, r.t_ms, new_run)
 	}
-	chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
+	if r.held > 0 && whole {
+		chg = hchg[r.held - 1]
+	} else {
+		chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
+	}
 	g.count++
 	g.last = r
 }
@@ -755,7 +759,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 				}
 				app.gchg << tracecolor.Changes{}
 			}
-			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, whole)
+			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, app.snap_gchg, whole)
 		}
 	}
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is

@@ -1,6 +1,7 @@
 module main
 
 import cyclerule
+import tracecolor
 
 // What each group of the grouped trace keeps of its rows once they leave the ring
 // (cyclerule.Held): the grouped view is built from the ring's rows, which on a busy bus are the
@@ -8,7 +9,8 @@ import cyclerule
 // while one of its frames happened to be in the ring — rows came and went and the rows below
 // them moved.
 
-// HeldMeta is what a held group brings to its rows in the grouped view (TraceRow.held).
+// HeldMeta is what a held group brings to its rows in the grouped view (TraceRow.held), beside
+// its byte changes (App.snap_gchg, at the same place).
 struct HeldMeta {
 	cyc     cyclerule.Window
 	refused bool
@@ -22,6 +24,12 @@ fn (mut app App) retire_locked(r TraceRow) {
 		at = app.gheld.len
 		app.gheld_at[k] = at
 		app.gheld << cyclerule.Held[TraceRow]{}
+		app.gheld_chg << tracecolor.Changes{}
+	}
+	if !r.refused {
+		h := app.gheld[at]
+		fresh := h.n == 0 || h.last.run != r.run || h.last.imported != r.imported
+		app.gheld_chg[at].note(h.last.data, r.data, r.t_ms, fresh)
 	}
 	if gone := app.gheld[at].retire(r) {
 		app.gheld_seq.delete(gone)
@@ -52,9 +60,11 @@ fn (app &App) held_wanted() bool {
 // thread keeps, shallow like the ring's. Caller holds app.mu.
 fn (mut app App) snap_held_locked() {
 	app.snap_gheld.clear()
+	app.snap_gchg.clear()
 	app.held_taken = app.held_wanted()
 	if app.held_taken {
 		app.snap_gheld << app.gheld
+		app.snap_gchg << app.gheld_chg
 	}
 }
 

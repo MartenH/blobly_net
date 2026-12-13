@@ -12,6 +12,7 @@ import blobly.j1939
 import blobly.nm
 import blobly.lindb
 import vgui
+import tracecolor
 
 struct TraceRow {
 	t_ms f64
@@ -209,6 +210,8 @@ fn (mut app App) reset_trace_locked() {
 	app.gheld_at = map[string]int{}
 	app.gheld_seq = map[u64]int{}
 	app.snap_gheld = []cyclerule.Held[TraceRow]{}
+	app.gheld_chg = []tracecolor.Changes{}
+	app.snap_gchg = []tracecolor.Changes{}
 	app.snap_held = []TraceRow{}
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from
