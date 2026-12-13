@@ -278,12 +278,11 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			what << counted(l.windows, 'protected window its sender does not populate',
 				'protected windows their senders do not populate')
 		}
-		tracks := l.tracked.len > 0 || l.carried.len > 0
+		tracks := l.tracked.len > 0
 		if tracks {
 			// a message that came both ways is one that came on no cycle
-			single := l.tracked.filter(it.as_ext).map(it.as_id)
-			only := l.carried.filter(it.as_id !in single).len
-			what << tracked_words(l.tracked.len, only, b.track.frames.len, track_file(file),
+			only := l.carried.filter(it.only).len
+			what << tracked_words(l.tracked.len - only, only, b.track.frames.len, track_file(file),
 				rep.tracks_s)
 		}
 		mut line := '${row.name}: learned from recorded bus ${b.bus} (${b.span_s:.1f} s, ${b.frames} frames): '
@@ -315,8 +314,8 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			line += '${what.join(', ')}, in ${file}'
 		}
 		notes << line
-		if l.left > 0 {
-			notes << '${row.name}: ${counted(l.left, 'recorded transfer', 'recorded transfers')} left out: of a message sent on a cycle, or from another address than its track holds'
+		if l.misfits > 0 {
+			notes << '${row.name}: ${counted(l.misfits, 'message', 'messages')} came as transfers of another length, or to another address, than the database gives: sent as the database says'
 		}
 		rest := read.filter(it.bus != b.bus).map(it.bus)
 		if rest.len > 0 {

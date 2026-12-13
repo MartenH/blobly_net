@@ -164,11 +164,15 @@ mut:
 	v      sim.Verifier
 	fields []Fields // by window
 	// a learning meter's, for a message another node sends: the message, which of its signals
-	// are followed (follows) and the values each held
-	learns bool
-	msg    candb.Message
-	follow []bool
-	held   []Held
+	// are followed (follows) and the values each held; how many of its occurrences were whole
+	// transfers (Meter.occurred), and how many of those the database's message would not go out
+	// as (misfits)
+	learns    bool
+	msg       candb.Message
+	follow    []bool
+	held      []Held
+	transfers int
+	misfits   int
 }
 
 fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
@@ -221,7 +225,9 @@ mut:
 	tracks    []Track
 	recorded  map[u64]bool // the database's messages the recording shows
 	joiner    j1939.Reassembler // a learning meter's: the transfers it holds whole
-	whole     []Whole      // the other nodes' messages those carried
+	// a learning meter's: a 29-bit identity whatever its priority (group_key) -> the track its
+	// transfers are filed in
+	groups    map[u32]int
 	frames    u64
 	remote    u64
 	transfers u64
@@ -252,6 +258,12 @@ fn meter_of(db candb.Database, under_test []string, learn bool) Meter {
 
 fn wire_key(id u32, ext bool) u64 {
 	return (u64(id) << 1) | u64(if ext { 1 } else { 0 })
+}
+
+// group_key is a 29-bit identity whatever its priority: a transfer's frames carry the transport
+// protocol's priority, not its message's.
+fn group_key(id u32) u32 {
+	return id & 0x03FF_FFFF
 }
 
 // is_transport is whether a 29-bit id is the J1939 transport protocol's own (TP.CM, TP.DT), from
@@ -291,13 +303,13 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 			}
 		}
 		// a learning meter rejoins the transfers — the receiver's frames too, which keep a
-		// connection open — and counts another node's once it is whole: at its last packet,
-		// which took its announcement's decision
+		// connection open — and another node's is an occurrence of its message once it is
+		// whole: at its last packet, which took its announcement's decision
 		if m.learn {
 			for a in m.joiner.feed(f, t_s * 1000.0).done {
 				if dec.tp && owner_of(dec.verdict) == .others {
 					if msg := m.message_at(a.pgn, a.sa) {
-						m.saw_whole(wire_key(msg.id, msg.ext), a.pgn, a.sa)
+						m.occurred(msg, a, dec, t_s)
 					}
 				}
 			}
@@ -307,50 +319,68 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 	k := wire_key(f.id, f.extended)
 	mut i := m.index[k] or { -1 }
 	if i < 0 {
-		i = m.tracks.len
-		opened := m.track_of(f, dec)
-		m.tracks << opened
+		i = m.beside_transfers(f, dec)
+		if i < 0 {
+			i = m.tracks.len
+			opened := m.track_of(f, dec)
+			m.tracks << opened
+			if m.learn && f.extended && group_key(f.id) !in m.groups {
+				m.groups[group_key(f.id)] = i
+			}
+		}
 		m.index[k] = i
 	}
 	m.tracks[i].saw(f, t_s)
 }
 
-// Whole is a message of the database's that `n` whole transfers of the group `pgn` from the
-// source address `sa` carried.
-struct Whole {
-	key u64 // the message's identity in the database
-	pgn u32
-	sa  u8
-mut:
-	n int
+// beside_transfers is the track a wire identity's first frame joins where only whole transfers
+// of its message came before it (occurred): that track, now under the frame's identity. -1 for
+// none.
+fn (mut m Meter) beside_transfers(f transport.CanFrame, dec player.Decision) int {
+	if !m.learn || !f.extended {
+		return -1
+	}
+	i := m.groups[group_key(f.id)] or { return -1 }
+	if u64(m.tracks[i].transfers) != m.tracks[i].s.frames {
+		return -1
+	}
+	m.tracks[i].s.id = f.id
+	m.tracks[i].s.by_pgn = dec.by_pgn
+	return i
 }
 
-// saw_whole counts one more whole transfer of the database's message at `key`.
-fn (mut m Meter) saw_whole(key u64, pgn u32, sa u8) {
-	for mut w in m.whole {
-		if w.key == key && w.pgn == pgn && w.sa == sa {
-			w.n++
-			return
-		}
+// occurred takes the whole transfer `a` of another node's message `msg`, ended at `t_s`, as an
+// occurrence of the message: a frame under the id one frame of the group from that address to
+// that one would carry, in the track of that identity's single frames whatever their priority
+// (a new one at the message's priority where none came before). A transfer the database's
+// message would not go out as — of another length, or for a PDU1 group to another address than
+// its id's — is a misfit.
+fn (mut m Meter) occurred(msg candb.Message, a j1939.Assembled, dec player.Decision, t_s f64) {
+	f := transport.CanFrame{
+		id:       j1939.compose(j1939.decompose(msg.id).priority, a.pgn, a.da, a.sa)
+		extended: true
+		data:     a.data
 	}
-	m.whole << Whole{
-		key: key
-		pgn: pgn
-		sa:  sa
-		n:   1
+	g := group_key(f.id)
+	mut i := m.groups[g] or { -1 }
+	if i < 0 {
+		i = m.tracks.len
+		m.tracks << m.track_as(Track{
+			s: Stream{
+				id:      f.id
+				ext:     true
+				owner:   .others
+				senders: dec.senders
+				by_pgn:  dec.by_pgn
+			}
+		}, msg)
+		m.groups[g] = i
 	}
-}
-
-// most_whole is the source address that sent the most whole transfers of the database's
-// message at `key` (n 0: none came whole).
-fn (m &Meter) most_whole(key u64) Whole {
-	mut most := Whole{}
-	for w in m.whole {
-		if w.key == key && w.n > most.n {
-			most = w
-		}
+	m.tracks[i].transfers++
+	if a.data.len != msg.payload_len() || j1939.sent_to(msg.id, a.da) != msg.id {
+		m.tracks[i].misfits++
 	}
-	return most
+	m.tracks[i].saw(f, t_s)
 }
 
 // message_of is the database's message a frame was attributed through: the one at its id, else
@@ -378,7 +408,7 @@ fn (m &Meter) message_at(pgn u32, sa u8) ?candb.Message {
 
 // track_of opens the track of a wire identity at its first frame.
 fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
-	mut t := Track{
+	t := Track{
 		s: Stream{
 			id:      f.id
 			ext:     f.extended
@@ -388,6 +418,12 @@ fn (mut m Meter) track_of(f transport.CanFrame, dec player.Decision) Track {
 		}
 	}
 	msg := m.message_of(f, dec) or { return t }
+	return m.track_as(t, msg)
+}
+
+// track_as is the opened track `opened` as one of the database's message `msg`.
+fn (mut m Meter) track_as(opened Track, msg candb.Message) Track {
+	mut t := opened
 	m.recorded[wire_key(msg.id, msg.ext)] = true
 	if m.learn && t.s.owner == .others {
 		t.learns = true
