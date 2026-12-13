@@ -623,6 +623,37 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 		assert broken == 0
 		assert whole.frames.map(it.data.len).sorted() == [8, 8, 20, 20]
 	}
+	// single frames at two priorities are two identities, the track holding the one with the
+	// most frames; the transfers are that one's too, though they were filed with the other
+	dir := os.join_path(os.vtmp_dir(), 'restbus_track_prio2_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	mut es := [
+		at_s(0.1, transport.CanFrame{
+			...single
+			id: 0x18FECA21
+		}),
+	]
+	for k, f in faults {
+		es << at_s(0.5 + 0.01 * k, f)
+	}
+	for at in [0.8, 1.3, 1.6] {
+		es << at_s(at, single)
+	}
+	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
+	r := cover_file(os.join_path(dir, 'haul.log'), Options{
+		under_test: ['SUT']
+		sources:    [Source{'truck', db}]
+		learn:      true
+	})!
+	b := r.buses[0]
+	assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true}]
+	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false}]
+	whole, _ := b.track.rejoined(db)
+	assert whole.frames.map(it.data.len) == [20, 8, 8, 8]
 }
 
 // The simulation sends a message from the database. One that came as transfers the database's
