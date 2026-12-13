@@ -171,13 +171,16 @@ fn test_a_long_message_is_answered_as_its_transfer() {
 }
 
 // Two long groups one node asks for go one connection after the other: the second answer waits
-// until the first connection, which nobody answers here, has ended at its wait.
+// until the first connection, which nobody answers here, has ended at its wait. A group of one
+// frame asked for meanwhile is answered at once.
 fn test_an_answer_waits_for_the_connection_to_its_requester() {
 	db := candb.parse_dbc('BU_: Body
 BO_ 2565799969 CfgA: 16 Body
  SG_ A : 0|8@1+ (1,0) [0|255] "" X
 BO_ 2563768353 CfgB: 16 Body
  SG_ B : 0|8@1+ (1,0) [0|255] "" X
+BO_ 2563833889 CfgC: 8 Body
+ SG_ C : 0|8@1+ (1,0) [0|255] "" X
 BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
 BA_DEF_DEF_ "VFrameFormat" "J1939PG";
 ')!
@@ -187,17 +190,22 @@ BA_DEF_DEF_ "VFrameFormat" "J1939PG";
 	e.on_frame(request(0xEF00, 0x21, 0xF9))
 	e.on_frame(request(0xD000, 0x21, 0xF9))
 	mut rts := []string{}
+	mut short := []string{}
 	for ms := 5; ms <= 1500; ms += 5 {
 		for f in e.due_frames(f64(ms)) {
 			if j1939.pgn(f.id) == j1939.pgn_tp_cm && f.data[0] == j1939.cm_rts {
 				rts << '${ms} ${f.data[6]:02x}'
+			} else if f.id == 0x18D1F921 {
+				short << '${ms}'
 			}
 		}
 		if ms == 10 {
 			// the answer that waits does not keep the loop awake
 			assert e.next_due_ms() or { -1 } != 10.0
+			e.on_frame(request(0xD100, 0x21, 0xF9))
 		}
 	}
+	assert short == ['15']
 	assert rts.len == 2 && rts[0] == '5 ef' && rts[1].ends_with(' d0'), rts.str()
 	assert rts[1].int() > 1250
 	e.end_connections(fn (f transport.CanFrame) bool {

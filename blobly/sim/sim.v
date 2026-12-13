@@ -658,11 +658,26 @@ fn (mut e Engine) record_sent(last LastSent) {
 	}
 }
 
-// waits is whether the answer a Request is owed stays owed for now: a PDU1 group to one node
-// while a connection from its address to that node is going on, since connect opens no second.
+// waits is whether the answer a Request is owed stays owed for now: one that goes out as an
+// RTS/CTS connection (emit's rule) while a connection from its address to the node that asked
+// is going on, since connect opens no second.
 fn (e &Engine) waits(m SimMessage) bool {
-	return m.asked != int(j1939.addr_global) && j1939.decompose(m.msg.id).pdu1()
-		&& e.conns.any(it.sa == u8(m.msg.id & 0xFF) && it.da == u8(m.asked))
+	if m.asked == int(j1939.addr_global)
+		|| !e.conns.any(it.sa == u8(m.msg.id & 0xFF) && it.da == u8(m.asked)) {
+		return false
+	}
+	f := transport.CanFrame{
+		id:       j1939.sent_to(m.msg.id, u8(m.asked))
+		extended: m.msg.ext
+		data:     []u8{len: if m.msg.by_track && m.rec.len > 0 {
+			m.rec.len
+		} else {
+			m.msg.payload_len()
+		}}
+		row:      e.row
+	}
+	out := transport.framed_for_wire(e.iface, project.declared_format(m.msg).stamp(f) or { f })
+	return j1939.needs_connection(f, m.msg.j1939, out.fd)
 }
 
 // answer sends the message once more, as a J1939 Request asked (Engine.requested): a PDU1 group
