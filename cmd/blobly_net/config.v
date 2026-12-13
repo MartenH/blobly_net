@@ -1594,6 +1594,16 @@ fn (mut app App) apply_edits() {
 }
 
 // save_as sets the path (from the browser) and saves.
+// project_file_named is `path` as a project file's: `.blobnet` added where it carries none of a
+// project's extensions, in any case.
+fn project_file_named(path string) string {
+	low := path.to_lower()
+	if low.ends_with('.blobnet') || low.ends_with('.yml') || low.ends_with('.yaml') {
+		return path
+	}
+	return path + '.blobnet'
+}
+
 fn (mut app App) save_as(path string) {
 	// BEFORE the path moves. The centralised guard in save_project refuses the write, but by
 	// then proj_path already names the new destination — so the next File render sees a cache
@@ -1619,10 +1629,7 @@ fn (mut app App) save_as(path string) {
 		app.show_config = true
 		return
 	}
-	mut p := path
-	if !p.ends_with('.blobnet') && !p.ends_with('.yml') && !p.ends_with('.yaml') {
-		p += '.blobnet'
-	}
+	p := project_file_named(path)
 	// Save As routes through save_project's #80 comment guard like any Save: if the destination
 	// carries comments it warns (keyed on that path + model) and a repeated Save As confirms. The
 	// guard biases to warn — an over-warn here costs one extra confirmation, which is why Save As is

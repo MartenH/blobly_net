@@ -15,7 +15,7 @@ import blobly.player
 // already drifted to the colon-less prefix (matching a hypothetical 'replaysrc2' target the
 // confirm dispatch would not).
 fn is_recording_target(t string) bool {
-	return t == 'recording' || t.starts_with('replaysrc:')
+	return t == 'recording' || t == 'restbus_rec' || t.starts_with('replaysrc:')
 }
 
 // open_browser opens the file browser for a target action:
@@ -26,12 +26,14 @@ fn is_recording_target(t string) bool {
 //   'script'        — the Script panel's .lua (#270)
 //   'arxml_import'  — Import system from ARXML (.arxml, .arxmodel.toml, .e3proj; arxml_import.v)
 //   'restbus_db'    — a database for the New rest bus dialog (restbus_new.v)
+//   'restbus_rec'   — the recording its buses learn from (.log, .mf4)
+//   'restbus_save'  — where its project goes when it learns from one (.blobnet, filename input)
 fn (mut app App) open_browser(target string) {
 	app.fb_target = target
-	app.fb_save = target == 'saveas'
+	app.fb_save = target in ['saveas', 'restbus_save']
 	app.fb_ext = if target == 'open' {
 		['.blobnet', '.yml', '.yaml', '.e3proj']
-	} else if target == 'saveas' {
+	} else if target in ['saveas', 'restbus_save'] {
 		['.blobnet', '.yml', '.yaml']
 	} else if target == 'arxml_import' {
 		['.arxml', '.arxmodel.toml', '.e3proj']
@@ -57,6 +59,8 @@ fn (mut app App) open_browser(target string) {
 		app.recordings_dir()
 	} else if target == 'script' {
 		app.script_dir()
+	} else if target.starts_with('restbus_') && app.restbus_new.dir() != '' {
+		app.restbus_new.dir()
 	} else if app.proj_path != '' {
 		os.dir(app.proj_path)
 	} else {
@@ -66,7 +70,13 @@ fn (mut app App) open_browser(target string) {
 		dir = '.'
 	}
 	app.fb_enter(os.abs_path(dir))
-	initname := if app.fb_save && app.proj_path != '' { os.file_name(app.proj_path) } else { '' }
+	initname := if target == 'restbus_save' {
+		app.restbus_new.file_name() // never the open project's
+	} else if app.fb_save && app.proj_path != '' {
+		os.file_name(app.proj_path)
+	} else {
+		''
+	}
 	app.fb_name_buf = mkbuf(initname, 128)
 	app.fb_open = true
 }
@@ -194,6 +204,10 @@ fn (mut app App) browser_confirm(path string) {
 		app.open_arxml_import(path)
 	} else if t == 'restbus_db' {
 		app.restbus_add_db(path)
+	} else if t == 'restbus_rec' {
+		app.restbus_new.rec = path
+	} else if t == 'restbus_save' {
+		app.restbus_create_at(path)
 	} else if t.starts_with('dbc:') {
 		app.add_dbc(t['dbc:'.len..].int(), path)
 	} else if t.starts_with('manifest:') {
@@ -234,6 +248,10 @@ fn draw_filebrowser(mut app App) {
 		'Import ARXML'
 	} else if app.fb_target == 'restbus_db' {
 		'Add Database'
+	} else if app.fb_target == 'restbus_rec' {
+		'Recording of the Network'
+	} else if app.fb_target == 'restbus_save' {
+		'Save Rest Bus As'
 	} else if app.fb_target == 'system' {
 		'Open system.toml'
 	} else if app.fb_target == 'recording' {

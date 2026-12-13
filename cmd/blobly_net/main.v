@@ -353,6 +353,8 @@ fn main() {
 	}
 	// Open New rest bus on databases (`;` between them) with BLOBLY_NEW_RESTBUS_ECU ticked under
 	// test, and (BLOBLY_NEW_RESTBUS_GO) press Create — for the screenshot harness, as above.
+	// BLOBLY_NEW_RESTBUS_REC names a recording the buses learn from, and Create then writes the
+	// project to BLOBLY_NEW_RESTBUS_OUT (replacing what is there) and opens it.
 	if dbs := os.getenv_opt('BLOBLY_NEW_RESTBUS') {
 		app.open_restbus_new()
 		for db in dbs.split(';').filter(it != '') {
@@ -361,9 +363,15 @@ fn main() {
 		for e in os.getenv('BLOBLY_NEW_RESTBUS_ECU').split(',').filter(it != '') {
 			app.restbus_new.sut[e] = true
 		}
+		app.restbus_new.rec = os.getenv('BLOBLY_NEW_RESTBUS_REC')
 		if os.getenv('BLOBLY_NEW_RESTBUS_GO') != '' {
 			app.restbus_preview() // Create makes what the dialog shows
-			if app.restbus_new_confirm() {
+			if app.restbus_new.rec != '' {
+				if out := os.getenv_opt('BLOBLY_NEW_RESTBUS_OUT') {
+					app.restbus_new.replace = true
+					app.restbus_create_at(out)
+				}
+			} else if app.restbus_new_confirm() {
 				app.restbus_new = RestbusNewUi{}
 			}
 		}
