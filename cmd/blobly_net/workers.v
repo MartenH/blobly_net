@@ -259,7 +259,8 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 			}
 			engine.attach_announcements(anns)
 			// before the carried state: where each tracked message stood in its occurrences
-			engine.attach_track(sc.pch.track)
+			track, _ := sc.pch.track.rejoined(sc.db) // a transfer in it as its message
+			engine.attach_track(track)
 			engine.restore_state(carry)
 		}
 		// serve_pass applies ONE fault source, the module's table — Lua's sim.fault() writes it too.

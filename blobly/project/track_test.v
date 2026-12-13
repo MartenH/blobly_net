@@ -105,3 +105,69 @@ fn test_a_row_reads_its_track_beside_its_learned_file() {
 		'lost: learned: the track holds no occurrence of DoorEvent',
 	]
 }
+
+// A J1939 database: Faults is 20 bytes to every node, on no cycle.
+const haul_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566844672 Status: 8 Truck
+ SG_ Wide : 0|16@1+ (1,0) [0|65535] "" SUT
+BO_ 2566834688 Faults: 20 Truck
+ SG_ Lamp : 0|8@1+ (1,0) [0|255] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+'
+
+// A transfer of Faults from 0x00 with a Status frame inside it, one of a group the database
+// does not define, one whose second packet is missing, and a packet of no transfer.
+const haul_log = '(0.100000) t 1CECFF00#20140003FFCAFE00
+(0.150000) t 1CEBFF00#0140414243444546
+(0.160000) t 18FEF100#0700000000000000
+(0.200000) t 1CEBFF00#024748494A4B4C4D
+(0.250000) t 1CEBFF00#034E4F50515253FF
+(0.500000) t 1CECFF00#20090002FF11FF00
+(0.500000) t 1CEBFF00#0101020304050607
+(0.500000) t 1CEBFF00#020809FFFFFFFFFF
+(0.800000) t 1CECFF00#20140003FFCAFE00
+(0.800000) t 1CEBFF00#0140414243444546
+(0.800000) t 1CEBFF00#034E4F50515253FF
+(0.900000) t 1CEB1000#0101020304050607
+'
+
+fn test_a_transfer_in_a_track_is_its_message_on_a_j1939_row() {
+	db := candb.parse_dbc(haul_dbc)!
+	t, past := track_of(haul_log, 1)
+	assert past == 0 && t.frames.len == 12
+	whole, broken := t.rejoined(db)
+	assert broken == 1
+	// the message at its announcement, before the frame recorded inside the transfer; the group
+	// the database does not define under the id a frame of it would carry; the packet of no
+	// transfer as the frame it is
+	assert whole.frames.map(it.id) == [u32(0x18FECA00), 0x18FEF100, 0x1CFF1100, 0x1CEB1000]
+	assert whole.frames.map(it.at_ms) == [100.0, 160.0, 500.0, 900.0]
+	// a transfer says where it went, here to every node
+	assert whole.frames.map(it.to) == [0xFF, -1, 0xFF, -1]
+	assert whole.frames[0].data == []u8{len: 20, init: u8(0x40 + index)}
+	assert whole.frames[2].data == [u8(1), 2, 3, 4, 5, 6, 7, 8, 9]
+	// a row whose databases declare no J1939 message sends its frames as they are
+	plain, none_broken := t.rejoined(candb.parse_dbc(track_dbc)!)
+	assert plain == t && none_broken == 0
+	// said under the row: the transfer that is not whole, and what is no tracked message's — the
+	// transfer of the other group and the packet of none
+	ch := Channel{
+		name:    'truck'
+		track:   t
+		profile: Learned{
+			messages: [LearnedMsg{
+				message: 'Faults'
+				track:   true
+			}, LearnedMsg{
+				message: 'Status'
+				track:   true
+			}]
+		}
+	}
+	assert ch.learned_notes(db) == [
+		'truck: learned: the track holds 2 frames of no tracked message, not sent',
+		'truck: learned: the track holds 1 transfer that is not whole, not sent',
+	]
+}

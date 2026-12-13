@@ -551,8 +551,9 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			// `pcan:…@250000` while sim.fault() had stored under `pcan:…`, so a scripted
 			// fault on vendor hardware reported success and never reached the wire.
 			r.counted()
+			track, _ := ch.track.rejoined(db) // a transfer in it as its message
 			spawn r.sim_loop(ch.iface_with_bitrate(), ch.iface, ci, ch.name, db, nodes, anns,
-				ch.track, r.opening('${ch.name}: simulated nodes'))
+				track, r.opening('${ch.name}: simulated nodes'))
 			// Diagnostics are per BUS and decided ONCE. Skipping outright after the first
 			// entry on an interface — rather than emptying the server list — is the difference
 			// that matters: the emptied list fell through to the default branch and spawned a

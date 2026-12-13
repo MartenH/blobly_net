@@ -11,13 +11,15 @@ import blobly.transport
 // any frame the node builds.
 
 // TrackPoint is one occurrence: when in the track's span, the message it goes out as (its ECU's
-// index in the engine and its own in the ECU), and its payload at the length the message's
-// database gives it.
+// index in the engine and its own in the ECU), its payload — at the length the message's
+// database gives it, or a transfer's whole — and for a transfer the address it goes to (-1:
+// the message's own).
 struct TrackPoint {
 	at_ms f64
 	ecu   int
 	msg   int
 	data  []u8
+	to    int = -1
 }
 
 // TrackClock is the row's place in its track: when on the engine's clock the track's first pass
@@ -44,12 +46,15 @@ pub const track_late_ms = 200.0
 // time, so none of them may be left for a later step.
 const track_burst = 16
 
-// attach_track gives the engine the occurrences `t` holds of the messages its ECUs send by the
-// track (candb.Message.by_track; not the frame a node announces NM on, which is that
+// attach_track gives the engine the occurrences `t` — a row's track as its databases send it
+// (project.Track.rejoined: a J1939 transfer in it one frame of its message) — holds of the
+// messages its ECUs send by the track (candb.Message.by_track; not the frame a node announces NM on, which is that
 // announcement's), in the track's order. An occurrence is one frame on the wire: of several
 // ECUs that send its message, the first sends it. A payload recorded at another length than
 // the database's is sent at the database's — cut, or the rest as the message starts on the
 // page the recorded bytes select (recorded_switch) — which the engine notes once per message.
+// A transfer of a message its database declares J1939 goes out as it was recorded: its payload
+// whole, whatever length the database gives the message, to the address it went to.
 pub fn (mut e Engine) attach_track(t project.Track) {
 	e.track = []TrackPoint{}
 	e.track_span = t.span_ms
@@ -74,8 +79,12 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		msg := e.ecus[at[0]].messages[at[1]].msg
 		n := msg.payload_len()
 		frames[key]++
+		if f.to >= 0 && msg.j1939 {
+			e.track << TrackPoint{f.at_ms, at[0], at[1], f.data, f.to}
+			continue
+		}
 		if f.data.len == n {
-			e.track << TrackPoint{f.at_ms, at[0], at[1], f.data}
+			e.track << TrackPoint{f.at_ms, at[0], at[1], f.data, -1}
 			continue
 		}
 		resized[key]++
@@ -83,7 +92,7 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		for k := 0; k < n && k < f.data.len; k++ {
 			data[k] = f.data[k]
 		}
-		e.track << TrackPoint{f.at_ms, at[0], at[1], data}
+		e.track << TrackPoint{f.at_ms, at[0], at[1], data, -1}
 	}
 	for key, n in resized {
 		msg := e.ecus[sender[key][0]].messages[sender[key][1]].msg
@@ -171,6 +180,7 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 		p := e.track[e.track_i]
 		mut m := &e.ecus[p.ecu].messages[p.msg]
 		m.rec = p.data
+		m.rec_to = p.to
 		m.emit(now_ms, mut e, e.ecus[p.ecu].name, send)
 		e.trk.pass = e.track_pass
 		e.trk.upto_ms = p.at_ms

@@ -220,6 +220,8 @@ mut:
 	index     map[u64]int // a wire identity's place in `tracks`
 	tracks    []Track
 	recorded  map[u64]bool // the database's messages the recording shows
+	joiner    j1939.Reassembler // a learning meter's: the transfers it holds whole
+	whole     []Whole      // the other nodes' messages those carried
 	frames    u64
 	remote    u64
 	transfers u64
@@ -288,6 +290,18 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 				}
 			}
 		}
+		// a learning meter rejoins the transfers — the receiver's frames too, which keep a
+		// connection open — and counts another node's once it is whole: at its last packet,
+		// which took its announcement's decision
+		if m.learn {
+			for a in m.joiner.feed(f, t_s * 1000.0).done {
+				if dec.tp && owner_of(dec.verdict) == .others {
+					if msg := m.message_at(a.pgn, a.sa) {
+						m.saw_whole(wire_key(msg.id, msg.ext), a.pgn, a.sa)
+					}
+				}
+			}
+		}
 		return
 	}
 	k := wire_key(f.id, f.extended)
@@ -299,6 +313,44 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 		m.index[k] = i
 	}
 	m.tracks[i].saw(f, t_s)
+}
+
+// Whole is a message of the database's that `n` whole transfers of the group `pgn` from the
+// source address `sa` carried.
+struct Whole {
+	key u64 // the message's identity in the database
+	pgn u32
+	sa  u8
+mut:
+	n int
+}
+
+// saw_whole counts one more whole transfer of the database's message at `key`.
+fn (mut m Meter) saw_whole(key u64, pgn u32, sa u8) {
+	for mut w in m.whole {
+		if w.key == key && w.pgn == pgn && w.sa == sa {
+			w.n++
+			return
+		}
+	}
+	m.whole << Whole{
+		key: key
+		pgn: pgn
+		sa:  sa
+		n:   1
+	}
+}
+
+// most_whole is the source address that sent the most whole transfers of the database's
+// message at `key` (n 0: none came whole).
+fn (m &Meter) most_whole(key u64) Whole {
+	mut most := Whole{}
+	for w in m.whole {
+		if w.key == key && w.n > most.n {
+			most = w
+		}
+	}
+	return most
 }
 
 // message_of is the database's message a frame was attributed through: the one at its id, else

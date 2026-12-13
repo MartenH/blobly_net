@@ -107,6 +107,16 @@ pub:
 	as_ext bool
 }
 
+// Carried is a message the bus's track sends that the recording holds as transfers (J1939's
+// transport protocol): the group and the source address they came from, and the database's id,
+// which the track holds them under.
+pub struct Carried {
+pub:
+	pgn   u32
+	sa    u8
+	as_id u32
+}
+
 // Learnt counts what a bus's profile holds, and names what of the recording its track holds.
 pub struct Learnt {
 pub:
@@ -116,6 +126,8 @@ pub:
 	values   int // signal values
 	windows  int // protected windows their senders do not populate
 	tracked  []Tracked // messages of other nodes that came on no cycle: sent by the track
+	carried  []Carried // messages the track sends whose transfers it holds too
+	left     int       // whole transfers of other nodes' messages the track does not hold
 }
 
 // follows is which of a message's signals a learning meter follows: each that carries a number
@@ -156,8 +168,12 @@ fn cycle_of(ms f64) int {
 // followed signal's typical value where the database starts it elsewhere; and each protected
 // window its sender does not populate (Reading.unpopulated). A message that came on no cycle
 // and has none is the track's (`track: true`, named in `tracked`): its payloads are the
-// recorded ones, so it learns no values. Left out: the frame a node announces network
-// management on, sent as its NM PDU. A message recorded under several identities — a J1939
+// recorded ones, so it learns no values. So is a message of another node the recording holds
+// only as transfers (J1939's transport protocol) and the simulation sends on no cycle. A
+// message the track sends has its whole transfers in the track too, named in `carried` by the
+// source address that sent the most; every other whole transfer — of a message sent on a
+// cycle, or from another address — is counted in `left`. Left out: the frame a node
+// announces network management on, sent as its NM PDU. A message recorded under several identities — a J1939
 // group from several source addresses — is read from the one with the most frames, and its
 // track holds that one's. A profile is by name: of several messages of one name the first is learned, of several
 // signals of one name in a message the first, and of an id defined twice the definition its
@@ -181,9 +197,25 @@ pub fn (m &Meter) learnt() Learnt {
 	mut values := 0
 	mut windows := 0
 	mut tracked := []Tracked{}
+	mut carried := []Carried{}
+	mut held := 0 // whole transfers the track holds
 	mut named := map[string]bool{}
 	for msg in m.db.messages {
-		i := of[wire_key(msg.id, msg.ext)] or { continue }
+		key := wire_key(msg.id, msg.ext)
+		most := m.most_whole(key)
+		i := of[key] or {
+			// no frame of its own: the transfers that carried it
+			if most.n > 0 && !named[msg.name] && m.period_of(msg) == 0 {
+				named[msg.name] = true
+				carried << Carried{most.pgn, most.sa, msg.id}
+				held += most.n
+				out << project.LearnedMsg{
+					message: msg.name
+					track:   true
+				}
+			}
+			continue
+		}
 		t := m.tracks[i]
 		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0 {
 			continue
@@ -204,6 +236,10 @@ pub fn (m &Meter) learnt() Learnt {
 		by_track := t.s.cycle_ms == 0 && cycle == 0
 		if by_track {
 			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext}
+			if most.n > 0 {
+				carried << Carried{most.pgn, most.sa, msg.id}
+				held += most.n
+			}
 		}
 		// a window whose counter and checksum never changed is one its sender does not populate:
 		// named, and its fields learned as the signals they then are; any other window's are
@@ -250,6 +286,10 @@ pub fn (m &Meter) learnt() Learnt {
 			}
 		}
 	}
+	mut left := -held
+	for w in m.whole {
+		left += w.n
+	}
 	return Learnt{
 		messages: out
 		cycles:   cycles
@@ -257,5 +297,7 @@ pub fn (m &Meter) learnt() Learnt {
 		values:   values
 		windows:  windows
 		tracked:  tracked
+		carried:  carried
+		left:     left
 	}
 }

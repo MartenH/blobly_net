@@ -171,12 +171,22 @@ fn profile_file(folder string, name string, taken []string) string {
 }
 
 // tracked_words says a bus's track in its note: how many messages came on no cycle, how many
-// frames of them the track `file` holds, and, where the tracks hold only the recording's
-// first `first_s` seconds (Report.tracks_s), that.
-fn tracked_words(messages int, frames int, file string, first_s f64) string {
+// came as transfers, how many frames of them the track `file` holds, and, where the tracks hold
+// only the recording's first `first_s` seconds (Report.tracks_s), that.
+fn tracked_words(messages int, carried int, frames int, file string, first_s f64) string {
 	of := if first_s > 0 { ', the recording\'s first ${first_s:.1f} s' } else { '' }
-	return '${counted(messages, 'message that came on no cycle', 'messages that came on no cycle')} (${counted(frames,
-		'frame', 'frames')} in ${file}${of})'
+	mut what := []string{}
+	if messages > 0 {
+		what << counted(messages, 'message that came on no cycle', 'messages that came on no cycle')
+	}
+	if carried > 0 {
+		what << if messages > 0 {
+			'${carried} that came as transfers'
+		} else {
+			counted(carried, 'message that came as transfers', 'messages that came as transfers')
+		}
+	}
+	return '${what.join(' and ')} (${counted(frames, 'frame', 'frames')} in ${file}${of})'
 }
 
 // track_file is the file the track of the profile at `profile` goes in: beside it, named as it is.
@@ -268,15 +278,19 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			what << counted(l.windows, 'protected window its sender does not populate',
 				'protected windows their senders do not populate')
 		}
-		if l.tracked.len > 0 {
-			what << tracked_words(l.tracked.len, b.track.frames.len, track_file(file), rep.tracks_s)
+		tracks := l.tracked.len > 0 || l.carried.len > 0
+		if tracks {
+			// a message that came both ways is one that came on no cycle
+			single := l.tracked.filter(it.as_ext).map(it.as_id)
+			only := l.carried.filter(it.as_id !in single).len
+			what << tracked_words(l.tracked.len, only, b.track.frames.len, track_file(file),
+				rep.tracks_s)
 		}
 		mut line := '${row.name}: learned from recorded bus ${b.bus} (${b.span_s:.1f} s, ${b.frames} frames): '
 		if l.messages.len == 0 {
 			line += 'nothing its databases do not state'
 		} else {
 			// the track as its file gives it back, so the project made is the project read
-			tracks := l.tracked.len > 0
 			text := if tracks { b.track.to_log(b.bus) } else { '' }
 			span_s := b.track.span_ms / 1000.0
 			profile := project.Learned{
@@ -301,6 +315,9 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			line += '${what.join(', ')}, in ${file}'
 		}
 		notes << line
+		if l.left > 0 {
+			notes << '${row.name}: ${counted(l.left, 'recorded transfer', 'recorded transfers')} left out: of a message sent on a cycle, or from another address than its track holds'
+		}
 		rest := read.filter(it.bus != b.bus).map(it.bus)
 		if rest.len > 0 {
 			notes << '${row.name}: recorded bus ${rest.join(', ')} reads through its databases too; not learned from'

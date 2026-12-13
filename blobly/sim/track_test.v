@@ -249,3 +249,103 @@ fn test_a_payload_recorded_at_another_length_is_sent_at_the_databases() {
 	pe.attach_track(trk)
 	assert sent_of(mut pe, 0x100, every(100, 200)) == ['100 0114', '200 000a']
 }
+
+// A J1939 database: Faults is 20 bytes to every node and states no cycle.
+const haul_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566834688 Faults: 20 Truck
+ SG_ Lamp : 0|8@1+ (1,0) [0|255] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+'
+
+// its transfer as a log of the bus holds it, announced 100 ms into the span
+const haul_log = '(0.100000) t 1CECFF00#20140003FFCAFE00
+(0.100000) t 1CEBFF00#0140414243444546
+(0.100000) t 1CEBFF00#024748494A4B4C4D
+(0.100000) t 1CEBFF00#034E4F50515253FF
+'
+
+// a transfer in the track is sent as its message, by the node's own sender: the BAM, announced
+// when the track holds it and paced as any the node sends
+fn test_a_tracked_transfer_is_sent_as_its_message_s_bam() {
+	db := candb.parse_dbc(haul_dbc)!
+	l, _ := project.parse_learned('track: { file: t.log, span_s: 2 }\nmessages:\n  - message: Faults\n    track: true\n')!
+	raw, _ := project.track_of(haul_log, l.track_s)
+	t, broken := raw.rejoined(db)
+	assert broken == 0 && t.frames.len == 1
+	mut e := Engine{
+		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'Truck' })]
+	}
+	e.attach_track(t)
+	mut out := []string{}
+	for now in every(10, 400) {
+		for f in e.due_frames(now) {
+			out << '${int(now)} ${f.id:08X} ${f.data.hex()}'
+		}
+	}
+	assert out == [
+		'100 1CECFF00 20140003ffcafe00',
+		'150 1CEBFF00 0140414243444546',
+		'200 1CEBFF00 024748494a4b4c4d',
+		'250 1CEBFF00 034e4f50515253ff',
+	]
+}
+
+// A J1939 database whose Faults is 8 bytes, as a database gives a message that is longer only
+// with several faults active, and whose Tell goes to the node at 0x2A.
+const short_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566834688 Faults: 8 Truck
+ SG_ Lamp : 0|8@1+ (1,0) [0|255] "" SUT
+BO_ 2565810688 Tell: 9 Truck
+ SG_ Mode : 0|8@1+ (1,0) [0|255] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+'
+
+// 20 bytes of Faults broadcast, then Tell broadcast, then Tell to the node at 0x10
+const short_log = '(0.100000) t 1CECFF00#20140003FFCAFE00
+(0.100000) t 1CEBFF00#0140414243444546
+(0.100000) t 1CEBFF00#024748494A4B4C4D
+(0.100000) t 1CEBFF00#034E4F50515253FF
+(0.500000) t 1CECFF00#20090002FF00EF00
+(0.500000) t 1CEBFF00#0101020304050607
+(0.500000) t 1CEBFF00#020809FFFFFFFFFF
+(0.900000) t 1CEC1000#100900020200EF00
+(0.900000) t 1CEB1000#0101020304050607
+(0.900000) t 1CEB1000#020809FFFFFFFFFF
+'
+
+// a transfer goes out as it was recorded: whole, though its database gives the message fewer
+// bytes, and to the address it went to — a broadcast as a broadcast, though the database
+// addresses the message to one node
+fn test_a_tracked_transfer_keeps_its_length_and_its_destination() {
+	db := candb.parse_dbc(short_dbc)!
+	l, _ := project.parse_learned('track: { file: t.log, span_s: 2 }\nmessages:\n  - message: Faults\n    track: true\n  - message: Tell\n    track: true\n')!
+	raw, _ := project.track_of(short_log, l.track_s)
+	t, _ := raw.rejoined(db)
+	assert t.frames.map(it.to) == [0xFF, 0xFF, 0x10]
+	mut e := Engine{
+		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'Truck' })]
+	}
+	e.attach_track(t)
+	mut out := []string{}
+	for now in every(10, 1000) {
+		for f in e.due_frames(now) {
+			out << '${int(now)} ${f.id:08X} ${f.data.hex()}'
+		}
+	}
+	assert out[..7] == [
+		'100 1CECFF00 20140003ffcafe00',
+		'150 1CEBFF00 0140414243444546',
+		'200 1CEBFF00 024748494a4b4c4d',
+		'250 1CEBFF00 034e4f50515253ff',
+		'500 1CECFF00 20090002ff00ef00',
+		'550 1CEBFF00 0101020304050607',
+		'600 1CEBFF00 020809ffffffffff',
+	]
+	// the request to send to the node the recording sent it to
+	assert out[7].starts_with('900 1CEC1000 1009000')
+	assert e.take_notes() == []
+}

@@ -2,6 +2,7 @@ module project
 
 import blobly.candb
 import blobly.canlog
+import blobly.j1939
 import blobly.transport
 import os
 import strings
@@ -11,13 +12,15 @@ import strings
 // time from the start of the span the file gives. A simulated node sends its tracked messages
 // (LearnedMsg.track) at those times, the span over and over (sim.Engine.attach_track).
 
-// TrackFrame is one recorded occurrence: when in the span, and the frame.
+// TrackFrame is one recorded occurrence: when in the span, and the frame. One a transfer was
+// rejoined into (Track.rejoined) carries the address the transfer went to.
 pub struct TrackFrame {
 pub:
 	at_ms f64
 	id    u32
 	ext   bool
 	data  []u8
+	to    int = -1 // a rejoined transfer: the address it went to (0xFF: every node); else -1
 }
 
 // Track is a row's recorded occurrences in time order, and the time they span.
@@ -82,6 +85,69 @@ pub fn (t Track) to_log(bus string) string {
 	return b.str()
 }
 
+// rejoined is the track as a row with the databases `db` sends it, and how many transfers it
+// holds that are not whole. Where the databases declare J1939 messages, each transfer in the
+// track — the transport protocol's frames: an announcement and its packets, as a log of the bus
+// holds a message past 8 bytes — is one frame of the message its group and source address name
+// (candb.pgn_message_in; under the id a single frame of the group would carry where they name
+// none), at the time it was announced, its payload whole and the address it went to kept
+// (TrackFrame.to). A transfer that is not whole is left out and counted; a packet of no
+// transfer stays the frame it is. With no J1939 message declared the track is as it is.
+pub fn (t Track) rejoined(db candb.Database) (Track, int) {
+	if !db.j1939_declared() || !t.frames.any(it.ext && transport_id(it.id)) {
+		return t, 0
+	}
+	mut tp := j1939.Reassembler{}
+	mut out := []TrackFrame{cap: t.frames.len}
+	mut announced := 0
+	mut whole := 0
+	for f in t.frames {
+		if !f.ext || !transport_id(f.id) {
+			out << f
+			continue
+		}
+		frame := transport.CanFrame{
+			id:       f.id
+			extended: true
+			fd:       f.data.len > 8
+			data:     f.data
+		}
+		if j1939.announces_session(frame) {
+			announced++
+		}
+		ev := tp.feed(frame, f.at_ms)
+		if ev.faults.any(it.kind == .orphan) {
+			out << f
+		}
+		whole += ev.done.len
+		for a in ev.done {
+			pm := candb.pgn_message_in([db], a.pgn, a.sa)
+			named := pm.found && pm.msg.j1939
+			// in time order: at its announcement, after what that time already holds
+			mut at := out.len
+			for at > 0 && out[at - 1].at_ms > a.t_start_ms {
+				at--
+			}
+			out.insert(at, TrackFrame{
+				at_ms: a.t_start_ms
+				id:    if named { pm.msg.id } else { a.id() }
+				ext:   true
+				data:  a.data
+				to:    int(a.da)
+			})
+		}
+	}
+	return Track{
+		span_ms: t.span_ms
+		frames:  out
+	}, announced - whole
+}
+
+// transport_id is whether a 29-bit id is the J1939 transport protocol's own (TP.CM, TP.DT).
+fn transport_id(id u32) bool {
+	return j1939.pgn(id) in [j1939.pgn_tp_cm, j1939.pgn_tp_dt]
+}
+
 // of is the occurrences of the frame `id` of that kind, in time order.
 pub fn (t Track) of(id u32, ext bool) []TrackFrame {
 	return t.frames.filter(it.id == id && it.ext == ext)
@@ -99,9 +165,10 @@ pub fn track_path(learned_path string, file string) string {
 }
 
 // track_notes is what of the row's track gives nothing to send, against `db`, the row's databases
-// merged: a tracked message the track holds no occurrence of, and the frames in it that are no
-// tracked message's.
+// merged: a tracked message the track holds no occurrence of, the frames in it that are no
+// tracked message's, and the transfers in it that are not whole (Track.rejoined).
 fn (ch Channel) track_notes(db candb.Database) []string {
+	track, broken := ch.track.rejoined(db)
 	mut notes := []string{}
 	mut ids := map[string]bool{}
 	mut empty := []string{}
@@ -111,16 +178,19 @@ fn (ch Channel) track_notes(db candb.Database) []string {
 		}
 		m := db.message_named(lm.message) or { continue }
 		ids['${m.id}|${m.ext}'] = true
-		if ch.track.of(m.id, m.ext).len == 0 {
+		if track.of(m.id, m.ext).len == 0 {
 			empty << lm.message
 		}
 	}
 	if empty.len > 0 {
 		notes << 'the track holds no occurrence of ${names_listed(empty)}'
 	}
-	stray := ch.track.frames.filter('${it.id}|${it.ext}' !in ids).len
+	stray := track.frames.filter('${it.id}|${it.ext}' !in ids).len
 	if stray > 0 {
 		notes << 'the track holds ${frames_counted(stray)} of no tracked message, not sent'
+	}
+	if broken > 0 {
+		notes << 'the track holds ${broken} ${if broken == 1 { 'transfer that is' } else { 'transfers that are' }} not whole, not sent'
 	}
 	return notes
 }

@@ -123,8 +123,9 @@ pub mut:
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
 	ev       ChangeState // sending on a change (Message.on_change)
 	// sent by the row's track (candb.Message.by_track, track.v): the payload of the occurrence
-	// being sent
-	rec []u8
+	// being sent, and for a transfer the address it goes to (-1: the message's own)
+	rec    []u8
+	rec_to int = -1
 	chg      ChangeRule  // the message's rule for that, read once (change_rule)
 }
 
@@ -331,7 +332,8 @@ fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 
 // build encodes the message's payload at time t (s) into a CAN frame, faulted and protected, so
 // the checksum covers the values set and the fill. A message sent by its row's track starts
-// from the payload of the occurrence being sent (recorded, track.v).
+// from the payload of the occurrence being sent (recorded, track.v), a transfer of it addressed
+// as it was recorded.
 pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
 	mut data := if m.msg.by_track && m.rec.len > 0 { m.recorded(t) } else { m.payload(t, m.set) }
 	// An out-of-range value goes in BEFORE protection, so the frame arrives with a valid
@@ -340,8 +342,9 @@ pub fn (mut m SimMessage) build(t f64) transport.CanFrame {
 	// End-to-end protection goes over the finished payload — the counter and checksum have to
 	// reflect what is actually on the wire, including every generator's contribution.
 	m.stamp_e2e(mut data)
+	to := m.msg.by_track && m.rec_to >= 0
 	f := transport.CanFrame{
-		id:       m.msg.id
+		id:       if to { j1939.sent_to(m.msg.id, u8(m.rec_to)) } else { m.msg.id }
 		extended: m.msg.ext
 		data:     data
 	}

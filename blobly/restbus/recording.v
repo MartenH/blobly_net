@@ -4,10 +4,12 @@ module restbus
 import arrays
 import blobly.candb
 import blobly.canlog
+import blobly.j1939
 import blobly.mf4
 import blobly.player
 import blobly.project
 import blobly.replay
+import blobly.transport
 import math
 import os
 
@@ -102,7 +104,9 @@ fn (mut s MeterSink) row(labels &canlog.Log, r canlog.Row) bool {
 }
 
 // TrackSink collects, per recorded bus, the frames of the messages its track sends, each at its
-// time from `t0_s` and under the database's identity, until one bus holds `cap` of them.
+// time from `t0_s` and under the database's identity, until one bus holds `cap` of them. A
+// whole transfer of such a message goes in as the frames of a transfer of the database's
+// message to the address it went to (j1939.transfer_frames), at the time it was announced.
 struct TrackSink {
 	t0_s f64
 	cap  int
@@ -117,8 +121,32 @@ mut:
 
 struct TrackPick {
 	to map[u64]Tracked // by the recorded identity
+	tp map[u64]Carried // by the group and source address a transfer announces (tp_key)
 mut:
-	frames []project.TrackFrame
+	joiner  j1939.Reassembler
+	frames  []project.TrackFrame
+	ordered bool = true // false once a transfer went in at its announcement, behind later frames
+}
+
+// tp_key is a transfer's group and source address as one key.
+fn tp_key(pgn u32, sa u8) u64 {
+	return (u64(pgn) << 8) | u64(sa)
+}
+
+// in_order is the pick's frames by time, those of one time as they went in.
+fn (p TrackPick) in_order() []project.TrackFrame {
+	if p.ordered {
+		return p.frames
+	}
+	frames := p.frames
+	mut order := []int{len: frames.len, init: index}
+	order.sort_with_compare(fn [frames] (a &int, b &int) int {
+		if frames[*a].at_ms != frames[*b].at_ms {
+			return if frames[*a].at_ms < frames[*b].at_ms { -1 } else { 1 }
+		}
+		return *a - *b
+	})
+	return order.map(frames[it])
 }
 
 fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
@@ -133,14 +161,41 @@ fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
 	if i < 0 || r.flags & 2 != 0 {
 		return true
 	}
-	to := s.picks[i].to[wire_key(r.id, r.flags & 1 != 0)] or { return true }
-	s.raw.rows.clear()
-	s.raw.rows << r
-	s.picks[i].frames << project.TrackFrame{
-		at_ms: (r.t_s - s.t0_s) * 1000.0
-		id:    to.as_id
-		ext:   to.as_ext
-		data:  s.raw.frame(0).data.clone()
+	ext := r.flags & 1 != 0
+	at_ms := (r.t_s - s.t0_s) * 1000.0
+	if ext && s.picks[i].tp.len > 0 && is_transport(r.id) {
+		// a transfer that ends whole here goes in as the frames of a transfer of the database's
+		// message to the same address, at its announcement (the joiner's clock is the track's)
+		s.raw.rows.clear()
+		s.raw.rows << r
+		ev := s.picks[i].joiner.feed(s.raw.frame(0), at_ms)
+		for a in ev.done {
+			c := s.picks[i].tp[tp_key(a.pgn, a.sa)] or { continue }
+			frames := j1939.transfer_frames(transport.CanFrame{
+				id:       j1939.sent_to(c.as_id, a.da)
+				extended: true
+				data:     a.data
+			}) or { continue }
+			for f in frames {
+				s.picks[i].frames << project.TrackFrame{
+					at_ms: a.t_start_ms
+					id:    f.id
+					ext:   true
+					data:  f.data
+				}
+			}
+			s.picks[i].ordered = false
+		}
+	} else {
+		to := s.picks[i].to[wire_key(r.id, ext)] or { return true }
+		s.raw.rows.clear()
+		s.raw.rows << r
+		s.picks[i].frames << project.TrackFrame{
+			at_ms: at_ms
+			id:    to.as_id
+			ext:   to.as_ext
+			data:  s.raw.frame(0).data.clone()
+		}
 	}
 	if s.picks[i].frames.len >= s.cap {
 		s.full = true
@@ -222,7 +277,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	}
 	// the tracks: one beginning and one span for every bus, so their tracks loop in step
 	mut tracks_s := 0.0
-	if out.any(it.learnt.tracked.len > 0) {
+	if out.any(it.learnt.tracked.len > 0 || it.learnt.carried.len > 0) {
 		mut t0 := math.inf(1)
 		mut end := math.inf(-1)
 		for m in sink.meters {
@@ -240,9 +295,14 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			for t in b.learnt.tracked {
 				to[wire_key(t.id, t.ext)] = t
 			}
+			mut tp := map[u64]Carried{}
+			for c in b.learnt.carried {
+				tp[tp_key(c.pgn, c.sa)] = c
+			}
 			picks.of[b.bus] = picks.picks.len
 			picks.picks << TrackPick{
 				to: to
+				tp: tp
 			}
 		}
 		if streamed {
@@ -270,7 +330,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 				...b
 				track: project.Track{
 					span_ms: span_ms
-					frames:  picks.picks[i].frames
+					frames:  picks.picks[i].in_order()
 				}
 			}
 		}

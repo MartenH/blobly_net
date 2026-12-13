@@ -2,6 +2,7 @@ module restbus
 
 import blobly.candb
 import blobly.canlog
+import blobly.j1939
 import blobly.project
 import blobly.replay
 import blobly.transport
@@ -166,8 +167,10 @@ fn test_the_frames_of_a_message_on_no_cycle_are_its_bus_s_track() {
 	assert short.track.frames.len == 3 && short.track.span_ms == 2251
 	assert near(cut.tracks_s * 1000, 2250) && r.tracks_s == 0
 	assert short.learnt == cabin.learnt, 'what the bus learned is the whole recording\'s'
-	assert tracked_words(2, 3, 'bench/cabin.log', 2.31) == "2 messages that came on no cycle (3 frames in bench/cabin.log, the recording's first 2.3 s)"
-	assert tracked_words(1, 1, 'b.log', 0) == '1 message that came on no cycle (1 frame in b.log)'
+	assert tracked_words(2, 0, 3, 'bench/cabin.log', 2.31) == "2 messages that came on no cycle (3 frames in bench/cabin.log, the recording's first 2.3 s)"
+	assert tracked_words(1, 0, 1, 'b.log', 0) == '1 message that came on no cycle (1 frame in b.log)'
+	assert tracked_words(1, 2, 9, 'b.log', 0) == '1 message that came on no cycle and 2 that came as transfers (9 frames in b.log)'
+	assert tracked_words(0, 1, 4, 'b.log', 0) == '1 message that came as transfers (4 frames in b.log)'
 	// a report that does not learn holds none
 	plain := cover_file(os.join_path(dir, 'drive.log'), Options{
 		under_test: ['SUT']
@@ -286,6 +289,233 @@ fn test_a_message_recorded_under_another_identity_is_tracked_under_the_database_
 	assert b.track.frames.all(it.ext) && b.track.frames.map(it.data[0]) == [u8(0), 1, 2, 3]
 	// from the first frame, so the first lies at 0
 	assert b.track.frames[0].at_ms == 0 && b.track.span_ms == 2801
+}
+
+// A J1939 database with two messages past 8 bytes and no cycle: Faults to every node, Config to
+// the node at 0x2A.
+const haul_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566844672 Status: 8 Truck
+ SG_ Wide : 0|16@1+ (1,0) [0|65535] "" SUT
+BO_ 2566834688 Faults: 20 Truck
+ SG_ Lamp : 0|8@1+ (1,0) [0|255] "" SUT
+BO_ 2565810688 Config: 12 Truck
+ SG_ Mode : 0|8@1+ (1,0) [0|255] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+'
+
+// hauled writes the J1939 fixture and a recording of it: Faults as a BAM from 0x21 with a
+// Status frame inside it, Config as a connection from 0x31 the node at 0x2A answers — late, so
+// only its clear-to-send keeps the connection open until the packets — and a second BAM the
+// recording ends inside.
+fn hauled(name string) string {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_track_${name}_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir) or { panic(err) }
+	os.write_file(os.join_path(dir, 'truck.dbc'), haul_dbc) or { panic(err) }
+	faults := []u8{len: 20, init: u8(0x40 + index)}
+	config := []u8{len: 12, init: u8(0x80 + index)}
+	bam := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFECA, 0xFF, 0x21)
+		extended: true
+		data:     faults
+	}) or { panic(err) }
+	conn := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xEF00, 0x2A, 0x31)
+		extended: true
+		data:     config
+	}) or { panic(err) }
+	answer := j1939.compose(7, 0xEC00, 0x31, 0x2A)
+	mut es := []canlog.LogEntry{}
+	es << at_s(0.50, bam[0])
+	es << at_s(0.52, transport.CanFrame{
+		id:       0x0CFEF121
+		extended: true
+		data:     [u8(7), 0, 0, 0, 0, 0, 0, 0]
+	})
+	es << at_s(0.55, bam[1])
+	es << at_s(0.60, bam[2])
+	es << at_s(0.65, bam[3])
+	es << at_s(1.00, conn[0])
+	es << at_s(1.90, transport.CanFrame{
+		id:       answer
+		extended: true
+		data:     [u8(17), 2, 1, 0xFF, 0xFF, 0x00, 0xEF, 0x00] // clear to send both packets
+	})
+	es << at_s(2.00, bam[0])
+	es << at_s(2.10, bam[1])
+	es << at_s(2.30, conn[1])
+	es << at_s(2.31, conn[2])
+	es << at_s(2.32, transport.CanFrame{
+		id:       answer
+		extended: true
+		data:     [u8(19), 12, 0, 2, 0xFF, 0x00, 0xEF, 0x00] // end of message
+	})
+	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n') or {
+		panic(err)
+	}
+	return dir
+}
+
+fn at_s(t f64, f transport.CanFrame) canlog.LogEntry {
+	return canlog.LogEntry{
+		t_s:   t
+		iface: 'can0'
+		frame: transport.CanFrame{
+			id:       f.id
+			extended: f.extended
+			data:     f.data
+		}
+	}
+}
+
+// A message past 8 bytes comes as a transfer: each whole one is in the track as a transfer of
+// the database's message, at the time it was announced, and reads back as that message.
+fn test_a_transfer_is_tracked_as_the_database_s_message() {
+	dir := hauled('tp')
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	db := candb.load_dbc_file(os.join_path(dir, 'truck.dbc'))!
+	r := cover_file(os.join_path(dir, 'haul.log'), Options{
+		under_test: ['SUT']
+		sources:    [Source{'truck', db}]
+		learn:      true
+	})!
+	b := r.buses[0]
+	assert b.learnt.messages.map(it.message) == ['Status', 'Faults', 'Config']
+	assert b.learnt.messages.all(it.track && it.values.len == 0)
+	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00}, Carried{0xEF00, 0x31, 0x18EF2A00}]
+	// the BAM from the database's source address, the Status frame recorded inside it after it,
+	// the connection's request and packets to the database's node; the cut BAM is not there
+	assert b.track.frames.map(it.id) == [u32(0x1CECFF00), 0x1CEBFF00, 0x1CEBFF00, 0x1CEBFF00,
+		0x18FEF100, 0x1CEC2A00, 0x1CEB2A00, 0x1CEB2A00]
+	assert b.track.frames.map(int(it.at_ms + 0.5)) == [0, 0, 0, 0, 20, 500, 500, 500]
+	whole, broken := b.track.rejoined(db)
+	assert broken == 0
+	assert whole.frames.map(it.id) == [u32(0x18FECA00), 0x18FEF100, 0x18EF2A00]
+	assert whole.frames[0].data == []u8{len: 20, init: u8(0x40 + index)}
+	assert whole.frames[2].data == []u8{len: 12, init: u8(0x80 + index)}
+	// the rest bus made of it: the note, the file, and the project read back with nothing to say
+	path := os.join_path(dir, 'bench.blobnet')
+	c := create_at(path, Plan{
+		under_test: ['SUT']
+		buses:      [BusPlan{
+			databases: [os.join_path(dir, 'truck.dbc')]
+		}]
+		recording:  os.join_path(dir, 'haul.log')
+	})!
+	assert 'truck: learned from recorded bus can0 (1.8 s, 12 frames): 1 message that came on no cycle and 2 that came as transfers (8 frames in bench/truck.log), in bench/truck.yaml' in c.notes
+	c.write(path, false)!
+	p := project.load(path)!
+	assert p.notes == []
+	assert p.channels[0].track == c.project.channels[0].track
+	assert p.channels[0].track.frames.map(it.id) == b.track.frames.map(it.id)
+	assert p.channels[0].learned_notes(db) == []
+}
+
+// A J1939 database whose Faults is 8 bytes, as a database gives a message that is longer only
+// with several faults active; Config goes to the node at 0x2A; Hours states a cycle.
+const mixed_dbc = 'VERSION ""
+BU_: SUT Truck
+BO_ 2566834688 Faults: 8 Truck
+ SG_ Lamp : 0|8@1+ (1,0) [0|255] "" SUT
+BO_ 2565810688 Config: 12 Truck
+ SG_ Mode : 0|8@1+ (1,0) [0|255] "" SUT
+BO_ 2566841600 Hours: 20 Truck
+ SG_ Total : 0|32@1+ (1,0) [0|4294967295] "" SUT
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 2566841600 1000;
+'
+
+// A transfer is in the track as the recording had it: one of a message that also came as
+// single frames beside them, a broadcast as a broadcast whatever node the database addresses
+// the message to, and from the address that sent whole ones, not the one that announced most.
+// A transfer of a message sent on a cycle is left out, and said.
+fn test_a_transfer_is_tracked_as_it_was_recorded() {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_track_mixed_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	os.write_file(os.join_path(dir, 'truck.dbc'), mixed_dbc)!
+	single := transport.CanFrame{
+		id:       0x18FECA21
+		extended: true
+		data:     [u8(4), 0, 0, 0, 0, 0, 0, 0]
+	}
+	faults := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFECA, 0xFF, 0x21)
+		extended: true
+		data:     []u8{len: 20, init: u8(0x40 + index)}
+	})!
+	hours := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xFEE5, 0xFF, 0x21)
+		extended: true
+		data:     []u8{len: 20, init: u8(index)}
+	})!
+	cut := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xEF00, 0x2A, 0x31)
+		extended: true
+		data:     []u8{len: 12}
+	})!
+	config := j1939.transfer_frames(transport.CanFrame{
+		id:       j1939.compose(6, 0xEF00, 0xFF, 0x32)
+		extended: true
+		data:     []u8{len: 12, init: u8(0x80 + index)}
+	})!
+	mut es := [at_s(0.10, single), at_s(0.20, cut[0]), at_s(0.25, single)]
+	for k, f in faults {
+		es << at_s(0.50 + 0.01 * k, f)
+	}
+	for k, f in hours {
+		es << at_s(0.60 + 0.01 * k, f)
+	}
+	es << at_s(0.90, cut[0])
+	for k, f in config {
+		es << at_s(1.00 + 0.01 * k, f)
+	}
+	es << at_s(1.30, single)
+	os.write_file(os.join_path(dir, 'haul.log'), es.map(canlog.format_line(it)).join('\n') + '\n')!
+	db := candb.load_dbc_file(os.join_path(dir, 'truck.dbc'))!
+	r := cover_file(os.join_path(dir, 'haul.log'), Options{
+		under_test: ['SUT']
+		sources:    [Source{'truck', db}]
+		learn:      true
+	})!
+	b := r.buses[0]
+	assert b.learnt.messages.map(it.message) == ['Faults', 'Config']
+	assert b.learnt.messages.all(it.track)
+	assert b.learnt.tracked == [Tracked{0x18FECA21, true, 0x18FECA00, true}]
+	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00}, Carried{0xEF00, 0x32, 0x18EF2A00}]
+	assert b.learnt.left == 1
+	bam := [u32(0x1CECFF00), 0x1CEBFF00, 0x1CEBFF00]
+	mut ids := [u32(0x18FECA00), 0x18FECA00]
+	ids << bam
+	ids << u32(0x1CEBFF00)
+	ids << bam
+	ids << u32(0x18FECA00)
+	assert b.track.frames.map(it.id) == ids
+	whole, broken := b.track.rejoined(db)
+	assert broken == 0
+	assert whole.frames.map(it.id) == [u32(0x18FECA00), 0x18FECA00, 0x18FECA00, 0x18EF2A00, 0x18FECA00]
+	assert whole.frames.map(it.data.len) == [8, 8, 20, 12, 8]
+	assert whole.frames.map(it.to) == [-1, -1, 0xFF, 0xFF, -1]
+	path := os.join_path(dir, 'bench.blobnet')
+	c := create_at(path, Plan{
+		under_test: ['SUT']
+		buses:      [BusPlan{
+			databases: [os.join_path(dir, 'truck.dbc')]
+		}]
+		recording:  os.join_path(dir, 'haul.log')
+	})!
+	assert 'truck: learned from recorded bus can0 (1.2 s, 16 frames): 1 message that came on no cycle and 1 that came as transfers (10 frames in bench/truck.log), in bench/truck.yaml' in c.notes
+	assert 'truck: 1 recorded transfer left out: of a message sent on a cycle, or from another address than its track holds' in c.notes
 }
 
 // A large recording is read as a stream: its tracks are the ones the loaded recording gives.
