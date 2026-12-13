@@ -43,6 +43,8 @@ samples/*
 !samples/demo.mf4
 !samples/two_buses.mf4
 !samples/both_dirs.mf4
+# a tester and an ECU on 0x7E0/0x7E8 beside a signal message: the replay that withholds them (#734)
+!samples/diag-replay.log
 !samples/j1939-bam.log
 
 # Python bytecode cache, and pytest's own

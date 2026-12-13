@@ -93,6 +93,39 @@ pub:
 	// connection (CTS, end-of-message ack, an abort from the receiver) is nobody the database
 	// can name and stays unknown.
 	tp_attributed int
+	// Withheld because the replay's `withhold:` list names their id (#734), and those ids.
+	withheld_by_id int
+	withheld_ids   []string
+	// The ids the database does not define that carry ISO-TP, and the pairs of them seen answering
+	// each other: diagnostics, replayed blind unless withheld (IsotpSpot).
+	isotp IsotpFound
+}
+
+// withheld is every frame the subtraction removed, whatever the reason.
+pub fn (r Subtraction) withheld() int {
+	return r.withheld_excluded + r.withheld_unattributed + r.remote + r.withheld_by_id
+}
+
+// withheld_note is what the `withhold:` list removed, '' where it removed nothing.
+pub fn (r Subtraction) withheld_note() string {
+	if r.withheld_by_id == 0 {
+		return ''
+	}
+	return '${r.withheld_by_id} withheld by id (${r.withheld_ids.join(', ')})'
+}
+
+// note says which ids the database does not define carry ISO-TP, and how to withhold them: ''
+// where none does. Every front end says it in these words.
+pub fn (f IsotpFound) note() string {
+	if f.ids.len == 0 {
+		return ''
+	}
+	seen := if f.pairs.len > 0 {
+		' (answering each other: ${f.pairs.join(', ')})'
+	} else {
+		''
+	}
+	return 'ISO-TP on ids the database does not define, replayed blind beside the live ECU: ${f.ids.join(', ')}${seen} — add ${f.ranges.map(it.str()).join(', ')} to `withhold:` to leave them out'
 }
 
 // id_label formats one identifier the way a trace does, so its WIDTH is visible: three hex digits
@@ -167,6 +200,8 @@ pub struct Walker {
 mut:
 	tp       j1939.Transfers
 	verdicts map[u16]Decision // the announcement's decision, by (originator, destination)
+	withhold []IdRange        // the replay's `withhold:` list
+	spot     IsotpSpot        // the ids the database does not define, read for ISO-TP
 }
 
 pub fn new_walker(db candb.Database, exclude []string, replay_unattributed bool) Walker {
@@ -181,9 +216,24 @@ fn tkey(sa u8, da u8) u16 {
 }
 
 // decide is Decider.decide with the transfers followed, at `t_s` on the recording's clock (the
-// transfers expire on it). Standard frames, remote frames and everything that is not TP go
-// straight through.
+// transfers expire on it), then the `withhold:` list: a frame whose id it names is withheld,
+// whoever sends it. A frame on an id the database does not define is read for ISO-TP.
 pub fn (mut w Walker) decide(f transport.CanFrame, t_s f64) Decision {
+	dec := w.attributed(f, t_s)
+	if dec.verdict != .drop_remote && withholds(w.withhold, f) {
+		return Decision{
+			verdict: .drop_withheld
+		}
+	}
+	if dec.verdict == .keep_unknown && !dec.tp {
+		w.spot.add(f, t_s)
+	}
+	return dec
+}
+
+// attributed is the decision by the database: standard frames, remote frames and everything that
+// is not TP go straight to the Decider.
+fn (mut w Walker) attributed(f transport.CanFrame, t_s f64) Decision {
 	if !w.j1939 {
 		return w.d.decide(f)
 	}
@@ -261,6 +311,7 @@ pub enum Verdict {
 	drop_excluded     // an excluded node sends it
 	drop_unattributed // defined, no transmitter, policy says withhold
 	drop_remote       // a remote request, which this app cannot transmit at all
+	drop_withheld     // its id is on the replay's `withhold:` list
 }
 
 pub fn new_decider(db candb.Database, exclude []string, replay_unattributed bool) Decider {
@@ -508,7 +559,10 @@ pub fn subtract(log &canlog.Log, sel []u32, db candb.Database, exclude []string,
 			kept << i
 		}
 	}
-	return kept, acc.done(kept.len)
+	return kept, Subtraction{
+		...acc.done(kept.len)
+		isotp: w.spot.found()
+	}
 }
 
 // Tally accumulates verdicts into a Subtraction. Shared by the single-bus filter and the
@@ -530,6 +584,8 @@ mut:
 	pgn_hint_n  int
 	pgn_hint    map[u64]bool
 	tp_n        int
+	withheld_id map[u64]bool
+	by_id_n     int
 }
 
 // add records one verdict and reports whether the frame survives.
@@ -604,6 +660,11 @@ fn (mut t Tally) file(v Verdict, id u64) bool {
 			t.withheld_excluded++
 			return false
 		}
+		.drop_withheld {
+			t.withheld_id[id] = true
+			t.by_id_n++
+			return false
+		}
 	}
 }
 
@@ -625,6 +686,8 @@ pub fn (t Tally) done(kept int) Subtraction {
 		pgn_hint:              t.pgn_hint_n
 		pgn_hint_ids:          labels_of(t.pgn_hint)
 		tp_attributed:         t.tp_n
+		withheld_by_id:        t.by_id_n
+		withheld_ids:          labels_of(t.withheld_id)
 	}
 }
 
@@ -719,6 +782,14 @@ pub:
 	pgn_hint    int
 	// Frames of multi-packet transfers judged by their announcement (Subtraction.tp_attributed).
 	tp_attributed int
+	// Frames per identity (`key`), remote requests left out: what a `withhold:` list would
+	// withhold is counted from it (withheld_in) as the list is edited; and of those, the frames
+	// on ids the database does not define and on ids it names no sender for.
+	ids              map[u64]int
+	unknown_by       map[u64]int
+	unattributed_by  map[u64]int
+	// What the ids the database does not define showed of ISO-TP (Subtraction.isotp).
+	isotp IsotpFound
 }
 
 // census tallies one bus's entries — filter with on_bus first, for the reason on_bus states.
@@ -750,6 +821,9 @@ mut:
 	pgn_matched  int
 	pgn_hint     int
 	tp_n         int
+	ids          map[u64]int
+	unknown_by   map[u64]int
+	unattr_by    map[u64]int
 }
 
 pub fn new_census(db candb.Database) Census {
@@ -774,15 +848,21 @@ pub fn (mut c Census) add(f transport.CanFrame, t_s f64) {
 	if dec.tp {
 		c.tp_n++
 	}
+	if !f.rtr {
+		c.ids[key(f.id, f.extended)]++
+	}
 	match dec.verdict {
 		.drop_remote {
 			c.remote++
 		}
+		.drop_withheld {}
 		.keep_unknown {
 			c.unknown++
+			c.unknown_by[key(f.id, f.extended)]++
 		}
 		.keep_unattributed, .drop_unattributed {
 			c.unattributed++
+			c.unattr_by[key(f.id, f.extended)]++
 		}
 		.keep, .drop_excluded {
 			for n in dec.senders {
@@ -803,5 +883,9 @@ pub fn (c &Census) done() NodeCensus {
 		pgn_matched:   c.pgn_matched
 		pgn_hint:      c.pgn_hint
 		tp_attributed: c.tp_n
+		ids:             c.ids.clone()
+		unknown_by:      c.unknown_by.clone()
+		unattributed_by: c.unattr_by.clone()
+		isotp:           c.w.spot.found()
 	}
 }

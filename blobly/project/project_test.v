@@ -1,5 +1,6 @@
 module project
 
+import blobly.player
 import blobly.transport
 
 const sample = '
@@ -378,6 +379,30 @@ fn test_replay_bus_and_exclude_round_trip() {
 	assert r2.bus == 'CAN1', 'bus lost on save'
 	assert r2.exclude == ['SUT_ECU', 'ECM'], 'exclude lost on save: ${r2.exclude}'
 	assert r2.speed == 2.0 && r2.repeat
+}
+
+// A replay's `withhold:` is ids and ranges, hex or decimal, quoted or bare; it survives a save,
+// which declares schema 17, and an entry that is not an id refuses the file.
+fn test_replay_withhold_reads_ids_and_ranges() {
+	head := 'project:\n  name: r\nchannels:\n  - name: CAN1\n    type: can\n    interface: vcan0\n    mode: replay\n    replay:\n      source: cap.log\n'
+	p := parse(head + '      withhold: [0x7E0, 2024, "0x18DA0000-0x18DAFFFF", 0x18DB33F1]\n')!
+	r := p.channels[0].replay or { panic('replay missing') }
+	assert r.withhold == [player.IdRange{0x7E0, 0x7E0}, player.IdRange{2024, 2024},
+		player.IdRange{0x18DA0000, 0x18DAFFFF}, player.IdRange{0x18DB33F1, 0x18DB33F1}]
+	assert version_for(p) == 17
+	back := parse(p.to_yaml())!
+	r2 := back.channels[0].replay or { panic('replay lost on save') }
+	assert r2.withhold == r.withhold
+	empty := parse(head + '      withhold:\n')!
+	re := empty.channels[0].replay or { panic('replay missing') }
+	assert re.withhold == []
+	for bad in ['[0x7E8-0x7E0]', '[0x20000000]', '[ECU]', '[0x7E0-0x7E8-0x7EF]', '["0x"]', '{a: 0x7E0}'] {
+		if _ := parse(head + '      withhold: ${bad}\n') {
+			assert false, '${bad} was read'
+		} else {
+			assert err.msg().contains('replay withhold'), err.msg()
+		}
+	}
 }
 
 // A Vector channel decomposes to its own adapter, or the GUI cannot offer it and the bitrate

@@ -420,7 +420,7 @@ Per bus (a tree row `CAN1   [virtual:CAN1]  ·  Powertrain` with its enable tick
 | **DBCs** | list + Remove each + **＋ Add DBC** (browser, `*.dbc` / `*.arxml` / `*.arxmodel.toml` / `*.e3proj`; an ARXML with several CAN clusters asks which one, and an attached ARXML's **cluster...** changes it) | `bus.databases` |
 | manifest | `input_text` + **…** | telemetry CSV |
 | DoIP: tester/ecu addr, vin, eid | `input_text` | doip adapter only |
-| Replay: source / speed / loop, plus **Scan recording** — pick the recorded bus (`bus:`) and tick nodes to subtract (`exclude:`) | inputs + dialog | mode==replay only |
+| Replay: source / speed / loop / withhold (ids not replayed, `withhold:`), plus **Scan recording** — pick the recorded bus (`bus:`), tick nodes to subtract (`exclude:`), and withhold the ids it finds carrying ISO-TP | inputs + dialog | mode==replay only |
 
 Panel: **＋ Add bus** (append default `virtual` bus), **● modified**. Senders stay
 owned by the Generators panel; simulated nodes are edited in the File tab (the Simulation panel

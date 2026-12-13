@@ -1302,6 +1302,16 @@ fn (mut app App) draw_bus_editor(i int) bool {
 				}
 				app.dirty = true
 			}
+			cfg_field('withhold', 'Ids NOT replayed, whoever sends them: ids and ranges by commas, as 0x7E0, 0x7E8, 0x18DA0000-0x18DAFFFF. For traffic the databases do not attribute — diagnostics, as a rule: a recorded tester and its recorded answers, played back beside the live ECU, put a second answer and a stale flow control on the bus. Scan recording lists the ids carrying ISO-TP.',
+				sc)
+			vgui.set_next_item_width(320 * sc)
+			if vgui.input_text('##rwh${i}', mut app.cfg_bufs[i].replay_withhold_buf) {
+				app.dirty = true
+			}
+			withhold_of(vgui.buf_str(app.cfg_bufs[i].replay_withhold_buf)) or {
+				vgui.same_line()
+				vgui.text_colored(230, 80, 80, err.msg())
+			}
 			if app.draw_replay_scan(i, ch) {
 				vgui.tree_pop()
 				return true
@@ -1680,6 +1690,28 @@ fn (mut app App) draw_replay_scan(i int, ch project.Channel) bool {
 			return true
 		}
 	}
+	// what the row's `withhold:` leaves out, and the ids carrying ISO-TP it does not yet name
+	cur_wh := withhold_of(vgui.buf_str(app.cfg_bufs[i].replay_withhold_buf)) or {
+		if r := ch.replay { r.withhold.clone() } else { []player.IdRange{} }
+	}
+	if cur_wh.len > 0 {
+		vgui.text_dim('   withhold: ${player.withheld_in(cn.ids, cur_wh)} frames on the ids it lists are not replayed')
+	}
+	open_ids := cn.isotp.ranges.filter(!player.covers(cur_wh, it.lo))
+	if open_ids.len > 0 {
+		vgui.text_colored(230, 170, 60, '   ISO-TP on ${open_ids.map(it.str()).join(', ')}, ids the DBCs do not define — replayed blind beside the live ECU')
+		if cn.isotp.pairs.len > 0 {
+			vgui.text_dim('     answering each other: ${cn.isotp.pairs.join(', ')}')
+		}
+		vgui.text('     ')
+		vgui.same_line()
+		if vgui.small_button('withhold them##rwhiso${i}') {
+			mut ws := cur_wh.clone()
+			ws << open_ids
+			app.set_replay_withhold(i, ws)
+			return true
+		}
+	}
 	// J1939 (#171), before the summary of what the DBCs cannot place: frames the PGN placed are
 	// in the node counts above and this says so; frames it could not place are in `unknown`
 	// below, and on the bus this preview matters most for they are the SUT's own — said here,
@@ -1693,7 +1725,10 @@ fn (mut app App) draw_replay_scan(i int, ch project.Channel) bool {
 	if cn.tp_attributed > 0 {
 		vgui.text_dim('   ${cn.tp_attributed} frames of J1939 multi-packet transfers judged by their announcement (TP.CM)')
 	}
-	if cn.unattributed > 0 || cn.unknown > 0 || cn.remote > 0 {
+	// what replays of the frames the DBCs cannot place, once the row's `withhold:` has left its ids out
+	unattr_left := cn.unattributed - player.withheld_in(cn.unattributed_by, cur_wh)
+	unknown_left := cn.unknown - player.withheld_in(cn.unknown_by, cur_wh)
+	if unattr_left > 0 || unknown_left > 0 || cn.remote > 0 {
 		// The remote count is its own clause rather than folded into the first: those frames ASK
 		// for an id instead of sending it, so the DBC attributes the id perfectly well and simply
 		// cannot say who requested it (#179). Summed with the no-transmitter frames, the number a
@@ -1703,11 +1738,11 @@ fn (mut app App) draw_replay_scan(i int, ch project.Channel) bool {
 		// "0 frames carry no declared sender · 0 are on ids the DBCs do not define" before the one
 		// number that was not zero (self-review).
 		mut parts := []string{}
-		if cn.unattributed > 0 {
-			parts << '${cn.unattributed} frames carry no declared sender'
+		if unattr_left > 0 {
+			parts << '${unattr_left} frames carry no declared sender'
 		}
-		if cn.unknown > 0 {
-			parts << '${cn.unknown} are on ids the DBCs do not define'
+		if unknown_left > 0 {
+			parts << '${unknown_left} are on ids the DBCs do not define'
 		}
 		// ONLY IF THERE IS SOMETHING TO SUMMARISE. A recording of nothing but remote requests
 		// leaves `parts` empty, and this rendered a bare "— all replay regardless" directly above

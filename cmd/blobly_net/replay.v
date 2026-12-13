@@ -676,6 +676,7 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 			db:                  db
 			exclude:             ch.replay_exclude.clone()
 			replay_unattributed: true
+			withhold:            ch.replay_withhold.clone()
 		}
 	}
 	if specs.len == 0 {
@@ -735,10 +736,13 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 		// — the one line an operator gets, saying nothing about where the traffic went — and a
 		// mixed recording understated it. The CLI already named them; this did not (codex on
 		// #216).
-		mut gone := b.report.withheld_excluded + b.report.withheld_unattributed + b.report.remote
-		mut why := '${gone} withheld'
+		mut why := '${b.report.withheld()} withheld'
 		if b.report.remote > 0 {
 			why += ' (${b.report.remote} remote request(s), never replayed)'
+		}
+		wnote := b.report.withheld_note()
+		if wnote != '' {
+			why += '; ${wnote}'
 		}
 		// AND WHAT WILL BE REFUSED ON THE WAY OUT (#184): the mirror of fd_capability_warnings at
 		// Start. That one covers an FD ROW on a backend that refuses FD; this is a CLASSIC row —
@@ -763,6 +767,10 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 		}
 		if b.report.pgn_hint > 0 {
 			why += '; ${b.report.pgn_hint} unknown frame(s) share a PGN the DBC defines but cannot decide by (not declared J1939, or several transmitters) — replayed'
+		}
+		inote := b.report.isotp.note()
+		if inote != '' {
+			why += '; ${inote}'
 		}
 		if b.report.kept == 0 {
 			a.notify('replay ${b.dst}: nothing to replay, ${why}')

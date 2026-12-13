@@ -2,6 +2,7 @@ module project
 
 import os
 import yaml
+import blobly.player
 
 // every_writer_branch is a project setting what to_yaml can write, so each key it emits is
 // written once.
@@ -124,8 +125,9 @@ fn every_writer_branch() Project {
 		]
 		replay:            Replay{
 			source:  'r.log'
-			bus:     'can0'
-			exclude: ['Engine']
+			bus:      'can0'
+			exclude:  ['Engine']
+			withhold: [player.IdRange{0x7E0, 0x7E8}]
 		}
 	}
 	doip_row := Channel{

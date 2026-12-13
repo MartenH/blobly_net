@@ -68,7 +68,7 @@ fn build_key_table() map[string]KeySection {
 			keys: ['brp', 'tseg1', 'tseg2', 'sjw']
 		}
 		'replay':      KeySection{
-			keys: ['source', 'speed', 'loop', 'bus', 'exclude']
+			keys: ['source', 'speed', 'loop', 'bus', 'exclude', 'withhold']
 		}
 		'nm':          KeySection{
 			keys: ['lo', 'hi', 'ext', 'timeout_ms', 'cycle_ms']

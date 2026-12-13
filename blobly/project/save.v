@@ -311,6 +311,9 @@ pub fn (p Project) to_yaml() string {
 			if replay.exclude.len > 0 {
 				b.writeln('      exclude: [${replay.exclude.map(yaml_scalar(it)).join(', ')}]')
 			}
+			if replay.withhold.len > 0 {
+				b.writeln('      withhold: [${replay.withhold.map("'${it.str()}'").join(', ')}]')
+			}
 			b.writeln('      speed: ${num(replay.speed)}')
 			b.writeln('      loop: ${replay.repeat}')
 		}
