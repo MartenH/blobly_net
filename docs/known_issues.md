@@ -165,7 +165,7 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   from closed channel behavior as in Go"; `sync.channel_select_lang`). Written as an expression
   (`ok := select { … }`) the same select returns `false` and runs no branch, as V's docs say.
   `transport.InprocBus.recv` used the expression form to answer a closed queue with
-  `bus is closed` (it waits on a semaphore now, #689, and reads the close from `try_pop`); before
+  `bus is closed` (it waits on a semaphore now, #689, and reads the close from its queue, `InprocQueue.pop`); before
   that a closed inproc bus delivered an endless stream of id-0 empty
   frames, which a stop-sliced ISO-TP receive skipped as not its own and asked again — a spin
   (#401). Where a closed channel is possible, take the `select` as an expression and read its
@@ -191,9 +191,10 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   one allocation of the element per call: the transform treats a struct local passed to a
   `voidptr` parameter as escaping (callback userdata), and `try_pop`'s destination is one. A plain
   `mut` argument, an explicit `voidptr(&f)` and `<-ch` stay on the stack, and `5f7d4d0` kept this
-  one there too. `transport.InprocBus.recv` pops into a field of the bus instead (`rx`), which
-  `blobly/transport/alloc_test.v` holds; the other `try_pop` sites (`lin`, `player/chunked.v`, the
-  Diagnostics panel's request queue) are not per-frame hot paths and keep their locals.
+  one there too. The in-process bus no longer receives through a channel (`InprocQueue`, whose
+  `pop` takes a plain `mut` argument; `blobly/transport/alloc_test.v` holds it); the `try_pop`
+  sites left (`lin`, `player/chunked.v`, the Diagnostics panel's request queue) are not per-frame
+  hot paths and keep their locals.
 - 🟢 **`spawn` could pass an `f64` argument as zero (pre-V3 compiler).** `spawn read_passes(path,
   specs, rows, t0, pos, ch)` delivered `pos` = 0.03 to the thread as 0.0, every time, with no
   warning (`-old-compiler`, #172). V3 delivers it intact (checked on `0535623` and master

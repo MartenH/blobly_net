@@ -81,14 +81,15 @@ fn bytes_per_send(mut r Run, gi int, mut sub transport.Bus) !f64 {
 	g.cyclic = true
 	g.s.cycle_ms = 1
 	g.told = true
-	for _ in 0 .. 50 {
+	n := 1000
+	// the measured backlog once first: the subscriber's queue grows to it and keeps that size
+	for _ in 0 .. n {
 		g.grid.restart()
 		g.serve(mut bus, time.sys_mono_now() / 1_000_000)
 	}
 	for {
 		sub.recv(0) or { break }
 	}
-	n := 1000
 	sent0 := g.sent
 	before := u64(gc_heap_usage().total_bytes)
 	for _ in 0 .. n {
