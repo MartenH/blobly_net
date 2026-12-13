@@ -19,7 +19,8 @@
 #
 # and a fourth where the engine answers: the simulated Engine (it sends EEC1 from SA 0x00)
 # answers an RTS/CTS connection aimed at 0x00, so a script sending PropA_Cfg (0x21 to 0x00) by
-# name gets its CTS and acknowledgement:
+# name gets its CTS and acknowledgement, and a Request for EEC1 (which the database gives no
+# cycle) with EEC1:
 #
 #   Conn (simulates Engine), ConnPeer
 #

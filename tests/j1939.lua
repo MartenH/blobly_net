@@ -1,7 +1,7 @@
 -- @project ../projects/j1939-script.blobnet
 -- J1939 from a script: the transport protocol rejoined and the address directory, on three rows
--- of one in-process wire. The engine answers nothing on J1939, so the script plays every node:
--- Peer (SA 0x21) and Other (SA 0x00) send, J1939 (its database declares J1939) listens.
+-- of one in-process wire, where the script plays every node: Peer (SA 0x21) and Other (SA 0x00)
+-- send, J1939 (its database declares J1939) listens. On the Conn wire a simulated node answers.
 
 local TP_CM, TP_DT, CLAIM = 0xEC00, 0xEB00, 0xEE00
 
@@ -208,6 +208,19 @@ test("a message to one node is an RTS/CTS connection the simulated node answers"
   check.equal(string.unpack("<I2", m.data, 2), 200)
   check.equal(m.data:byte(16), 0x77)
   check.equal(#j1939.faults("ConnPeer"), 0)
+end)
+
+test("the simulated node answers a Request for a group it sends", function()
+  drain("ConnPeer")
+  -- EEC1 has no cycle: the simulated Engine (SA 0x00) sends it when asked, once
+  check.equal(bus.recv("ConnPeer", 100), nil)
+  bus.send("ConnPeer", jid(6, 0xEA00, 0x00, 0xF9), string.char(0x04, 0xF0, 0x00), { ext = true })
+  local f = expect("ConnPeer", 0x0CF00400, 500, { ext = true })
+  check.equal(#f.data, 8)
+  check.equal(bus.recv("ConnPeer", 100), nil)
+  -- a group it does not send is left unanswered
+  bus.send("ConnPeer", jid(6, 0xEA00, 0x00, 0xF9), string.char(0xF1, 0xFE, 0x00), { ext = true })
+  check.equal(bus.recv("ConnPeer", 100), nil)
 end)
 
 test("a connection nobody answers ends at its wait", function()

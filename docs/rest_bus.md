@@ -444,6 +444,8 @@ Give a simulated node a `uds:` block and it becomes its own diagnostic target, w
 addresses, DIDs and DTCs, so a tester can address each simulated ECU apart
 ([a UDS server per ECU](simulation.md#diagnostics-a-uds-server-per-ecu)). A node's `responses:`
 rules answer a request frame with a response frame ([answering requests](simulation.md#answering-requests)).
+On a J1939 bus a simulated node answers a Request for a parameter group it sends, with nothing
+to configure ([j1939.md](j1939.md#a-request-for-a-parameter-group)).
 
 Over Ethernet, a `type: doip` row hosts a DoIP entity for the node listed in its own
 `simulation:`. That node is addressed by the row's `tester_address` / `ecu_address` and has no
@@ -811,7 +813,8 @@ restbus --create bench.blobnet --exclude Body --dbc dbc/restbus_learned.dbc \
     there, and the note says how much of the recording they hold
     (`..., the recording's first 612.4 s`). Cycles and values are still learned from all of it.
   - A frame that answered something the ECU under test asked is in the track like any other:
-    it goes out when the recording sent it, asked or not.
+    it goes out when the recording sent it, asked or not. A J1939 message is sent besides when
+    a Request asks for its group ([j1939.md](j1939.md#a-request-for-a-parameter-group)).
 - **Not learned:** the messages of the ECU under test; the counter and checksum of a protected
   window that was populated, which the simulated node stamps live; the frame a node announces
   network management on.

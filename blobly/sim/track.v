@@ -94,6 +94,12 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		}
 		e.track << TrackPoint{f.at_ms, at[0], at[1], data, -1}
 	}
+	// asked for before its first occurrence is sent (SimMessage.answer), a message is that one
+	for p in e.track {
+		if e.ecus[p.ecu].messages[p.msg].rec.len == 0 {
+			e.ecus[p.ecu].messages[p.msg].rec = p.data
+		}
+	}
 	for key, n in resized {
 		msg := e.ecus[sender[key][0]].messages[sender[key][1]].msg
 		e.say_once('track|${msg.name}', '${msg.name}: ${n} of its ${frames[key]} recorded frames are not the ${msg.payload_len()} bytes its database gives it, and are sent at that length')
@@ -180,7 +186,7 @@ fn (mut e Engine) step_track(now_ms f64, send fn (f transport.CanFrame) bool) {
 		p := e.track[e.track_i]
 		mut m := &e.ecus[p.ecu].messages[p.msg]
 		m.rec = p.data
-		m.rec_to = p.to
+		m.to = p.to
 		m.emit(now_ms, mut e, e.ecus[p.ecu].name, send)
 		e.trk.pass = e.track_pass
 		e.trk.upto_ms = p.at_ms

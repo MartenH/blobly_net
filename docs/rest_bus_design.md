@@ -173,7 +173,9 @@ and need extracting again.
    recording (a message of another node that follows a change in one of ours at a steady delay, a
    status signal that follows a request signal) are proposed as rules for a person to confirm;
    UDS requests the ECU sends as a client are answered by the per-node servers. Its shape is
-   decided after phases 0–3 show what is still missing.
+   decided after phases 0–3 show what is still missing. One answer is built: a J1939 Request is
+   answered by the simulated node that sends the group asked for
+   ([j1939.md](j1939.md#a-request-for-a-parameter-group)).
 
 ## What stays out
 

@@ -124,17 +124,20 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 
 // unsent_note says how many of an ECU's messages it never sends, '' for none: no cycle
 // (Message.cyclic_period), no response rule answering with it, and no generator to change it
-// where it is sent on a change (a value a script sets sends it too; the hint says which signals).
+// where it is sent on a change (a value a script sets sends it too; the hint says which signals;
+// a J1939 message among them is still sent when a Request asks for it, which the hint says too).
 // An NM message (Message.nm) is the node's announcement, which the NM notes speak for.
 pub fn unsent_note(ecu SimEcu) string {
 	mut names := []string{}
 	mut by_type := false
 	mut by_signal := false
+	mut by_request := false
 	for m in ecu.messages {
 		if m.sends() || m.msg.nm
 			|| ecu.rules.any(it.resp_id == m.msg.id && it.resp_ext == m.msg.ext) {
 			continue
 		}
+		by_request = by_request || (m.msg.j1939 && m.msg.ext)
 		rule := m.msg.change_sends()
 		by_signal = by_signal || rule.by_signal
 		by_type = by_type || (rule.by_type && !rule.by_signal)
@@ -150,6 +153,9 @@ pub fn unsent_note(ecu SimEcu) string {
 	}
 	if by_signal {
 		hint += '; a message a signal sends (GenSigSendType) is sent when a generator or a value set changes such a signal'
+	}
+	if by_request {
+		hint += '; a J1939 message is sent when a Request (PGN 0xEA00) asks for its group'
 	}
 	return '${names.len} of its ${ecu.messages.len} messages are never sent, with no cycle to send them on (${shown})${hint}'
 }
