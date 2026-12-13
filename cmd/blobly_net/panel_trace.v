@@ -567,6 +567,10 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, wh
 	}
 	if r.refused {
 		g.refused = true
+		// a group nothing of was accepted shows its newest refusal
+		if g.count == 0 {
+			g.last = r
+		}
 		// the verdict folds in, the METRICS do not: a refused frame was never on the
 		// wire, and counting it into count/cycle showed a bus-off group still cycling
 		// while the header said TX 0 (codex #143 r2). last/prev stay too — the

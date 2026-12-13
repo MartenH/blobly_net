@@ -55,8 +55,8 @@ pub fn (mut h Held[T]) retire(r T) ?u64 {
 }
 
 // mark gives a verdict that came after its frame left the ring: no echo (`refused` false), or the
-// driver's refusal, which marks the group and takes the frame out — out of the cycle too where it
-// is the newest and the one measured last. Answers the seq of a frame no longer held.
+// driver's refusal, which marks the group and takes the frame out of what is shown and measured.
+// Answers the seq of a frame no longer held.
 pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 	if !refused {
 		if h.n >= 1 && h.last.seq == seq {
@@ -73,6 +73,8 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 		if h.can_undo {
 			h.cyc = h.cyc_was
 			h.can_undo = false
+		} else if h.n >= 2 {
+			h.cyc = without_newest(h.cyc, h.prev.t_ms)
 		}
 		if h.n == 1 {
 			h.refused_row = h.last
@@ -87,6 +89,15 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 	}
 	if h.n >= 2 && h.prev.seq == seq {
 		h.refused = true
+		h.cyc = without(h.cyc, h.prev.t_ms, h.last.t_ms)
+		// cyc_was ends at prev: undoable still where what it measured before prev is known
+		if h.can_undo {
+			if h.n >= 3 || h.cyc_was.count < 2 {
+				h.cyc_was = without_newest(h.cyc_was, h.before.t_ms)
+			} else {
+				h.can_undo = false
+			}
+		}
 		h.prev = h.before
 		h.before = T{}
 		h.n--
@@ -94,9 +105,34 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 	}
 	if h.n >= 3 && h.before.seq == seq {
 		h.refused = true
+		h.cyc = without(h.cyc, h.before.t_ms, h.prev.t_ms)
+		if h.can_undo {
+			h.cyc_was = without(h.cyc_was, h.before.t_ms, h.prev.t_ms)
+		}
 		h.before = T{}
 		h.n--
 		return seq
 	}
 	return none
+}
+
+// without is window `w` less a frame at `t` that is not its newest, `newer_t` the frame after it;
+// a frame outside the window (before a restart) leaves it as it is.
+fn without(w Window, t f64, newer_t f64) Window {
+	if w.count < 2 || t < w.first_t || t >= w.last_t {
+		return w
+	}
+	if t == w.first_t {
+		return Window{newer_t, w.last_t, w.count - 1, 0}
+	}
+	return Window{w.first_t, w.last_t, w.count - 1, if w.second_t == t { 0 } else { w.second_t }}
+}
+
+// without_newest is window `w` less its newest frame, `older_t` the frame before it.
+fn without_newest(w Window, older_t f64) Window {
+	if w.count < 2 {
+		return Window{}
+	}
+	n := w.count - 1
+	return Window{w.first_t, older_t, n, if n < 3 || w.second_t == w.last_t { 0 } else { w.second_t }}
 }

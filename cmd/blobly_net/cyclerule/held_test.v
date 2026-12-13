@@ -119,3 +119,41 @@ fn test_a_new_run_restarts_the_cycle() {
 	h.retire(Row{ ...row(2, 5000), run: 2 })
 	assert h.cyc.count == 1
 }
+
+fn test_a_late_refusal_of_an_older_frame_leaves_its_interval_out() {
+	mut h := Held[Row]{}
+	h.retire(row(0, 0))
+	h.retire(row(1, 100))
+	h.retire(row(2, 200))
+	h.mark(1, true)
+	assert h.cyc.count == 2
+	assert cycle_ms(h.cyc)? == 200.0
+	// the newest refused too: one accepted frame is left, and nothing to measure
+	h.mark(2, true)
+	assert h.cyc.count == 1
+	assert cycle_ms(h.cyc) == none
+}
+
+fn test_a_late_refusal_of_the_first_measured_frame_moves_the_window() {
+	mut h := Held[Row]{}
+	h.retire(row(0, 0))
+	h.retire(row(1, 100))
+	h.retire(row(2, 300))
+	h.mark(0, true)
+	assert h.cyc.first_t == 100.0
+	assert cycle_ms(h.cyc)? == 200.0
+	h.mark(2, true)
+	assert h.cyc.count == 1
+}
+
+fn test_two_late_refusals_of_the_newest_each_take_one_frame_out() {
+	mut h := Held[Row]{}
+	for i in 0 .. 4 {
+		h.retire(row(u64(i), f64(i) * 100))
+	}
+	h.mark(3, true)
+	h.mark(2, true)
+	assert h.shown().map(it.seq) == [u64(1)]
+	assert h.cyc.count == 2
+	assert cycle_ms(h.cyc)? == 100.0
+}
