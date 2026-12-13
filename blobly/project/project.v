@@ -263,6 +263,9 @@ pub:
 	withhold []player.IdRange
 	speed    f64 = 1.0
 	repeat   bool // yaml key `loop`
+	// The nodes simulated on the row's wire (`Project.live_on_wire`), whose recorded frames the
+	// replay's report counts where it replays them too. Not in the file: set by whoever runs it.
+	live []string
 }
 
 // replay_speed_of reads a replay speed typed as text: surrounding space is ignored (V3's `f64()`

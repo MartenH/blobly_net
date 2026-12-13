@@ -1674,12 +1674,14 @@ fn (mut app App) draw_replay_scan(i int, ch project.Channel) bool {
 	} else {
 		vgui.text_dim('   the attached DBCs attribute no frames on this bus to any node — nothing to exclude by sender')
 	}
+	live := app.proj.live_on_wire(i)
 	for n in nodenames {
 		cnt := cn.nodes[n] or { 0 }
 		was := n in cur_ex
 		vgui.text('     ')
 		vgui.same_line()
-		if vgui.checkbox('${n}  —  ${cnt} frames##rex${i}_${n}', was) != was {
+		sim_mark := if n in live && !was { '  —  simulated on this wire: tick to send it live only' } else { '' }
+		if vgui.checkbox('${n}  —  ${cnt} frames${sim_mark}##rex${i}_${n}', was) != was {
 			mut ex := cur_ex.clone()
 			if !was {
 				ex << n

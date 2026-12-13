@@ -529,6 +529,30 @@ frames; a signal message that never does and whose first bytes spell a service w
 too. In the GUI a **withhold them** button under the line adds the ids to the row's `withhold:`
 field. `projects/replay-withhold.blobnet` replays a recording with a tester on it both ways.
 
+### Answering requests during a replay
+
+A replay row may simulate nodes as any CAN row does (`nodes:`): their `uds:` servers and their
+`responses:` rules answer the live ECU while the recording plays, so with the recorded
+diagnostics withheld the rest bus answers live instead of the recording answering beside it.
+A node simulated on the replayed wire (by this row or another enabled row on it) sends its own
+frames live, so where the recording holds them too, put the node in `exclude:` as well. The
+replay's report says where it does not
+(`SUT (20 frames) simulated on this wire and replayed too — add SUT to exclude: to send it live
+only`), and Scan recording marks such a node beside its tick. Excluded, a node's recorded
+messages that its simulation does not send (an event message nothing triggers) are not sent at
+all:
+
+```yaml
+    mode: replay
+    replay: { source: logs/drive.mf4, exclude: [SUT_ECU, BodyECU], withhold: [0x7DF, 0x7E0-0x7EF] }
+    nodes:
+      - name: BodyECU
+        responses: [{ request: "0x101", response: "0x102", byte: 0, add: 1 }]
+        uds: { rx: "0x7E0", tx: "0x7E8", dids: [{ id: "0xF190", text: "LIVE" }] }
+```
+
+`projects/replay-answer.blobnet` is the example.
+
 Headless, `cmd/restbus` does the same from a source checkout (`./scripts/setup_env.sh` installs
 the toolchain); `restbus` below stands for `v -enable-globals run cmd/restbus/main.v`:
 
@@ -551,7 +575,8 @@ way.
 
 Prefer a recording when the ECU's behaviour depends on realistic signal values, jitter or event
 traffic no generator reproduces. Prefer the database for everything else: a recording cannot
-answer a request (withhold its recorded diagnostics, above, and nothing answers them), its counters and checksums are the recorded ones (a receiver policing counter
+answer a request (withhold its recorded diagnostics and simulate the node that answers them,
+above), its counters and checksums are the recorded ones (a receiver policing counter
 continuity flags each loop wrap), and nothing in it can be changed or broken on demand. The two
 mix: a replay row for one bus beside database-driven rows for the others. In the GUI the replay
 row plays at Start; headless (the Lua runner, Python) it comes up as a plain bus and plays when
@@ -947,7 +972,8 @@ attached.
   (`GenSigSendType`) is never sent.
 - **No GUI field sets a simulated signal.** Use a generator in the project or a script (the Script
   panel runs Lua).
-- **A recording cannot answer**, and its counters and checksums are the recorded ones.
+- **A recording cannot answer**: a node simulated on the replayed wire answers in its place. Its
+  counters and checksums are the recorded ones.
 
 [What it cannot do yet](simulation.md#what-it-cannot-do-yet) lists the rest, diagnostics and DoIP
 included.

@@ -36,6 +36,7 @@ pub:
 	db       candb.Database
 	exclude  []string
 	withhold []player.IdRange // ids withheld whoever sends them (the row's `withhold:`)
+	live     []string         // the nodes simulated on the wire, whose replayed frames are counted
 }
 
 // Opener opens a target's bus (`iface`, for the row `name`): transport.open by default; the GUI's
@@ -203,6 +204,7 @@ pub fn plan_until(source string, targets []Target, stop fn () bool) !Plan {
 			db:      t.db
 			exclude:  t.exclude.clone()
 			withhold: t.withhold.clone()
+			live:     t.live.clone()
 		}
 		dbs << t.db
 		excluded << t.exclude
@@ -242,6 +244,10 @@ pub fn plan_until(source string, targets []Target, stop fn () bool) !Plan {
 		wnote := r.withheld_note()
 		if wnote != '' {
 			line += '; ${wnote}'
+		}
+		lnote := r.live_note()
+		if lnote != '' {
+			line += '; ${lnote}'
 		}
 		inote := r.isotp.note()
 		if inote != '' {
@@ -632,6 +638,7 @@ pub fn start_rows(rows []Row, a Ask) !&Session {
 			db:      r.db
 			exclude:  a.exclude or { cfg.exclude }
 			withhold: cfg.withhold
+			live:     cfg.live
 		}
 	}
 	return start(source, targets,

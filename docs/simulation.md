@@ -1260,7 +1260,7 @@ DBC does not define are counted separately and replay regardless (the same polic
 itself applies — the preview and the subtraction share one attribution, `player.census`
 beside the `Decider`), less what the row's `withhold:` field leaves out, which is counted as
 the field is edited. Ids the DBCs do not define that carry ISO-TP are named, with a **withhold
-them** button. Scan is display-only: Start opens the recording for itself either way.
+them** button. A node simulated on the wire is marked beside its tick. Scan is display-only: Start opens the recording for itself either way.
 
 **A large `.mf4` is streamed.** From `BLOBLY_MF4_STREAM_MB` MiB (64 by default; `0` streams every
 `.mf4`) a recording is not loaded: Start and Scan read it once for its buses and census, and it
@@ -1297,8 +1297,12 @@ screen, where nothing was transmitted.
 bench. A recording cannot answer a request, and its alive counters and CRCs are the recorded
 ones — consistent within a lap, jumping backwards at a `loop:` wrap, where a receiver policing
 counter continuity will flag them once per lap. Simulated nodes stamp those fresh (`protect:`)
-and can answer (`responses:`). What replay buys instead is traffic no generator reproduces: real
-signal values, real jitter, real event-driven messages, from the car itself.
+and can answer (`responses:`). The two mix on one wire: a replay row's `nodes:` are simulated
+while it plays, answering with their `uds:` servers and `responses:` rules; the replay's report
+names a simulated node whose recorded frames it replays too, for `exclude:`
+([rest_bus.md](rest_bus.md#answering-requests-during-a-replay)). What replay buys instead is
+traffic no generator reproduces: real signal values, real jitter, real event-driven messages,
+from the car itself.
 
 **Headless, it works.** `cmd/restbus` replays one recorded bus onto a live one with the ECU
 under test subtracted:

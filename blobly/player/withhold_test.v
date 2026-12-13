@@ -107,3 +107,36 @@ fn test_the_census_counts_what_a_list_would_withhold() {
 	assert withheld_in(cn.unknown_by, [IdRange{0x100, 0x100}]) == 0
 	assert cn.unattributed_by.len == 0
 }
+
+// A node simulated on the destination wire whose recorded frames replay too is counted and named;
+// one with no frame replayed, or excluded, is not.
+fn test_a_node_simulated_on_the_wire_and_replayed_is_said() {
+	entries := [
+		entry(0.00, 0x100, false, [u8(1), 0, 0, 0, 0, 0, 0, 0]),
+		entry(0.01, 0x200, false, [u8(2), 0, 0, 0, 0, 0, 0, 0]),
+		entry(0.02, 0x100, false, [u8(3), 0, 0, 0, 0, 0, 0, 0]),
+	]
+	plan := build_multi(entries, [
+		BusSpec{
+			src:  'can0'
+			dst:  'inproc:rest'
+			db:   sut_db()
+			live: ['Gateway', 'Other', 'SUT']
+		},
+	])
+	r := plan.buses[0].report
+	assert r.live == [LiveReplayed{'Other', 2}, LiveReplayed{'SUT', 1}]
+	assert r.kept == 3
+	assert r.live_note() == 'Other (2 frames), SUT (1 frame) simulated on this wire and replayed too — add Other, SUT to `exclude:` to send them live only'
+	ex := build_multi(entries, [
+		BusSpec{
+			src:     'can0'
+			dst:     'inproc:rest'
+			db:      sut_db()
+			exclude: ['Other']
+			live:    ['Other']
+		},
+	])
+	assert ex.buses[0].report.live == []
+	assert ex.buses[0].report.live_note() == ''
+}

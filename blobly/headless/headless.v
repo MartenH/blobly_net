@@ -78,6 +78,8 @@ pub:
 	nm ?nm.Config
 	// the row's index in the project, which a simulated node's NM request is keyed on
 	row int
+	// the nodes simulated on the row's wire (Project.live_on_wire), which its replay reports on
+	live []string
 }
 
 // fault_target is this row as sim.FaultTarget.arm judges a fault on it.
@@ -100,6 +102,7 @@ pub fn (c Channel) replay_cfg(proj_dir string) ?project.Replay {
 	return project.Replay{
 		...r
 		source: project.resolve_asset(proj_dir, r.source)
+		live:   c.live.clone()
 	}
 }
 
@@ -459,6 +462,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			sources: row_sources(ch, os.dir(proj_path), db_files)
 			nm:      r.nm_config(ch)
 			row:     ci
+			live:    proj.live_on_wire(ci)
 		}
 		// DoIP is a different carrier, not a CAN bus: no frames, no ISO-TP, and the entity is
 		// reached by logical address over TCP. Nothing outside blobly/doip ever started one,

@@ -48,6 +48,23 @@ fn (p Project) wire_rows(i int) []int {
 	return out
 }
 
+// live_on_wire is the nodes the enabled CAN rows of row `i`'s wire simulate, each once: a replay
+// onto that wire says where it replays their recorded frames too.
+pub fn (p Project) live_on_wire(i int) []string {
+	if i < 0 || i >= p.channels.len {
+		return []
+	}
+	mut out := []string{}
+	for j in p.wire_rows(i) {
+		for n in p.channels[j].all_nodes() {
+			if n.name !in out {
+				out << n.name
+			}
+		}
+	}
+	return out
+}
+
 // derives_rest is whether row `i` takes the project's rest bus: an enabled CAN row with
 // databases, the first such on its wire in project order, so two rows reading one wire do not
 // each simulate it. A wire takes none where an enabled row of it only listens (`listen_only`),

@@ -186,3 +186,32 @@ fn test_a_message_shared_with_a_simulated_node_is_said() {
 	]
 	assert under_test_notes(['Door', 'Gateway'], [db]) == []
 }
+
+// The nodes simulated on a wire are those of its enabled CAN rows, each once.
+fn test_live_on_wire_is_every_enabled_row_of_the_wire() {
+	p := parse('project:
+  name: t
+buses:
+  - name: rec
+    adapter: virtual
+    address: W
+    mode: replay
+    nodes: [{ name: Door }, { name: Seat }]
+  - name: other
+    adapter: virtual
+    address: W
+    nodes: [{ name: Seat }, { name: Gate }]
+  - name: off
+    adapter: virtual
+    address: W
+    enabled: false
+    nodes: [{ name: Idle }]
+  - name: elsewhere
+    adapter: virtual
+    address: X
+    nodes: [{ name: Far }]
+') or { panic(err) }
+	assert p.live_on_wire(0) == ['Door', 'Seat', 'Gate']
+	assert p.live_on_wire(3) == ['Far']
+	assert p.live_on_wire(9) == []
+}
