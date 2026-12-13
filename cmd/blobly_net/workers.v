@@ -1614,6 +1614,8 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 			pch = a.proj.channels[ch.proj_idx]
 		}
 		a.mu.lock()
+		// the nodes a run simulates on the row's wire; none while stopped, when nothing is
+		live := if a.running { a.proj.live_on_wire(ch.proj_idx) } else { []string{} }
 		// the run's price while one runs, else the rows as they are now (a run's is kept until
 		// the next Start)
 		nominal, data_rate := if a.running {
@@ -1659,6 +1661,7 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 				?project.Replay(project.Replay{
 					...r
 					source: a.resolve_asset(r.source)
+					live:   live
 				})
 			} else {
 				none

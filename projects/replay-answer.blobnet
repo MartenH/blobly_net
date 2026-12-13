@@ -1,0 +1,54 @@
+# Blobly Net project — a replayed wire that answers requests live (#734), zero drivers.
+#
+# ../samples/diag-replay.log holds Powertrain (0x100, sent by SUT) beside a recorded UDS exchange
+# on 0x7E0/0x7E8 and tester-present on 0x7DF. ANSWER replays it with those diagnostic ids
+# withheld, and simulates BodyECU on the same wire: its `uds:` server answers on 0x7E0/0x7E8 and
+# its `responses:` rule answers a Request (0x101) with a Response (0x102), so the rest bus answers
+# the live ECU instead of a recording answering beside it.
+#
+# TWICE simulates SUT, whose Powertrain the recording holds, without excluding it: the replay's
+# report says SUT is sent twice, live and from the recording, and how to leave the recording out.
+#
+#   ./scripts/runtests.sh tests/replay_answer.lua
+project:
+  name: replay-answer
+  version: 17
+
+channels:
+  - name: ANSWER
+    type: can
+    interface: inproc:ANSWER
+    bitrate: 500000
+    mode: replay
+    enabled: true
+    databases:
+      - ../dbc/blobly_net.dbc
+    replay:
+      source: ../samples/diag-replay.log
+      withhold: [0x7DF, 0x7E0-0x7EF]
+      speed: 1.0
+      loop: false
+    nodes:
+      - name: BodyECU
+        responses:
+          - { request: "0x101", response: "0x102", byte: 0, add: 1 }
+        uds:
+          rx: "0x7E0"
+          tx: "0x7E8"
+          dids:
+            - { id: "0xF190", text: "BLOBLY-BODY-LIVE" }
+  - name: TWICE
+    type: can
+    interface: inproc:TWICE
+    bitrate: 500000
+    mode: replay
+    enabled: true
+    databases:
+      - ../dbc/blobly_net.dbc
+    replay:
+      source: ../samples/diag-replay.log
+      withhold: [0x7DF, 0x7E0-0x7EF]
+      speed: 1.0
+      loop: false
+    nodes:
+      - name: SUT

@@ -30,6 +30,7 @@ pub:
 	exclude             []string
 	replay_unattributed bool = true
 	withhold            []IdRange // ids withheld whoever sends them (`withhold:`)
+	live                []string  // nodes simulated on the destination wire, whose replayed frames are counted
 }
 
 // BusPlan is what one mapping did, kept per bus rather than summed. A total would hide the case
@@ -104,6 +105,7 @@ mut:
 	walkers []Walker
 	tallies []Tally
 	sources []int
+	live_n  []map[string]int // per spec: frames replayed per node simulated on the wire
 	t0      f64
 	end     f64
 	seen    bool
@@ -117,6 +119,7 @@ pub fn new_planner(specs []BusSpec) Planner {
 		mut w := new_walker(sp.db, sp.exclude, sp.replay_unattributed)
 		w.withhold = sp.withhold.clone()
 		p.walkers << w
+		p.live_n << map[string]int{}
 		p.tallies << Tally{}
 		p.sources << 0
 	}
@@ -162,7 +165,16 @@ pub fn (mut p Planner) keep(log &canlog.Log, ri int) bool {
 		}
 	}
 	f := log.frame(ri) // a view: the verdict reads id, width, RTR and length
-	return p.tallies[i].add_decision(p.walkers[i].decide(f, r.t_s), f)
+	dec := p.walkers[i].decide(f, r.t_s)
+	kept := p.tallies[i].add_decision(dec, f)
+	if kept && p.specs[i].live.len > 0 {
+		for s in dec.senders {
+			if s in p.specs[i].live {
+				p.live_n[i][s]++
+			}
+		}
+	}
+	return kept
 }
 
 // plans is the census so far: what each bus sourced, and what its subtraction withheld.
@@ -180,6 +192,7 @@ pub fn (p Planner) plans() []BusPlan {
 				...r
 				kept:  p.sources[i] - r.withheld()
 				isotp: p.walkers[i].spot.found()
+				live:  live_replayed(sp.live, p.live_n[i])
 			}
 		}
 	}

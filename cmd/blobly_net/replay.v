@@ -472,9 +472,11 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 	mut a := unsafe { app }
 	a.mu.lock()
 	mut chans := []Chan{}
+	mut live := [][]string{} // per row: the nodes this run simulates on its wire
 	for ci in cis {
 		if ci < a.chans.len {
 			chans << a.chans[ci]
+			live << a.proj.live_on_wire(a.chans[ci].proj_idx)
 		}
 	}
 	a.mu.unlock()
@@ -657,7 +659,7 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 	}
 	buses := src.buses
 	mut specs := []player.BusSpec{}
-	for ch in chans {
+	for k, ch in chans {
 		src_label := resolve_replay_bus(buses, ch) or {
 			// The WHOLE group, not just this channel: the others would otherwise transmit a
 			// partial plan, which is the same incomplete cross-bus picture as a destination that
@@ -677,6 +679,7 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 			exclude:             ch.replay_exclude.clone()
 			replay_unattributed: true
 			withhold:            ch.replay_withhold.clone()
+			live:                live[k]
 		}
 	}
 	if specs.len == 0 {
@@ -743,6 +746,10 @@ fn replay_group(app &App, source string, cis []int, gen u64, token u64) {
 		wnote := b.report.withheld_note()
 		if wnote != '' {
 			why += '; ${wnote}'
+		}
+		lnote := b.report.live_note()
+		if lnote != '' {
+			why += '; ${lnote}'
 		}
 		// AND WHAT WILL BE REFUSED ON THE WAY OUT (#184): the mirror of fd_capability_warnings at
 		// Start. That one covers an FD ROW on a backend that refuses FD; this is a CLASSIC row —

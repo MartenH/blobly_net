@@ -99,6 +99,38 @@ pub:
 	// The ids the database does not define that carry ISO-TP, and the pairs of them seen answering
 	// each other: diagnostics, replayed blind unless withheld (IsotpSpot).
 	isotp IsotpFound
+	// The nodes simulated on the destination wire whose recorded frames are replayed too
+	// (BusSpec.live), each with its count: a node sent live and from the recording at once.
+	live []LiveReplayed
+}
+
+// LiveReplayed is a node simulated on the destination wire and the frames of it the replay keeps.
+pub struct LiveReplayed {
+pub:
+	node   string
+	frames int
+}
+
+// live_replayed is `n` in the order of `live`, the nodes with no frame replayed left out.
+pub fn live_replayed(live []string, n map[string]int) []LiveReplayed {
+	mut out := []LiveReplayed{}
+	for node in live {
+		if c := n[node] {
+			out << LiveReplayed{node, c}
+		}
+	}
+	return out
+}
+
+// live_note says which nodes simulated on the wire are replayed too, and how to leave them out:
+// '' where none is.
+pub fn (r Subtraction) live_note() string {
+	if r.live.len == 0 {
+		return ''
+	}
+	each := r.live.map('${it.node} (${it.frames} frame${if it.frames == 1 { '' } else { 's' }})').join(', ')
+	names := r.live.map(it.node).join(', ')
+	return '${each} simulated on this wire and replayed too — add ${names} to `exclude:` to send ${if r.live.len > 1 { 'them' } else { 'it' }} live only'
 }
 
 // withheld is every frame the subtraction removed, whatever the reason.
