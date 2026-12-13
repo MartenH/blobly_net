@@ -7,7 +7,8 @@ module cyclerule
 //
 // Three accepted frames are kept though two are shown, so a refusal that comes after its frame
 // left the ring (a send stalled while the ring turned over) can take the frame out and still show
-// the two before it.
+// the two before it — measured again from the frames still held, which the window then grows
+// from.
 pub struct Held[T] {
 pub mut:
 	n       int // accepted frames held, newest first in last, prev, before
@@ -19,9 +20,6 @@ pub mut:
 	// grouped view shows `prev` (n > 1), `last` (n > 0), then that.
 	refused     bool
 	refused_row T
-mut:
-	cyc_was  Window // cyc before `last` was measured
-	can_undo bool   // cyc_was is that
 }
 
 // retire takes frame `r` as it leaves the ring, and answers the seq of a frame no longer held. A
@@ -33,8 +31,6 @@ pub fn (mut h Held[T]) retire(r T) ?u64 {
 		return none
 	}
 	new_run := h.n > 0 && (h.last.run != r.run || h.last.imported != r.imported)
-	h.cyc_was = h.cyc
-	h.can_undo = true
 	h.cyc = step(h.cyc, r.t_ms, new_run)
 	mut gone := ?u64(none)
 	if h.n == 3 {
@@ -66,46 +62,22 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 	}
 	if h.n >= 1 && h.last.seq == seq {
 		h.refuse(h.last)
-		if h.can_undo {
-			h.cyc = h.cyc_was
-			h.can_undo = false
-		} else if h.n >= 2 {
-			h.cyc = without_newest(h.cyc, h.prev.t_ms)
-		}
 		h.last = h.prev
 		h.prev = h.before
-		h.before = T{}
-		h.n--
-		return seq
-	}
-	if h.n >= 2 && h.prev.seq == seq {
+	} else if h.n >= 2 && h.prev.seq == seq {
 		h.refuse(h.prev)
-		h.cyc = without(h.cyc, h.prev.t_ms, h.last.t_ms)
-		// cyc_was ends at prev: undoable still where what it measured before prev is known
-		if h.can_undo {
-			if h.n >= 3 || h.cyc_was.count < 2 {
-				h.cyc_was = without_newest(h.cyc_was, h.before.t_ms)
-			} else {
-				h.can_undo = false
-			}
-		}
 		h.prev = h.before
-		h.before = T{}
-		h.n--
-		return seq
-	}
-	if h.n >= 3 && h.before.seq == seq {
+	} else if h.n >= 3 && h.before.seq == seq {
 		h.refuse(h.before)
-		h.cyc = without(h.cyc, h.before.t_ms, h.prev.t_ms)
-		if h.can_undo {
-			h.cyc_was = without(h.cyc_was, h.before.t_ms, h.prev.t_ms)
-		}
-		h.before = T{}
-		h.n--
-		return seq
+	} else {
+		return none
 	}
-	return none
+	h.before = T{}
+	h.n--
+	h.remeasure()
+	return seq
 }
+
 
 // refuse takes held frame `r`, refused late, as the group's refused frame unless a newer one is.
 fn (mut h Held[T]) refuse(r T) {
@@ -116,23 +88,14 @@ fn (mut h Held[T]) refuse(r T) {
 	h.refused = true
 }
 
-// without is window `w` less a frame at `t` that is not its newest, `newer_t` the frame after it;
-// a frame outside the window (before a restart) leaves it as it is.
-fn without(w Window, t f64, newer_t f64) Window {
-	if w.count < 2 || t < w.first_t || t >= w.last_t {
-		return w
+// remeasure measures the cycle again over the accepted frames held, oldest first.
+fn (mut h Held[T]) remeasure() {
+	held := [h.before, h.prev, h.last]
+	mut w := Window{}
+	for i in 3 - h.n .. 3 {
+		r := held[i]
+		new_run := w.count > 0 && (held[i - 1].run != r.run || held[i - 1].imported != r.imported)
+		w = step(w, r.t_ms, new_run)
 	}
-	if t == w.first_t {
-		return Window{newer_t, w.last_t, w.count - 1, 0}
-	}
-	return Window{w.first_t, w.last_t, w.count - 1, if w.second_t == t { 0 } else { w.second_t }}
-}
-
-// without_newest is window `w` less its newest frame, `older_t` the frame before it.
-fn without_newest(w Window, older_t f64) Window {
-	if w.count < 2 {
-		return Window{}
-	}
-	n := w.count - 1
-	return Window{w.first_t, older_t, n, if n < 3 || w.second_t == w.last_t { 0 } else { w.second_t }}
+	h.cyc = w
 }

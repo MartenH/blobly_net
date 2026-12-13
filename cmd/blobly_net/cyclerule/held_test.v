@@ -160,15 +160,44 @@ fn test_two_late_refusals_of_the_newest_each_take_one_frame_out() {
 	h.mark(3, true)
 	h.mark(2, true)
 	assert h.shown().map(it.seq) == [u64(1), 3]
-	assert h.cyc.count == 2
-	assert cycle_ms(h.cyc)? == 100.0
+	assert h.cyc.count == 1
+	h.retire(row(4, 400))
+	assert cycle_ms(h.cyc)? == 300.0
 }
 
-fn test_a_late_refusal_older_than_a_refused_frame_keeps_the_newer() {
+fn test_every_held_frame_refused_late_leaves_nothing_measured() {
 	mut h := Held[Row]{}
 	h.retire(row(0, 0))
 	h.retire(row(1, 100))
-	h.retire(Row{ ...row(2, 150), refused: true })
+	h.retire(row(2, 200))
+	h.mark(2, true)
 	h.mark(1, true)
-	assert h.shown().map(it.seq) == [u64(0), 2]
+	h.mark(0, true)
+	assert h.n == 0 && h.cyc.count == 0
+	h.retire(row(3, 300))
+	assert cycle_ms(h.cyc) == none
+}
+
+fn test_a_late_refusal_is_measured_by_frame_not_by_stamp() {
+	mut h := Held[Row]{}
+	h.retire(row(0, 0))
+	h.retire(row(1, 100))
+	h.retire(row(2, 100))
+	h.mark(1, true)
+	assert cycle_ms(h.cyc)? == 100.0
+	mut g := Held[Row]{}
+	g.retire(row(0, 0))
+	g.retire(row(1, 0))
+	g.retire(row(2, 100))
+	g.mark(1, true)
+	assert cycle_ms(g.cyc)? == 100.0
+}
+
+fn test_a_late_refusal_that_uncovers_a_gap_restarts_after_it() {
+	mut h := Held[Row]{}
+	for i, t in [0.0, 100, 600, 700] {
+		h.retire(row(u64(i), t))
+	}
+	h.mark(1, true)
+	assert cycle_ms(h.cyc)? == 100.0
 }
