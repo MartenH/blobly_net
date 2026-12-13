@@ -1101,7 +1101,7 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// here left the header claiming hundreds of RX frames above a table with no RX row in it
 		// (#105). What this counts now is what the bus brought us: everything nobody here sent.
 		// Every frame on the wire is load, ours included (ours counted once the driver took them,
-		// count_tx_load), so the echo must not count twice.
+		// note_sent), so the echo must not count twice.
 		if !ours {
 			nominal, data := a.wire_rates_locked(ci)
 			a.chans[ci].load_bits += transport.frame_bits(f, nominal, data)
@@ -1711,7 +1711,7 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 	}
 	// a script's replay reproduces a recording, as Start's does: framed as recorded, filed TX-S
 	env.reproducer = fn [a] (iface string, chan_name string) !transport.Bus {
-		return a.open_tap_full(iface, org_tx_sim, chan_name, 0, true)
+		return a.open_tap_full(iface, org_tx_sim, chan_name, 0, true, true)
 	}
 	env.run_file(path) or { a.script_push('error: ${err}') }
 	a.script_push('${env.passed()}/${env.total()} passed, ${env.failed()} failed')

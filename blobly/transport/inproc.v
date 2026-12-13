@@ -51,12 +51,30 @@ mut:
 	// frames queued and not yet posted for: a send queues its frame for every subscriber before
 	// it posts any of them (send)
 	unposted &stdatomic.AtomicVal[u64] = stdatomic.new_atomic(u64(0))
+	// a handle that sends and is no subscriber (open_inproc_sender): its queue holds nothing
+	sends_only bool
 	// Frames a sender dropped because THIS subscriber's queue was full -- the in-process bus's
 	// only loss, counted on the sender's thread and read on the subscriber's (#213).
 	dropped u64
 	// what recv pops into: the pinned V moves a local that `try_pop` writes into onto the heap,
 	// one allocation per frame (docs/known_issues.md)
 	rx CanFrame
+}
+
+// open_inproc_sender is a handle on the named bus that sends and never receives: not one of the
+// hub's subscribers, so no frame is queued for it.
+pub fn open_inproc_sender(name string) &InprocBus {
+	mut bus := &InprocBus{
+		name:       name
+		queue:      chan CanFrame{}
+		sends_only: true
+	}
+	bus.ready.init(0)
+	lock inproc_reg {
+		inproc_reg.next_id++
+		bus.id = inproc_reg.next_id
+	}
+	return bus
 }
 
 // parse_inproc_iface recognises `inproc` or `inproc:NAME` (default name 'CAN').
@@ -171,6 +189,9 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 // the wait is on `ready`, every post of which a frame taken, or the close, answers — one posted
 // for a frame another receive already took is a wake-up that finds the queue empty and waits on.
 pub fn (mut b InprocBus) recv(timeout_ms int) !CanFrame {
+	if b.sends_only {
+		return error('inproc:${b.name}: opened for sending only')
+	}
 	if timeout_ms < 0 {
 		frame := <-b.queue or { return carrier_gone(inproc_closed) }
 		b.ready.try_wait()
