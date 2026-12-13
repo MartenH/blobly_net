@@ -129,7 +129,7 @@ fn test_a_bus_is_opened_as_its_database_states() {
 	listens := create(plan, dir)!
 	assert listens.notes == [
 		'body on can0 (CAN-FD 250000): simulates Door; Body sends nothing here',
-		"under_test: Body sends no message of any row's databases, so nothing is left out for it",
+		"under_test: Body sends no message of the databases a rest bus is derived from, so nothing is left out for it",
 	]
 	// a second file of the bus stating another rate, and one whose rate is not a number
 	other := os.join_path(dir, 'other.dbc')

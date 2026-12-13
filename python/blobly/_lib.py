@@ -132,7 +132,7 @@ BB_ERR_LOST = -10
 BB_ERR_FLASH = -11
 BB_ERR_E2E = -12  # returned by no call: E2eError's code
 BB_ERR_GATED = -13
-BB_ERR_CANCELLED = -14  # a UDS call bb_uds_cancel ended: what Ctrl-C asks, then raising KeyboardInterrupt
+BB_ERR_CANCELLED = -14  # a call its cancel ended (bb_uds_cancel, bb_restbus_cancel): what Ctrl-C asks, then raising KeyboardInterrupt
 # the exception each code raises; a code not here (BB_ERR_HANDLE, BB_ERR_STATE, a newer library's)
 # raises BloblyError itself
 ERRORS = {BB_ERR: Refused, BB_ERR_NEGATIVE: NegativeResponse, BB_ERR_TIMEOUT: Timeout,
@@ -550,6 +550,7 @@ def _declare(lib):
         "bb_note_count": ([], c_int),
         "bb_note": ([c_int], c_char_p),
         "bb_restbus_create": ([c_char_p, c_char_p, c_int], c_int),
+        "bb_restbus_cancel": ([], c_int),
         "bb_restbus_note_count": ([], c_int),
         "bb_restbus_note": ([c_int], c_char_p),
         "bb_start": ([], c_int),

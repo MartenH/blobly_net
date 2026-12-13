@@ -2,27 +2,46 @@
 // `create`, which `restbus --create` calls too.
 module main
 
+import sync.stdatomic
 import blobly.restbus
 
 __global (
 	bb_restbus_notes []string // what the last bb_restbus_create said
+	bb_restbus_stop  i64      // bb_restbus_cancel: the create in progress gives up
 )
+
+fn restbus_cancelled() bool {
+	return stdatomic.load_i64(&bb_restbus_stop) != 0
+}
 
 // bb_restbus_create writes the project of a rest bus to `path` from a plan written a line at a
 // time (restbus.parse_plan). It touches no loaded project and no run.
 @[export: 'bb_restbus_create']
 pub fn bb_restbus_create(path &char, plan &char, overwrite i32) i32 {
 	bb_restbus_notes = []string{}
+	stdatomic.store_i64(&bb_restbus_stop, 0)
 	if isnil(path) || isnil(plan) {
 		return fail(bb_err, 'restbus create: no path or no plan')
 	}
-	p := restbus.parse_plan(unsafe { cstring_to_vstring(plan) }) or {
+	mut p := restbus.parse_plan(unsafe { cstring_to_vstring(plan) }) or {
 		return fail(bb_err, 'restbus create: ${err.msg()}')
 	}
+	p.stop = restbus_cancelled
 	c := restbus.create_file(unsafe { cstring_to_vstring(path) }, p, overwrite != 0) or {
+		if restbus_cancelled() {
+			return fail(bb_err_cancelled, 'restbus create: cancelled (bb_restbus_cancel); nothing was written')
+		}
 		return fail(bb_err, 'restbus create: ${err.msg()}')
 	}
 	bb_restbus_notes = c.notes.clone()
+	return ok()
+}
+
+// bb_restbus_cancel has the bb_restbus_create in progress give up at the next rows it reads of
+// its recording, which then answers BB_ERR_CANCELLED with nothing written. From any thread.
+@[export: 'bb_restbus_cancel']
+pub fn bb_restbus_cancel() i32 {
+	stdatomic.store_i64(&bb_restbus_stop, 1)
 	return ok()
 }
 

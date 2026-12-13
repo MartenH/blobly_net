@@ -15,6 +15,7 @@ import os
 from collections.abc import Iterable, Mapping
 
 from . import _lib
+from .events import _on_thread
 
 __all__ = ["create"]
 
@@ -61,6 +62,9 @@ def create(path: _Path, under_test: str | Iterable[str],
     recording sent it: its frames are the bus's track, a candump log beside that file
     (bench/cabin.log). The returned lines say what each bus learned.
 
+    Reading a recording takes as long as the recording is large; Ctrl-C ends it, with nothing
+    written.
+
     Raises Refused with nothing written: a database that does not load, an ECU under test no
     database names (the nodes they name are listed), two buses of one name or on one wire, an
     interface that is not a CAN one, a recording that cannot be read, a `recorded` naming no bus
@@ -94,6 +98,8 @@ def create(path: _Path, under_test: str | Iterable[str],
     lib = _lib.lib()
     with _lib.state_lock:  # the notes are the library's until the next create
         # the plan carries file names: encoded as the file system's, so one that is not UTF-8 passes
-        _lib.check(lib.bb_restbus_create(os.fsencode(out), os.fsencode("\n".join(lines)),
-                                         1 if overwrite else 0))
+        made, plan = os.fsencode(out), os.fsencode("\n".join(lines))
+        # on a thread of its own, so Ctrl-C is seen while a recording is read and cancels it
+        _on_thread(lambda: _lib.check(lib.bb_restbus_create(made, plan, 1 if overwrite else 0)),
+                   lib.bb_restbus_cancel)
         return [_lib.text(lib.bb_restbus_note(i)) for i in range(lib.bb_restbus_note_count())]

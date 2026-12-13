@@ -2,11 +2,13 @@
 and the project it wrote simulates every node but the ECU under test."""
 import os
 import shutil
+import textwrap
 
 import pytest
 
 import blobly
-from conftest import REPO
+from blobly import _lib
+from conftest import REPO, run_python
 
 pytestmark = pytest.mark.usefixtures("engine")
 
@@ -125,3 +127,55 @@ def test_a_recording_that_cannot_teach_is_refused_and_nothing_written(tmp_path):
     assert not path.exists() and (tmp_path / "bench" / "cabin.yaml").read_text() == "mine\n"
     blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive, overwrite=True)
     assert "cycle_ms: 50" in (tmp_path / "bench" / "cabin.yaml").read_text()
+
+
+# a create over a recording long enough to be interrupted, Ctrl-C raised 50 ms into it — the
+# native call's answer noted, since the interrupt is raised only once it has returned — then one
+# over the example's recording, which the cancel must not reach
+INTERRUPTED = textwrap.dedent("""
+    import os, shutil, signal, sys, threading, time
+    sys.path.insert(0, sys.argv[1])
+    import blobly
+    from blobly import _lib
+    repo, out = sys.argv[2], sys.argv[3]
+    lib, answers = _lib.lib(), []
+    native = lib.bb_restbus_create
+
+    def noted(*args):
+        answers.append(native(*args))
+        return answers[-1]
+
+    lib.bb_restbus_create = noted
+    db = os.path.join(out, "cabin.dbc")
+    shutil.copy(os.path.join(repo, "dbc", "restbus_learned.dbc"), db)
+    with open(os.path.join(out, "long.log"), "w") as f:
+        f.write("".join("(%d.%06d) can1 200#02AF\\n" % divmod(i * 10000, 1000000)
+                        for i in range(600000)))
+    sent = []
+
+    def ctrl_c():
+        sent.append(time.monotonic())
+        if sys.platform == "win32":
+            signal.raise_signal(signal.SIGINT)  # the console's Ctrl-C handler runs on a thread too
+        else:
+            os.kill(os.getpid(), signal.SIGINT)
+
+    path = os.path.join(out, "bench.blobnet")
+    threading.Timer(0.05, ctrl_c).start()
+    try:
+        blobly.restbus.create(path, "Body", {"cabin": db}, recording=os.path.join(out, "long.log"))
+        print("created")
+    except KeyboardInterrupt:
+        print("interrupted", answers, os.path.exists(path), os.path.exists(os.path.join(out, "bench")))
+    drive = os.path.join(repo, "projects", "restbus-learned", "drive.log")
+    blobly.restbus.create(path, "Body", {"cabin": db}, recording=drive, recorded={"cabin": "can1"})
+    print("again", answers[1:], os.path.exists(path), os.path.exists(os.path.join(out, "bench", "cabin.yaml")))
+""")
+
+
+def test_ctrl_c_ends_a_create_reading_a_recording_with_nothing_written(tmp_path):
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(blobly.__file__)))
+    out = run_python("-c", INTERRUPTED, pkg, REPO, str(tmp_path), timeout=60)
+    cancelled = _lib.BB_ERR_CANCELLED
+    assert out.stdout.splitlines() == [f"interrupted [{cancelled}] False False", "again [0] True True"], \
+        out.stdout + out.stderr

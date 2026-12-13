@@ -639,6 +639,66 @@ fn test_a_rest_bus_is_made_before_anything_is_written() {
 	assert project.load(path)!.channels[0].profile.messages.len == 1
 }
 
+// StopAt answers a create's `stop`: true from its `at`th ask on (0: never).
+struct StopAt {
+	at int
+mut:
+	asks int
+}
+
+fn (mut s StopAt) stop() bool {
+	s.asks++
+	return s.at > 0 && s.asks >= s.at
+}
+
+// A create given up at any of its asks is refused `stopped` and writes nothing: each of the
+// three readings of the recording asks at its first row, and the create once before it writes.
+fn test_a_create_given_up_writes_nothing() {
+	root := os.join_path(os.dir(@FILE), '..', '..')
+	dir := os.join_path(os.vtmp_dir(), 'restbus_given_up_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	path := os.join_path(dir, 'bench.blobnet')
+	plan := Plan{
+		under_test: ['Body']
+		buses:      [
+			BusPlan{
+				name:      'cabin'
+				databases: [os.join_path(root, 'dbc', 'restbus_learned.dbc')]
+			},
+		]
+	}
+	recording := os.join_path(root, 'projects', 'restbus-learned', 'drive.log')
+	for with_recording in [false, true] {
+		asks := if with_recording { 4 } else { 1 }
+		for at in 0 .. asks + 1 {
+			os.rm(path) or {}
+			os.rmdir_all(os.join_path(dir, 'bench')) or {}
+			mut s := &StopAt{
+				at: at
+			}
+			if _ := create_file(path, Plan{
+				...plan
+				recording: if with_recording { recording } else { '' }
+				stop:      s.stop
+			}, false)
+			{
+				// never stopped: every ask made, and the files written
+				assert at == 0 && s.asks == asks
+				assert os.is_file(path)
+				assert os.is_file(os.join_path(dir, 'bench', 'cabin.log')) == with_recording
+			} else {
+				assert at > 0 && s.asks == at, err.msg()
+				assert err.msg().ends_with('stopped'), err.msg()
+				assert !os.exists(path) && !os.exists(os.join_path(dir, 'bench'))
+			}
+		}
+	}
+}
+
 fn test_a_bus_learns_from_the_recorded_bus_its_plan_names() {
 	dir := recorded('pin')
 	defer {

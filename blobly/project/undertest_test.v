@@ -171,8 +171,8 @@ buses:
 fn test_an_ecu_under_test_no_database_names_is_said() {
 	db := candb.parse_dbc(ut_db)!
 	assert under_test_notes(['Body', 'Bdoy', 'Idle'], [db]) == [
-		"under_test: Bdoy sends no message of any row's databases, so nothing is left out for it",
-		"under_test: Idle sends no message of any row's databases, so nothing is left out for it",
+		"under_test: Bdoy sends no message of the databases a rest bus is derived from, so nothing is left out for it",
+		"under_test: Idle sends no message of the databases a rest bus is derived from, so nothing is left out for it",
 	]
 	assert under_test_notes(['Body'], [db]) == []
 }

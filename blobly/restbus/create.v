@@ -64,6 +64,9 @@ pub mut:
 	// the folder beside the project the profiles go in; '' is `restbus` (create_file: the
 	// project file's name without its extension)
 	profiles_dir string
+	// asked as the recording is read, and once more before a file is written, where given: true
+	// gives the create up (`stopped`) with nothing written
+	stop fn () bool = unsafe { nil }
 }
 
 // Profile is one bus's profile as a recording taught it, and the track it names.
@@ -245,6 +248,7 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 		sources:    sources
 		pins:       pins
 		learn:      true
+		stop:       plan.stop
 	}) or { return error('${recording}: ${err.msg()}') }
 	mut profiles := []Profile{}
 	mut notes := []string{}
@@ -554,6 +558,9 @@ pub fn create_file(path string, plan Plan, overwrite bool) !Created {
 		return error('${path} exists; name another file, or say to overwrite it')
 	}
 	c := create_at(path, plan)!
+	if plan.stop != unsafe { nil } && plan.stop() {
+		return error('stopped')
+	}
 	c.write(path, overwrite)!
 	return c
 }

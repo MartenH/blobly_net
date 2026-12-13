@@ -602,7 +602,8 @@ typedef struct bb_write_needs {
 #define BB_ERR_CANCELLED    (-14) /* a UDS call ended by bb_uds_cancel from another thread: the
                                      request may have gone out, and its answer is not waited for;
                                      on DoIP the connection is let go (the next call opens another);
-                                     a bb_message_send ended by bb_message_cancel */
+                                     a bb_message_send ended by bb_message_cancel; a
+                                     bb_restbus_create ended by bb_restbus_cancel */
 
 /* Answers that are neither success nor an error. */
 #define BB_NONE        1     /* bb_bus_recv: no frame in time; bb_decode: no message */
@@ -2000,9 +2001,15 @@ int bb_lin_close(int h);
  * project and no
  * run is touched; called from one thread at a time. bb_restbus_note is what the last call said,
  * one line each (what the reader said of a database, a rate none states, what each bus simulates,
- * what it learned and from which recorded bus), valid until the next call. */
+ * what it learned and from which recorded bus), valid until the next call.
+ *
+ * bb_restbus_cancel, from any thread, has the create in progress give up: asked as the rows of
+ * its recording are read (a recording loaded whole, once it is loaded) and once more before a
+ * file is written, after which the create answers BB_ERR_CANCELLED with nothing written. One
+ * asked before the create began is forgotten, so a host asks again until its call has returned. */
 #ifndef BB_FROM_V
 int         bb_restbus_create(const char *path, const char *plan, int overwrite);
+int         bb_restbus_cancel(void);
 int         bb_restbus_note_count(void);
 const char *bb_restbus_note(int i);
 #endif /* BB_FROM_V */

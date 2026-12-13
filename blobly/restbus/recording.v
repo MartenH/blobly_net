@@ -37,6 +37,26 @@ pub:
 	// the most frames one bus's track takes: where a bus reaches it the tracks of every bus end
 	// (Report.tracks_s), a long recording's track being its beginning
 	track_cap int = track_cap
+	// asked as the recording's rows are read, where given: true gives the reading up, which then
+	// fails with `stopped`
+	stop fn () bool = unsafe { nil }
+}
+
+// Gate is a reading's give-up: its `stop` asked at the first row and every 4096 after.
+struct Gate {
+	stop fn () bool = unsafe { nil }
+mut:
+	rows int
+	shut bool
+}
+
+// open is whether the reading goes on: false once `stop` has answered true.
+fn (mut g Gate) open() bool {
+	if g.rows & 0xFFF == 0 && g.stop != unsafe { nil } && g.stop() {
+		g.shut = true
+	}
+	g.rows++
+	return !g.shut
 }
 
 // track_cap is the most frames a bus's track takes of a recording: some ten megabytes of file,
@@ -59,11 +79,15 @@ pub:
 // IdSink collects the identities each recorded bus carries.
 struct IdSink {
 mut:
+	gate   Gate
 	labels []string
 	by     []BusIds // by the row's bus index
 }
 
 fn (mut s IdSink) row(labels &canlog.Log, r canlog.Row) bool {
+	if !s.gate.open() {
+		return false
+	}
 	b := int(r.bus)
 	for s.by.len <= b {
 		s.by << BusIds{}
@@ -79,6 +103,7 @@ fn (mut s IdSink) row(labels &canlog.Log, r canlog.Row) bool {
 // MeterSink meters each recorded bus that has a database.
 struct MeterSink {
 mut:
+	gate   Gate
 	raw    canlog.Log // the row being metered, under the recording's labels
 	meters []Meter
 	of     map[string]int // a bus label's meter
@@ -86,6 +111,9 @@ mut:
 }
 
 fn (mut s MeterSink) row(labels &canlog.Log, r canlog.Row) bool {
+	if !s.gate.open() {
+		return false
+	}
 	b := int(r.bus)
 	for s.slot.len <= b {
 		s.slot << -2
@@ -111,6 +139,7 @@ struct TrackSink {
 	t0_s f64
 	cap  int
 mut:
+	gate  Gate
 	full  bool // a bus holds `cap` frames: the tracks end at `end_s`
 	end_s f64
 	raw   canlog.Log
@@ -150,6 +179,9 @@ fn (p TrackPick) in_order() []project.TrackFrame {
 }
 
 fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
+	if !s.gate.open() {
+		return false
+	}
 	b := int(r.bus)
 	for s.slot.len <= b {
 		s.slot << -2
@@ -215,7 +247,12 @@ pub fn cover_file(path string, o Options) !Report {
 
 // cover_file_at is cover_file under a streaming threshold of `mb` MiB.
 pub fn cover_file_at(path string, o Options, mb i64) !Report {
-	mut ids := IdSink{}
+	gate := Gate{
+		stop: o.stop
+	}
+	mut ids := IdSink{
+		gate: gate
+	}
 	mut buses := []mf4.BusInfo{}
 	mut log := canlog.Log{}
 	mut streamed := replay.streams(replay.is_mdf(path), os.file_size(path), mb)
@@ -231,14 +268,18 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			buses = sv.buses.clone()
 		} else {
 			streamed = false
-			ids = IdSink{}
+			ids = IdSink{
+				gate: gate
+			}
 			notes << '${differs}: read from memory'
 		}
 	}
 	if !streamed {
 		log, buses = replay.load(path)!
 		for i in 0 .. log.len() {
-			ids.row(&log, log.rows[i])
+			if !ids.row(&log, log.rows[i]) {
+				return error('stopped')
+			}
 		}
 	}
 	mut carried := []BusIds{cap: buses.len}
@@ -250,7 +291,9 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		}
 	}
 	plan := plan_of(carried, buses, o)!
-	mut sink := MeterSink{}
+	mut sink := MeterSink{
+		gate: gate
+	}
 	for m in plan {
 		if m.database >= 0 {
 			sink.of[m.bus] = sink.meters.len
@@ -261,7 +304,9 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		mf4.survey_file_into(path, mut sink)!
 	} else {
 		for i in 0 .. log.len() {
-			sink.row(&log, log.rows[i])
+			if !sink.row(&log, log.rows[i]) {
+				return error('stopped')
+			}
 		}
 	}
 	mut out := []BusReport{}
@@ -290,6 +335,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 		mut picks := TrackSink{
 			t0_s: t0
 			cap:  o.track_cap
+			gate: gate
 		}
 		for b in out {
 			mut to := map[u64]Tracked{}
@@ -319,6 +365,9 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 					break
 				}
 			}
+		}
+		if picks.gate.shut {
+			return error('stopped')
 		}
 		if picks.full {
 			end = picks.end_s
