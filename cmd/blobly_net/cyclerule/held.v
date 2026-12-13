@@ -1,8 +1,8 @@
 module cyclerule
 
 // Held is what a group of the grouped trace keeps of its frames once they leave the trace ring:
-// its last accepted frames, the cycle measured over all of them, and whether a frame was refused
-// since the last of them left. `T` is the trace's row: it has `seq` (its identity), `t_ms`,
+// its last accepted frames, the cycle measured over all of them, and the newest frame refused
+// since the last of them. `T` is the trace's row: it has `seq` (its identity), `t_ms`,
 // `run`, `imported`, and the verdicts `refused` and `missed`.
 //
 // Three accepted frames are kept though two are shown, so a refusal that comes after its frame
@@ -15,11 +15,10 @@ pub mut:
 	prev    T
 	before  T
 	cyc     Window
-	refused bool // a frame refused since the newest accepted one
-	// the newest refused frame of a group with no accepted frame held (n == 0); the grouped view
-	// shows that, else `last` and with n > 1 `prev` before it
+	// a frame was refused since the newest accepted one: `refused_row`, the newest such. The
+	// grouped view shows `prev` (n > 1), `last` (n > 0), then that.
+	refused     bool
 	refused_row T
-	has_refused bool
 mut:
 	cyc_was  Window // cyc before `last` was measured
 	can_undo bool   // cyc_was is that
@@ -30,10 +29,7 @@ mut:
 pub fn (mut h Held[T]) retire(r T) ?u64 {
 	if r.refused {
 		h.refused = true
-		if h.n == 0 {
-			h.refused_row = r
-			h.has_refused = true
-		}
+		h.refused_row = r
 		return none
 	}
 	new_run := h.n > 0 && (h.last.run != r.run || h.last.imported != r.imported)
@@ -69,17 +65,12 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 		return none
 	}
 	if h.n >= 1 && h.last.seq == seq {
-		h.refused = true
+		h.refuse(h.last)
 		if h.can_undo {
 			h.cyc = h.cyc_was
 			h.can_undo = false
 		} else if h.n >= 2 {
 			h.cyc = without_newest(h.cyc, h.prev.t_ms)
-		}
-		if h.n == 1 {
-			h.refused_row = h.last
-			h.refused_row.refused = true
-			h.has_refused = true
 		}
 		h.last = h.prev
 		h.prev = h.before
@@ -88,7 +79,7 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 		return seq
 	}
 	if h.n >= 2 && h.prev.seq == seq {
-		h.refused = true
+		h.refuse(h.prev)
 		h.cyc = without(h.cyc, h.prev.t_ms, h.last.t_ms)
 		// cyc_was ends at prev: undoable still where what it measured before prev is known
 		if h.can_undo {
@@ -104,7 +95,7 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 		return seq
 	}
 	if h.n >= 3 && h.before.seq == seq {
-		h.refused = true
+		h.refuse(h.before)
 		h.cyc = without(h.cyc, h.before.t_ms, h.prev.t_ms)
 		if h.can_undo {
 			h.cyc_was = without(h.cyc_was, h.before.t_ms, h.prev.t_ms)
@@ -114,6 +105,15 @@ pub fn (mut h Held[T]) mark(seq u64, refused bool) ?u64 {
 		return seq
 	}
 	return none
+}
+
+// refuse takes held frame `r`, refused late, as the group's refused frame unless a newer one is.
+fn (mut h Held[T]) refuse(r T) {
+	if !h.refused || r.seq > h.refused_row.seq {
+		h.refused_row = r
+		h.refused_row.refused = true
+	}
+	h.refused = true
 }
 
 // without is window `w` less a frame at `t` that is not its newest, `newer_t` the frame after it;

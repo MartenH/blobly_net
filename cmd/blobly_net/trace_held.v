@@ -12,8 +12,7 @@ import tracecolor
 // HeldMeta is what a held group brings to its rows in the grouped view (TraceRow.held), beside
 // its byte changes (App.snap_gchg, at the same place).
 struct HeldMeta {
-	cyc     cyclerule.Window
-	refused bool
+	cyc cyclerule.Window
 }
 
 // retire_locked hands a row leaving the ring to its group's held frames. Caller holds app.mu.
@@ -25,10 +24,12 @@ fn (mut app App) retire_locked(r TraceRow) {
 		app.gheld_at[k] = at
 		app.gheld << cyclerule.Held[TraceRow]{}
 		app.gheld_chg << tracecolor.Changes{}
+		app.gheld_chg_was << tracecolor.Changes{}
 	}
 	if !r.refused {
 		h := app.gheld[at]
 		fresh := h.n == 0 || h.last.run != r.run || h.last.imported != r.imported
+		app.gheld_chg_was[at] = app.gheld_chg[at]
 		app.gheld_chg[at].note(h.last.data, r.data, r.t_ms, fresh)
 	}
 	if gone := app.gheld[at].retire(r) {
@@ -43,6 +44,10 @@ fn (mut app App) retire_locked(r TraceRow) {
 // echo, or the driver's refusal. Caller holds app.mu.
 fn (mut app App) held_mark_locked(seq u64, refused bool) {
 	at := app.gheld_seq[seq] or { return }
+	// the newest refused: its byte changes go with it (an older one's stay, which only a highlight shows)
+	if refused && app.gheld[at].n > 0 && app.gheld[at].last.seq == seq {
+		app.gheld_chg[at] = app.gheld_chg_was[at]
+	}
 	if gone := app.gheld[at].mark(seq, refused) {
 		app.gheld_seq.delete(gone)
 	}
@@ -75,28 +80,26 @@ fn (mut app App) held_rows() {
 	app.snap_hmeta.clear()
 	for h in app.snap_gheld {
 		app.snap_hmeta << HeldMeta{
-			cyc:     h.cyc
-			refused: h.refused
+			cyc: h.cyc
 		}
 		mark := app.snap_hmeta.len
-		if h.n == 0 {
-			if h.has_refused {
-				app.snap_held << TraceRow{
-					...h.refused_row
-					held: mark
-				}
-			}
-			continue
-		}
 		if h.n > 1 {
 			app.snap_held << TraceRow{
 				...h.prev
 				held: mark
 			}
 		}
-		app.snap_held << TraceRow{
-			...h.last
-			held: mark
+		if h.n > 0 {
+			app.snap_held << TraceRow{
+				...h.last
+				held: mark
+			}
+		}
+		if h.refused {
+			app.snap_held << TraceRow{
+				...h.refused_row
+				held: mark
+			}
 		}
 	}
 }

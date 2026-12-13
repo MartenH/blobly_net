@@ -151,6 +151,7 @@ mut:
 	gheld_at map[string]int // each group's place in gheld, by its key
 	gheld_seq map[u64]int   // the place of the group holding each held row, by the row's seq
 	gheld_chg []tracecolor.Changes // each held group's byte changes, at its place in gheld
+	gheld_chg_was []tracecolor.Changes // and before its newest frame was noted
 	// One control block per RUNNING replay group (key = the group's spawn token, the same
 	// identity ReplayState uses). The worker registers it at spawn and removes it on exit;
 	// the Replay panel reads status and writes commands through it, all under app.mu — the

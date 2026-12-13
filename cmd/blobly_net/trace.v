@@ -211,7 +211,8 @@ fn (mut app App) reset_trace_locked() {
 	app.gheld_seq = map[u64]int{}
 	app.snap_gheld = []cyclerule.Held[TraceRow]{}
 	app.gheld_chg = []tracecolor.Changes{}
-	app.snap_gchg = []tracecolor.Changes{}
+	app.gheld_chg_was = []tracecolor.Changes{}
+	// snap_gchg stays: the frame being drawn indexes it, and the next snapshot refills it
 	app.snap_held = []TraceRow{}
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from

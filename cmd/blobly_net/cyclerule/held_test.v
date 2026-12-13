@@ -13,11 +13,15 @@ mut:
 
 // shown is what the grouped view shows of `h`, oldest first (held_rows).
 fn (h &Held[Row]) shown() []Row {
-	return match h.n {
-		0 { if h.has_refused { [h.refused_row] } else { []Row{} } }
+	mut s := match h.n {
+		0 { []Row{} }
 		1 { [h.last] }
 		else { [h.prev, h.last] }
 	}
+	if h.refused {
+		s << h.refused_row
+	}
+	return s
 }
 
 fn row(seq u64, t f64) Row {
@@ -53,10 +57,11 @@ fn test_a_refused_frame_marks_the_group_until_an_accepted_one() {
 	h.retire(row(1, 100))
 	h.retire(Row{ ...row(2, 200), refused: true })
 	assert h.refused
-	assert h.shown().map(it.seq) == [u64(0), 1]
+	assert h.shown().map(it.seq) == [u64(0), 1, 2]
 	assert cycle_ms(h.cyc)? == 100.0
 	h.retire(row(3, 300))
 	assert !h.refused
+	assert h.shown().map(it.seq) == [u64(1), 3]
 	assert cycle_ms(h.cyc)? == 150.0
 }
 
@@ -76,7 +81,7 @@ fn test_a_late_refusal_takes_the_newest_out_and_restores_the_two_before() {
 	h.retire(row(3, 250)) // the stalled send, refused after it left the ring
 	assert h.mark(3, true)? == 3
 	assert h.refused
-	assert h.shown().map(it.seq) == [u64(1), 2]
+	assert h.shown().map(it.seq) == [u64(1), 2, 3]
 	assert cycle_ms(h.cyc)? == 100.0
 	h.retire(row(4, 300))
 	assert h.shown().map(it.seq) == [u64(2), 4]
@@ -89,7 +94,8 @@ fn test_a_late_refusal_of_an_older_frame_keeps_the_newest() {
 	h.retire(row(1, 100))
 	h.retire(row(2, 200))
 	assert h.mark(1, true)? == 1
-	assert h.shown().map(it.seq) == [u64(0), 2]
+	assert h.shown().map(it.seq) == [u64(0), 2, 1]
+	assert h.shown()[2].refused
 	assert h.mark(7, true) == none // not held
 }
 
@@ -153,7 +159,16 @@ fn test_two_late_refusals_of_the_newest_each_take_one_frame_out() {
 	}
 	h.mark(3, true)
 	h.mark(2, true)
-	assert h.shown().map(it.seq) == [u64(1)]
+	assert h.shown().map(it.seq) == [u64(1), 3]
 	assert h.cyc.count == 2
 	assert cycle_ms(h.cyc)? == 100.0
+}
+
+fn test_a_late_refusal_older_than_a_refused_frame_keeps_the_newer() {
+	mut h := Held[Row]{}
+	h.retire(row(0, 0))
+	h.retire(row(1, 100))
+	h.retire(Row{ ...row(2, 150), refused: true })
+	h.mark(1, true)
+	assert h.shown().map(it.seq) == [u64(0), 2]
 }
