@@ -170,6 +170,41 @@ fn test_a_long_message_is_answered_as_its_transfer() {
 	assert j1939.decompose(frames[0].id).da() == 0xFF
 }
 
+// Two long groups one node asks for go one connection after the other: the second answer waits
+// until the first connection, which nobody answers here, has ended at its wait.
+fn test_an_answer_waits_for_the_connection_to_its_requester() {
+	db := candb.parse_dbc('BU_: Body
+BO_ 2565799969 CfgA: 16 Body
+ SG_ A : 0|8@1+ (1,0) [0|255] "" X
+BO_ 2563768353 CfgB: 16 Body
+ SG_ B : 0|8@1+ (1,0) [0|255] "" X
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";
+BA_DEF_DEF_ "VFrameFormat" "J1939PG";
+')!
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'Body')]
+	}
+	e.on_frame(request(0xEF00, 0x21, 0xF9))
+	e.on_frame(request(0xD000, 0x21, 0xF9))
+	mut rts := []string{}
+	for ms := 5; ms <= 1500; ms += 5 {
+		for f in e.due_frames(f64(ms)) {
+			if j1939.pgn(f.id) == j1939.pgn_tp_cm && f.data[0] == j1939.cm_rts {
+				rts << '${ms} ${f.data[6]:02x}'
+			}
+		}
+		if ms == 10 {
+			// the answer that waits does not keep the loop awake
+			assert e.next_due_ms() or { -1 } != 10.0
+		}
+	}
+	assert rts.len == 2 && rts[0] == '5 ef' && rts[1].ends_with(' d0'), rts.str()
+	assert rts[1].int() > 1250
+	e.end_connections(fn (f transport.CanFrame) bool {
+		return true
+	})
+}
+
 // tracked_eec1 is Engine sending EEC1 by its row's track: 11.. at 100 ms, 22.. at 400 ms, in a
 // span of a second; with `twice`, a second node listing the message besides.
 fn tracked_eec1(twice bool) Engine {
@@ -222,6 +257,16 @@ fn test_a_tracked_message_is_answered_with_its_last_occurrence() {
 	next.restore_state(c)
 	next.on_frame(request(0xF004, 0x00, 0xF9))
 	assert next.due_frames(460).map(it.data[0]) == [u8(0x22)]
+	// and in a later pass, before the message's first occurrence there, with its final one
+	for ms := 460; ms <= 1050; ms += 10 {
+		e.due_frames(f64(ms))
+	}
+	mut cl := Carry{}
+	e.save_state(mut cl)
+	mut later := tracked_eec1(false)
+	later.restore_state(cl)
+	later.on_frame(request(0xF004, 0x00, 0xF9))
+	assert later.due_frames(1060).map(it.data[0]) == [u8(0x22)]
 	// of two nodes listing the message, the one the track sends it from answers
 	mut two := tracked_eec1(true)
 	two.on_frame(request(0xF004, 0x00, 0xF9))

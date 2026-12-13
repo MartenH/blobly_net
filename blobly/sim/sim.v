@@ -585,7 +585,7 @@ pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 			if e.ecus[i].announces(m.msg.id, m.msg.ext) {
 				continue
 			}
-			if m.asked >= 0 {
+			if m.asked >= 0 && !e.waits(*m) {
 				m.answer(now_ms, mut e, e.ecus[i].name, send)
 			}
 			if m.msg.by_track {
@@ -656,6 +656,13 @@ fn (mut e Engine) record_sent(last LastSent) {
 			}
 		}
 	}
+}
+
+// waits is whether the answer a Request is owed stays owed for now: a PDU1 group to one node
+// while a connection from its address to that node is going on, since connect opens no second.
+fn (e &Engine) waits(m SimMessage) bool {
+	return m.asked != int(j1939.addr_global) && j1939.decompose(m.msg.id).pdu1()
+		&& e.conns.any(it.sa == u8(m.msg.id & 0xFF) && it.da == u8(m.asked))
 }
 
 // answer sends the message once more, as a J1939 Request asked (Engine.requested): a PDU1 group
@@ -782,8 +789,8 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 	}
 	for ecu in e.ecus {
 		for m in ecu.messages {
-			// a Request's answer is due now
-			if m.asked >= 0 && (!any || e.now_ms < next) {
+			// a Request's answer is due now, unless it waits for a connection to end
+			if m.asked >= 0 && !e.waits(m) && (!any || e.now_ms < next) {
 				next = e.now_ms
 				any = true
 			}

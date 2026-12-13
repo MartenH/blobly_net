@@ -144,8 +144,14 @@ fn (e &Engine) track_due() ?f64 {
 fn (mut e Engine) place_track() {
 	e.track_pass = e.trk.pass
 	e.track_i = 0
+	// what each message sent last, which a Request for it is answered with: in a later pass its
+	// final occurrence, then what this pass has sent of it
+	if e.trk.pass > 0 {
+		for p in e.track {
+			e.ecus[p.ecu].messages[p.msg].rec = p.data
+		}
+	}
 	for e.track_i < e.track.len && e.track[e.track_i].at_ms <= e.trk.upto_ms {
-		// what its message sent last, which a Request for it is answered with
 		p := e.track[e.track_i]
 		e.ecus[p.ecu].messages[p.msg].rec = p.data
 		e.track_i++
