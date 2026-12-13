@@ -49,9 +49,10 @@ mut:
 }
 
 fn (mut l LoopRun) run(ms int) {
+	send := sends_on(mut l.bus)
 	t0 := time.sys_mono_now()
 	for since_ms(t0) < f64(ms) {
-		serve_pass(mut l.engine, mut l.bus, t0, 'inproc:sim_loop_cadence', 0, 'Loop')
+		serve_pass(mut l.engine, mut l.bus, send, t0, 'inproc:sim_loop_cadence', 0, 'Loop')
 	}
 }
 

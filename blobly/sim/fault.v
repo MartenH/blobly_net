@@ -227,8 +227,12 @@ pub fn clear_faults() {
 // The values set on signals are stamped with them.
 pub fn apply_injected(iface string, mut e Engine) {
 	injected.age_to(time.ticks())
-	injected.apply_to(iface, mut e)
-	set_values.apply_to(iface, mut e)
+	// each table stamped only when it changed since this engine's last stamp, or the engine's
+	// nodes did: a pass with nothing new builds no key and takes nothing from the tables
+	fresh := e.stamped_ecus != e.ecus.len
+	injected.apply_to(iface, mut e, fresh)
+	set_values.apply_to(iface, mut e, fresh)
+	e.stamped_ecus = e.ecus.len
 }
 
 // FaultTable is a fault set shared between whoever injects faults and the loop that applies
@@ -239,6 +243,7 @@ mut:
 	mu      sync.Mutex
 	faults  map[string]Fault
 	last_ms i64 // wall clock at the last ageing, 0 = not started
+	gen     u64 // moved by every change an engine sees: a fault set, cleared or expired
 }
 
 // fault_key names one message on one node ON ONE BUS.
@@ -253,6 +258,7 @@ pub fn fault_key(iface string, node string, msg string) string {
 pub fn (mut t FaultTable) set(key string, f Fault) {
 	t.mu.lock()
 	t.faults[key] = f
+	t.gen++
 	t.mu.unlock()
 }
 
@@ -282,6 +288,10 @@ pub fn (mut t FaultTable) age_to(now_ms i64) {
 		return
 	}
 	t.last_ms = now_ms
+	if t.faults.len == 0 {
+		t.mu.unlock()
+		return
+	}
 	// Two passes: V's map iteration hands out a COPY, so ticking in place updated nothing, and
 	// deleting while iterating is not safe either. Compute, then write.
 	mut expired := []string{}
@@ -300,22 +310,32 @@ pub fn (mut t FaultTable) age_to(now_ms i64) {
 	for k in expired {
 		t.faults.delete(k)
 	}
+	if expired.len > 0 {
+		t.gen++
+	}
 	t.mu.unlock()
 }
 
-// apply_to stamps the current table onto an engine — called after each rebuild, and cheap
-// enough to call every loop iteration.
 pub fn (mut t FaultTable) clear() {
 	t.mu.lock()
 	t.faults.clear()
+	t.gen++
 	// the clock too: aged from the last run's last tick, a timed fault armed before a new run's
 	// first pass would expire at once
 	t.last_ms = 0
 	t.mu.unlock()
 }
 
-pub fn (mut t FaultTable) apply_to(iface string, mut e Engine) {
+// apply_to stamps the table onto an engine where it changed since the engine's last stamp, or
+// everything is `fresh` (the engine's nodes changed). A timed fault's remaining time is not
+// stamped anew as it runs down: the engine reads only what the fault does.
+pub fn (mut t FaultTable) apply_to(iface string, mut e Engine, fresh bool) {
 	t.mu.lock()
+	if !fresh && t.gen == e.fault_gen {
+		t.mu.unlock()
+		return
+	}
+	e.fault_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := '${iface}:${e.ecus[i].name}:${e.ecus[i].messages[j].msg.name}'
