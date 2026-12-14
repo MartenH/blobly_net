@@ -131,11 +131,39 @@ fn test_a_settle_answers_as_of_the_call() {
 		f := v.get(0x400, false) or { panic('a frame sent before the settle was not kept') }
 		assert f.frame.data == [u8(i)]
 	}
-	// a quiet wire: one slice at most
+	// a quiet wire: a slice or so, far below the bound (on Windows a slice is a 15.6 ms timer tick,
+	// and the poll may wait one more)
+	quiet := $if windows { 60 * time.millisecond } $else { 25 * time.millisecond }
 	t0 := time.sys_mono_now()
 	v.settle()
-	assert time.sys_mono_now() - t0 < u64(newest_settle_ms) * u64(time.millisecond)
+	assert time.sys_mono_now() - t0 < u64(quiet)
 	new_newest('inproc:T').settle() // no reader: nothing to wait for
+}
+
+// settles asked from several threads at once are each answered by the reader, not by the bound
+fn test_settles_from_several_threads_are_each_answered() {
+	mut v := watch_newest(open('inproc:NEWEST_W') or { panic(err) }, 'inproc:NEWEST_W')
+	mut other := open('inproc:NEWEST_W') or { panic(err) }
+	defer {
+		v.close()
+		other.close()
+	}
+	for i in 0 .. 50 {
+		other.send(CanFrame{ id: 0x410, data: [u8(i)] })!
+		mut ts := []thread u64{}
+		for _ in 0 .. 4 {
+			ts << spawn fn (mut v NewestView) u64 {
+				t0 := time.sys_mono_now()
+				v.settle()
+				return time.sys_mono_now() - t0
+			}(mut v)
+		}
+		for took in ts.wait() {
+			assert took < u64(newest_settle_ms) * u64(time.millisecond)
+		}
+		f := v.get(0x410, false) or { panic('a frame sent before the settles was not kept') }
+		assert f.frame.data == [u8(i)]
+	}
 }
 
 fn test_an_echo_is_the_payload_sent_or_its_fd_padding_and_nothing_longer() {
