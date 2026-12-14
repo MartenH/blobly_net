@@ -1,5 +1,6 @@
 module vgui
 
+import hash.fnv1a
 import imgui
 
 // widgets.v — the widgets over v-imgui's raw C layer: checkbox .. quit, dock_3, tabs, popups,
@@ -626,6 +627,16 @@ pub fn (c &Clipper) start() int {
 
 pub fn (c &Clipper) end() int {
 	return c.c.end()
+}
+
+// push_id_text scopes the widgets after it, to pop_id, by a text taken whole: a `###` in it is
+// part of the text, where push_id reads it as ImGui's id reset.
+pub fn push_id_text(s string) {
+	imgui.push_id_int(int(fnv1a.sum32_string(s)))
+}
+
+pub fn pop_id() {
+	imgui.pop_id()
 }
 
 // include draws line `line` too, wherever the view is; called before the first step().

@@ -1094,12 +1094,12 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 			vgui.table_row()
 			// absolute columns: the name in the id/name column, the value in the data column
 			vgui.table_set_col(gcol_name)
-			// a selectable spans the cell, so the whole row is a right-click target; the group
-			// key in its id, length first, since two open groups may share a signal name and a
-			// key may end where another's signal name begins
-			sid := '${g.key.len}:${g.key}:${s.name}'
-			vgui.selectable('    ${s.name}##sigrow${sid}', false)
-			if vgui.begin_popup_context_item('sigctx##${sid}') {
+			// a selectable spans the cell, so the whole row is a right-click target; scoped by
+			// the group and the signal, since two open groups may share a signal name
+			vgui.push_id_text(g.key)
+			vgui.push_id_text(s.name)
+			vgui.selectable('    ${one_line(s.name)}##sigrow', false)
+			if vgui.begin_popup_context_item('sigctx') {
 				view.menu = g.key
 				view.menu_sig = s.name
 				if vgui.menu_item('Add ${s.name} to Graphics') {
@@ -1108,6 +1108,8 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 				}
 				vgui.end_popup()
 			}
+			vgui.pop_id()
+			vgui.pop_id()
 			vgui.table_set_col(gcol_data)
 			vgui.text(one_line('${s.physical(r.data):.3}${unit}${extra}'))
 		}
@@ -1132,7 +1134,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 				}
 				vgui.table_row()
 				vgui.table_set_col(gcol_name)
-				vgui.text(sv.name)
+				vgui.text(one_line(sv.name))
 				vgui.table_set_col(gcol_data)
 				vgui.text(one_line(lin.value_text(sv)))
 			}
