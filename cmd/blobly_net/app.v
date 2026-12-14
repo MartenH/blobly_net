@@ -61,7 +61,7 @@ const org_rx = wiretap.rx
 
 struct App {
 mut:
-	mu    sync.Mutex
+	mu    AppLock
 	chans []Chan
 	trace []TraceRow
 	// The render loop's per-frame snapshot of the three above, taken under app.mu and read
