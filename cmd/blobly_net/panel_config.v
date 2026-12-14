@@ -5,6 +5,7 @@ import os
 import blobly.project
 import blobly.transport
 import vgui
+import tracecolor
 import blobly.mf4
 import pickrule
 import panerule
@@ -1028,6 +1029,34 @@ fn cfg_field(label string, help string, sc f32) {
 	vgui.same_line_at(cfg_label_w * sc)
 }
 
+// draw_row_color is a row's colour in the trace and the panels: the palette's next (auto), one of
+// the palette, or any colour the picker gives; applied as it is clicked, saved as `color:`.
+fn (mut app App) draw_row_color(i int, ch project.Channel, sc f32) {
+	cfg_field('color', 'The colour this bus is drawn in: in the trace, on its Buses row and in the System panel. auto takes the next palette colour no other row has chosen.',
+		sc)
+	own := app.own_color(i)
+	if vgui.toggle_button('auto##ccol${i}', own == 0, 0) && own != 0 {
+		app.proj.channels[i].color = none
+		app.dirty = true
+	}
+	for k, h in tracecolor.bus_hues {
+		vgui.same_line()
+		if vgui.color_button('##ccol${i}_${k}', h, own == h) {
+			app.proj.channels[i].color = tracecolor.to_rgb(h)
+			app.dirty = true
+		}
+	}
+	vgui.same_line()
+	vgui.text_dim('custom')
+	vgui.same_line()
+	shown := if own != 0 { own } else { app.bus_hue(ch.name) or { tracecolor.bus_hues[0] } }
+	if col := vgui.color_pick('##ccolp${i}', shown) {
+		app.proj.channels[i].color = tracecolor.to_rgb(col)
+		app.dirty = true
+	}
+	vgui.set_item_tooltip('any colour')
+}
+
 // draw_lin_row_fields is the rest of a LIN row's form: its address and rate here, and what the
 // File tab edits — the LDF, the role, the nodes it plays and the schedule — shown as they are.
 // None of the CAN fields: an adapter button would turn the row into a CAN bus and drop its LDF.
@@ -1107,6 +1136,9 @@ fn (mut app App) draw_bus_editor(i int) bool {
 	vgui.set_next_item_width(220 * sc)
 	if vgui.input_text('##cnw${i}', mut app.cfg_bufs[i].network_buf) {
 		app.dirty = true
+	}
+	if ch.kind().traced() {
+		app.draw_row_color(i, ch, sc)
 	}
 	if ch.kind() == .lin {
 		return app.draw_lin_row_fields(i, ch, sc)

@@ -9,11 +9,16 @@ pub fn rgba(r u8, g u8, b u8, a u8) u32 {
 	return (u32(a) << 24) | (u32(b) << 16) | (u32(g) << 8) | u32(r)
 }
 
-// bus_hues are the bus colours, in the order buses take them. Three, because three is as many
-// hues as stay apart from each other for every reader on the dark theme (colour-blind ones
-// included, checked pairwise); a bus past them has no colour of its own.
-pub const bus_hues = [rgba(0x33, 0x8c, 0xed, 255), rgba(0xe7, 0x66, 0x24, 255),
-	rgba(0x00, 0xa8, 0x88, 255)]
+// bus_hues are the bus colours, in the order buses take them: Okabe and Ito's palette, chosen
+// to stay apart for colour-blind readers, less its black, which the dark theme hides. Past them
+// they repeat; a row's own `color:` tells two buses of one colour apart.
+pub const bus_hues = [rgba(0x56, 0xb4, 0xe9, 255), // sky blue
+ rgba(0xe6, 0x9f, 0x00, 255), // orange
+ rgba(0x00, 0x9e, 0x73, 255), // bluish green
+ rgba(0xd5, 0x5e, 0x00, 255), // vermillion
+ rgba(0xcc, 0x79, 0xa7, 255), // reddish purple
+ rgba(0xf0, 0xe4, 0x42, 255), // yellow
+ rgba(0x00, 0x72, 0xb2, 255)] // blue
 
 // change is the colour of a byte that has just changed.
 pub const change = rgba(0xe5, 0xc0, 0x7b, 255)
@@ -25,27 +30,67 @@ pub const fade_ms = 1000.0
 // whole (64 at most), and of a longer rejoined message its start.
 pub const width = 64
 
-// slot_of is `name`'s place among the distinct names of `order`, none when it is not there.
-pub fn slot_of(order []string, name string) ?int {
-	mut slot := 0
-	for i, n in order {
-		if n == name {
-			return slot
+// from_rgb is a colour given as 0xRRGGBB (a row's `color:`), opaque.
+pub fn from_rgb(rgb u32) u32 {
+	return rgba(u8(rgb >> 16), u8(rgb >> 8), u8(rgb), 255)
+}
+
+// to_rgb is colour `col` as 0xRRGGBB.
+pub fn to_rgb(col u32) u32 {
+	return ((col & 0xFF) << 16) | (col & 0xFF00) | ((col >> 16) & 0xFF)
+}
+
+// assign gives each bus of `order` its colour, into `out`: its row's own (`own`, 0 where it states
+// none), else the palette's next that no bus's own colour is — all of them, where every one is —
+// in the order the buses come. A name met before takes its first place's colour.
+pub fn assign(order []string, own []u32, mut out []u32) {
+	out.clear()
+	mut next := 0
+	for i, name in order {
+		if first := index_of(order[..i], name) {
+			out << out[first]
+			continue
 		}
-		// a name already met takes no second place
-		if n !in order[..i] {
-			slot++
+		if i < own.len && own[i] != 0 {
+			out << own[i]
+			continue
+		}
+		out << free_hue(next, own)
+		next++
+	}
+}
+
+// free_hue is the `k`th of the palette's colours none of `own` is, counted round and round.
+fn free_hue(k int, own []u32) u32 {
+	mut open := 0
+	for h in bus_hues {
+		if h !in own {
+			open++
+		}
+	}
+	if open == 0 {
+		return bus_hues[k % bus_hues.len]
+	}
+	mut want := k % open
+	for h in bus_hues {
+		if h in own {
+			continue
+		}
+		if want == 0 {
+			return h
+		}
+		want--
+	}
+	return bus_hues[0]
+}
+
+fn index_of(names []string, name string) ?int {
+	for i, n in names {
+		if n == name {
+			return i
 		}
 	}
 	return none
-}
-
-// hue is the colour of the bus in `slot`, none past the palette.
-pub fn hue(slot int) ?u32 {
-	if slot < 0 || slot >= bus_hues.len {
-		return none
-	}
-	return bus_hues[slot]
 }
 
 // fade is how much of the highlight a byte changed `age_ms` ago keeps: all of it at the change,

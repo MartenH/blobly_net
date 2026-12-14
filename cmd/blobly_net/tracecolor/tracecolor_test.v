@@ -4,21 +4,42 @@ fn test_rgba_packs_as_imgui() {
 	assert rgba(0x11, 0x22, 0x33, 0x44) == u32(0x44332211)
 }
 
-fn test_slot_counts_distinct_names() {
-	order := ['CAN1', 'CAN2', 'CAN1', 'LIN1']
-	assert slot_of(order, 'CAN1')? == 0
-	assert slot_of(order, 'CAN2')? == 1
-	// a repeated name takes no place of its own
-	assert slot_of(order, 'LIN1')? == 2
-	assert slot_of(order, 'other') == none
-	assert slot_of([]string{}, 'CAN1') == none
+fn shown(order []string, own []u32) []u32 {
+	mut out := []u32{}
+	assign(order, own, mut out)
+	return out
 }
 
-fn test_hue_folds_past_the_palette() {
-	assert hue(0)? == bus_hues[0]
-	assert hue(2)? == bus_hues[2]
-	assert hue(3) == none
-	assert hue(-1) == none
+fn test_buses_take_the_palette_in_order_and_round_again() {
+	order := []string{len: 9, init: 'B${index}'}
+	out := shown(order, []u32{len: 9})
+	assert out[..7] == bus_hues
+	assert out[7] == bus_hues[0] && out[8] == bus_hues[1]
+}
+
+fn test_a_name_met_before_takes_its_colour() {
+	out := shown(['CAN1', 'CAN2', 'CAN1', 'LIN1'], [u32(0), 0, 0, 0])
+	assert out == [bus_hues[0], bus_hues[1], bus_hues[0], bus_hues[2]]
+}
+
+fn test_a_row_colour_is_its_own_and_the_palette_goes_round_it() {
+	mine := from_rgb(0x123456)
+	out := shown(['A', 'B', 'C'], [u32(0), mine, 0])
+	assert out == [bus_hues[0], mine, bus_hues[1]]
+	// a row that states a palette colour leaves it to itself
+	taken := shown(['A', 'B', 'C'], [u32(0), bus_hues[0], 0])
+	assert taken == [bus_hues[1], bus_hues[0], bus_hues[2]]
+	// every one stated: the rest take the palette as it is
+	mut all := bus_hues.clone()
+	all << u32(0)
+	order := []string{len: 8, init: 'B${index}'}
+	assert shown(order, all)[7] == bus_hues[0]
+}
+
+fn test_rgb_round_trips() {
+	c := from_rgb(0xE69F00)
+	assert c == bus_hues[1]
+	assert to_rgb(c) == u32(0xE69F00)
 }
 
 fn test_fade_runs_from_one_to_none() {

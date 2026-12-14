@@ -3,26 +3,45 @@ module main
 import tracecolor
 import vgui
 
-// bus_slot is a bus's place in the colour order (app.bus_order): by its row's name, else — a
-// recording's row names its interface — by the row on that interface.
-fn (app &App) bus_slot(ch string) ?int {
-	if s := tracecolor.slot_of(app.bus_order, ch) {
-		return s
+// bus_index is a bus's place in app.bus_order: by its row's name, else — a recording's row names
+// its interface — by the row on that interface.
+fn (app &App) bus_index(ch string) ?int {
+	if i := bus_place(app.bus_order, ch) {
+		return i
 	}
 	if ch != '' {
 		for c in app.snap_chans {
 			if c.kind.traced() && (c.iface == ch || c.address == ch) {
-				return tracecolor.slot_of(app.bus_order, c.name)
+				return bus_place(app.bus_order, c.name)
 			}
 		}
 	}
 	return none
 }
 
-// bus_hue is a bus's colour, none for one past the palette or not known.
+fn bus_place(order []string, name string) ?int {
+	for i, n in order {
+		if n == name {
+			return i
+		}
+	}
+	return none
+}
+
+// bus_hue is a bus's colour (app.bus_cols), none for a bus not known.
 fn (app &App) bus_hue(ch string) ?u32 {
-	s := app.bus_slot(ch)?
-	return tracecolor.hue(s)
+	i := app.bus_index(ch)?
+	return if i < app.bus_cols.len { app.bus_cols[i] } else { none }
+}
+
+// own_color is project row `idx`'s own colour, 0 where it states none.
+fn (app &App) own_color(idx int) u32 {
+	if idx >= 0 && idx < app.proj.channels.len {
+		if rgb := app.proj.channels[idx].color {
+			return tracecolor.from_rgb(rgb)
+		}
+	}
+	return 0
 }
 
 // bus_swatch draws a bus's colour at the cursor, an empty square where it has none; `framed`

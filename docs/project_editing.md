@@ -118,6 +118,7 @@ project:
 buses:
   - name: CAN1
     network: Powertrain          # optional grouping label
+    color: "#E69F00"             # optional: its colour in the trace and the panels (else the palette's next)
     adapter: virtual             # virtual | vcan | socketcan | udp | pcan | kvaser | vector | cansub | bridge | doip | someip
     address: CAN1                # adapter-specific
     protocol: can                # can | canfd

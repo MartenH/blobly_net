@@ -43,6 +43,9 @@ pub fn (p Project) to_yaml() string {
 		if ch.network != '' {
 			b.writeln('    network: ${yaml_scalar(ch.network)}')
 		}
+		if col := ch.color {
+			b.writeln('    color: ${color_text(col)}')
+		}
 		b.writeln('    adapter: ${adapter}')
 		if address != '' {
 			b.writeln('    address: ${yaml_scalar(address)}')
