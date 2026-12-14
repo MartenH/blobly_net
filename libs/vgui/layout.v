@@ -500,9 +500,15 @@ fn vgui_table_cell_dim(s &char) {
 	C.igTextDisabled(c'%s', s)
 }
 
-// tree node inside a table cell (spans all columns for the click/arrow). Returns open.
-fn vgui_tree_node_table(label &char) int {
-	return if C.igTreeNodeEx_Str(label, imgui.TreeNodeFlags.span_all_columns) { 1 } else { 0 }
+// tree node inside a table cell (spans all columns for the click/arrow), pushing no tree level,
+// drawn `open`. Returns open.
+fn vgui_tree_node_table(label &char, open bool) int {
+	imgui.set_next_item_open(open, cond: .always)
+	return if C.igTreeNodeEx_Str(label, imgui.TreeNodeFlags.span_all_columns | .no_tree_push_on_open) {
+		1
+	} else {
+		0
+	}
 }
 
 // true the frame the last-submitted item was clicked (for row selection).

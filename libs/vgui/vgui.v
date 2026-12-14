@@ -1117,9 +1117,12 @@ pub fn table_set_col(n int) {
 	vgui_table_set_col(n)
 }
 
-// tree_node_table is a tree node inside a table cell (spans all columns for the click).
-pub fn tree_node_table(label string) bool {
-	return vgui_tree_node_table(label.str) == 1
+// tree_node_table is a tree node inside a table cell (spans all columns for the click), drawn
+// `open`; it answers whether it is open after this frame's click. It pushes no tree level, so no
+// tree_pop follows: the rows under an open node are drawn as rows of their own, which a clipper
+// may draw without the node's.
+pub fn tree_node_table(label string, open bool) bool {
+	return vgui_tree_node_table(label.str, open) == 1
 }
 
 // is_item_clicked reports whether the last-submitted item was clicked this frame.

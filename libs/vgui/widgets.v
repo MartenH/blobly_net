@@ -1,5 +1,6 @@
 module vgui
 
+import hash.fnv1a
 import imgui
 
 // widgets.v — the widgets over v-imgui's raw C layer: checkbox .. quit, dock_3, tabs, popups,
@@ -597,4 +598,52 @@ pub fn color_pick(id string, col u32) ?u32 {
 		return imgui.Vec4{rgb[0], rgb[1], rgb[2], 1}.u32()
 	}
 	return none
+}
+
+// Clipper draws only the visible lines of a long list of lines of one height:
+//
+//   mut c := vgui.Clipper.new(lines)
+//   for c.step() {
+//       for i in c.start() .. c.end() { draw(i) }
+//   }
+//   c.free()
+pub struct Clipper {
+mut:
+	c imgui.ListClipper
+}
+
+pub fn Clipper.new(lines int) Clipper {
+	return Clipper{imgui.ListClipper.new(lines)}
+}
+
+// step is true while there are lines to draw, start() .. end().
+pub fn (mut c Clipper) step() bool {
+	return c.c.step()
+}
+
+pub fn (c &Clipper) start() int {
+	return c.c.start()
+}
+
+pub fn (c &Clipper) end() int {
+	return c.c.end()
+}
+
+// push_id_text scopes the widgets after it, to pop_id, by a text taken whole: a `###` in it is
+// part of the text, where push_id reads it as ImGui's id reset.
+pub fn push_id_text(s string) {
+	imgui.push_id_int(int(fnv1a.sum32_string(s)))
+}
+
+pub fn pop_id() {
+	imgui.pop_id()
+}
+
+// include draws line `line` too, wherever the view is; called before the first step().
+pub fn (mut c Clipper) include(line int) {
+	c.c.include_item_by_index(line)
+}
+
+pub fn (mut c Clipper) free() {
+	c.c.free()
 }
