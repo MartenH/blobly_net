@@ -761,7 +761,8 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
 - **`App.mu` tries for 20 µs before it sleeps** (`AppLock`, `cmd/blobly_net/applock.v`): every frame a
   run sends or receives takes it, for microseconds, and a plain mutex's sleep and wake made each
   wait ~150 µs — 18 simulated buses (56k frames/s) sent 49.5k frames/s on 4.2 cores, a 10 ms
-  message every 12.2 ms; spinning first, 54k on 3.3 cores and 10.1 ms. Keep what runs under it short.
+  message every 12.2 ms; spinning first, 54k on 3.3 cores and 10.1 ms. A plain lock on Windows (V
+  cannot try its lock without `-d windows_7`) and with one CPU. Keep what runs under it short.
 - **Native Windows** is a separate toolchain (MSYS2/mingw). `.github/workflows/windows.yml` is
   the reproducible recipe — it builds the shipped bundle on every push; there is no hand-written
   walkthrough to drift from it.

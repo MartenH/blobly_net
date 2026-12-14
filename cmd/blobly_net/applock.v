@@ -1,5 +1,6 @@
 module main
 
+import runtime
 import sync
 import time
 
@@ -11,13 +12,21 @@ const app_lock_spin_ns = i64(20_000)
 // Every frame a run sends or receives takes it twice, for microseconds; a plain mutex put each
 // waiter to sleep at once, and the wake after every unlock made a wait ~150 µs — on 18 simulated
 // buses (56k frames/s) the nodes sent 15% fewer frames than their cycles state, with more CPU
-// spent than spinning costs.
+// spent than spinning costs. A plain lock on Windows, whose lock V cannot try without
+// `-d windows_7`, and with one CPU, where a spin only delays the holder.
 struct AppLock {
 mut:
 	mu sync.Mutex
 }
 
+// app_lock_spins: whether AppLock spins here
+const app_lock_spins = $if windows { false } $else { runtime.nr_cpus() > 1 }
+
 fn (mut l AppLock) lock() {
+	if !app_lock_spins {
+		l.mu.lock()
+		return
+	}
 	if l.mu.try_lock() {
 		return
 	}

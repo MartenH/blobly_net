@@ -314,11 +314,11 @@ fn (mut app App) note_emit(iface string, chan_name string, origin string, f tran
 	defer {
 		probe_alloc_note(.emit, pe)
 	}
+	// copied before the lock: an allocation under it keeps every other emitter and reader waiting
+	data := f.data.clone()
 	// The wait a send pays for the lock, on the emit path: this is the acquisition the
 	// trace, the wiretap and the expiry run under, so a lock-wait figure that measured only
 	// the guard's brief lock in TapBus.send said nothing about it (codex on #299 round 2).
-	// copied before the lock: an allocation under it keeps every other emitter and reader waiting
-	data := f.data.clone()
 	probe_note_emit()
 	pt := probe_lock_begin()
 	app.mu.lock()
