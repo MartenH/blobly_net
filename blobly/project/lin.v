@@ -140,8 +140,12 @@ fn lin_fields(c yaml.Any, label string, address string, network string) !Channel
 	if s := c.value_opt('simulate') {
 		simulate = str_list(s, '${label}: simulate')!
 	}
-	return lin_row(name, network, address, bitrate, c.value('ldf').default_to('').string(),
+	mut ch := lin_row(name, network, address, bitrate, c.value('ldf').default_to('').string(),
 		role, simulate, c.value('schedule').default_to('').string(), c.value('enabled').default_to(true).bool())
+	if v := c.value_opt('color') {
+		ch.color = parse_color(v, label)!
+	}
+	return ch
 }
 
 // parse_lin reads a v11 file's top-level `lin:` list into LIN rows, appended after `buses:`.
@@ -188,6 +192,9 @@ fn lin_row_yaml(ch Channel) string {
 	mut s := '  - name: ${yaml_scalar(ch.name)}\n'
 	if ch.network != '' {
 		s += '    network: ${yaml_scalar(ch.network)}\n'
+	}
+	if col := ch.color {
+		s += '    color: ${color_text(col)}\n'
 	}
 	s += '    adapter: lin\n'
 	s += '    address: ${yaml_scalar(ch.address)}\n'

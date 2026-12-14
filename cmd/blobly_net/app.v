@@ -81,6 +81,8 @@ mut:
 	// enabled or not — the order buses take their colours in (tracecolor), so ticking a row moves
 	// no colour; refilled with snap_chans
 	bus_order []string
+	bus_own   []u32 // each bus_order row's own colour, 0 where it states none
+	bus_cols  []u32 // the colour each takes (tracecolor.assign)
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
 	// The grouped Trace view's groups and each group's place among them by key, kept between

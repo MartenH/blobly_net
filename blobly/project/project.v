@@ -28,7 +28,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 17
+pub const schema_version = 18
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -42,6 +42,11 @@ pub const schema_version = 17
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v18 — a row's own colour (`color:`), which an older build drops on its next structured save,
+	// and the row takes the palette's next colour again
+	if p.channels.any(it.color != none) {
+		return 18
+	}
 	// v17 — ids a replay withholds whoever sends them (a replay's `withhold:`, #734), which an older
 	// build drops on its next structured save, and the recording's diagnostics play back blind
 	if p.channels.any(if r := it.replay { r.withhold.len > 0 } else { false }) {
@@ -607,6 +612,9 @@ pub mut:
 	// content once read, with the occurrences its track file holds (load_profiles; not in the file)
 	learned  string
 	profile  Learned
+	// `color:` — the row's own colour in the trace and the panels, 0xRRGGBB (color.v); none takes
+	// the palette's next
+	color ?u32
 	track    Track
 	nodes    []NodeCfg // fully-configured simulated ECUs (signals + responses)
 	senders  []Sender  // interactive generators: triggerable custom frames
@@ -1168,6 +1176,9 @@ fn parse_channel(c yaml.Any) !Channel {
 		ch.fill = parse_fill(fv, 'bus ${ch.name}')!
 	}
 	ch.learned = c.value('learned').default_to('').string()
+	if v := c.value_opt('color') {
+		ch.color = parse_color(v, 'bus ${ch.name}')!
+	}
 	// protocol/type: v2 `protocol:` (can|canfd), falling back to v1 `type:` (can|canfd|doip).
 	mut proto := c.value('protocol').default_to('').string()
 	if proto == '' {

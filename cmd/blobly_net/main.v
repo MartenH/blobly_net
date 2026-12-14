@@ -24,6 +24,7 @@ import blobly.wiretap
 import time
 import sync.stdatomic
 import vgui
+import tracecolor
 import prefs
 
 // load_ui_font replaces imgui's blocky default (ProggyClean) with a real TTF: VGUI_FONT
@@ -507,11 +508,14 @@ fn main() {
 		app.snap_chans.clear()
 		app.snap_chans << app.chans
 		app.bus_order.clear()
+		app.bus_own.clear()
 		for c in app.chans {
 			if c.kind.traced() {
 				app.bus_order << c.name
+				app.bus_own << app.own_color(c.proj_idx)
 			}
 		}
+		tracecolor.assign(app.bus_order, app.bus_own, mut app.bus_cols)
 		app.snap_model_en.clear()
 		for pc in app.proj.channels {
 			app.snap_model_en << pc.enabled

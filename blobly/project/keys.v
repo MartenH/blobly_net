@@ -43,7 +43,7 @@ fn build_key_table() map[string]KeySection {
 				'j1939', 'builtin_uds', 'enabled', 'announce_count', 'announce_interval_ms',
 				'announce_to', 'group', 'tester_address', 'ecu_address', 'vin', 'eid', 'databases',
 				'manifest', 'simulate', 'verify', 'simulation', 'nodes', 'senders', 'diagnostics',
-				'nm', 'timing', 'replay', 'fill', 'learned']
+				'nm', 'timing', 'replay', 'fill', 'learned', 'color']
 			lists: {
 				'verify':      'protect'
 				'simulation':  'node'
@@ -59,10 +59,10 @@ fn build_key_table() map[string]KeySection {
 		}
 		'lin_row':     KeySection{
 			keys: ['name', 'network', 'adapter', 'type', 'protocol', 'address', 'interface', 'bitrate',
-				'ldf', 'role', 'simulate', 'schedule', 'enabled']
+				'ldf', 'role', 'simulate', 'schedule', 'enabled', 'color']
 		}
 		'lin':         KeySection{
-			keys: ['name', 'address', 'bitrate', 'ldf', 'role', 'simulate', 'schedule', 'enabled']
+			keys: ['name', 'address', 'bitrate', 'ldf', 'role', 'simulate', 'schedule', 'enabled', 'color']
 		}
 		'timing':      KeySection{
 			keys: ['brp', 'tseg1', 'tseg2', 'sjw']

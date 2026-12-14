@@ -572,3 +572,29 @@ fn vgui_window_focused() int {
 	// ImGuiFocusedFlags_RootAndChildWindows
 	return if C.igIsWindowFocused(imgui.FocusedFlags.root_window | .child_windows) { 1 } else { 0 }
 }
+
+// color_button is a square of colour `col` (packed as rgba) the frame's height, ringed when
+// `active`; true when clicked.
+pub fn color_button(id string, col u32, active bool) bool {
+	if active {
+		C.igPushStyleVar_Float(.frame_border_size, 2)
+		C.igPushStyleColor_Vec4(.border, *C.igGetStyleColorVec4(.text))
+	}
+	c := imgui.color_button(id, imgui.color_convert_u32_to_float4(col), flags: .no_tooltip | .no_drag_drop)
+	if active {
+		C.igPopStyleColor(1)
+		C.igPopStyleVar(1)
+	}
+	return c
+}
+
+// color_pick is a colour square that opens a picker for `col` (packed as rgba, opaque): the colour
+// picked, none while it is unchanged.
+pub fn color_pick(id string, col u32) ?u32 {
+	v := imgui.color_convert_u32_to_float4(col)
+	rgb := [v.x, v.y, v.z]!
+	if imgui.color_edit3(id, &rgb, flags: .no_inputs | .no_label | .no_drag_drop) {
+		return imgui.Vec4{rgb[0], rgb[1], rgb[2], 1}.u32()
+	}
+	return none
+}
