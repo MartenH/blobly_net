@@ -695,7 +695,8 @@ fn origin_cell(origin string, mark string) {
 }
 
 // grouped: one collapsible row per (dir, ch, id), expand to decode its latest signals.
-// Rows are sorted by a STABLE key (id, then dir) so they never jump as the ring trims —
+// Rows are sorted by a STABLE key (id, dir, then the bus in the project's order) so they never
+// jump as the ring trims —
 // the order is fixed by identity, not by which frame arrived most recently.
 // gtrace10's column indices, for the sub-rows that address columns absolutely. Keep in step
 // with the table_setup_col list directly below — these two lines and that list are the ONE
@@ -780,7 +781,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 		if a.origin != b.origin {
 			return if a.origin < b.origin { -1 } else { 1 }
 		}
-		// the buses in the project's order, so B2 comes before B10
+		// the buses in the order the project lists them, not their names as text
 		if a.bus != b.bus {
 			return if a.bus < b.bus { -1 } else { 1 }
 		}
