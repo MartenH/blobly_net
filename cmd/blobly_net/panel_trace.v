@@ -519,6 +519,7 @@ struct GAgg {
 mut:
 	origin string
 	ch     string
+	bus    int // ch's place in the project's buses (App.bus_index), max_int for none
 	id     u32
 	ext    bool
 	someip bool // the row's kind, carried so the CAN consumers below can refuse it
@@ -739,6 +740,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 					key:    k // the map key, not a second gkey() call: the comparator leans on them being one string
 					origin: r.origin
 					ch:     r.ch
+					bus:    app.bus_index(r.ch) or { max_int }
 					id:     r.id
 					ext:         r.ext
 					someip:       r.someip
@@ -777,6 +779,10 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 		}
 		if a.origin != b.origin {
 			return if a.origin < b.origin { -1 } else { 1 }
+		}
+		// the buses in the project's order, so B2 comes before B10
+		if a.bus != b.bus {
+			return if a.bus < b.bus { -1 } else { 1 }
 		}
 		if a.ch != b.ch {
 			return if a.ch < b.ch { -1 } else { 1 }
