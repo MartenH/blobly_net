@@ -628,6 +628,11 @@ pub fn (c &Clipper) end() int {
 	return c.c.end()
 }
 
+// include draws line `line` too, wherever the view is; called before the first step().
+pub fn (mut c Clipper) include(line int) {
+	c.c.include_item_by_index(line)
+}
+
 pub fn (mut c Clipper) free() {
 	c.c.free()
 }

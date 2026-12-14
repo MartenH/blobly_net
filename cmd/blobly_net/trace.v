@@ -204,8 +204,6 @@ fn (mut app App) reset_trace_locked() {
 	// with the trace — Start, Clear and Load all come through here, on the GUI thread, and
 	// every key it holds describes rows that are gone.
 	app.glabels.clear()
-	app.gopen.clear()
-	app.fgopen.clear()
 	app.gcount = map[string]u64{}
 	// replaced, not cleared: a cleared array keeps its elements, and with them every payload
 	app.gheld = []cyclerule.Held[TraceRow]{}

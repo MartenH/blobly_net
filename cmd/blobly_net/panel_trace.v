@@ -138,7 +138,7 @@ fn draw_trace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u
 	filt := vgui.buf_str(app.trace_filter_buf).to_lower()
 	if app.trace_grouped {
 		vgui.separator_text('by id (click to expand · click row to select · x = NOT SENT, driver refused · ! = no echo)')
-		draw_trace_grouped(mut app, app.filter_bus(held, app.trace_bus), brows, gcount, filt, mut app.gopen)
+		draw_trace_grouped(mut app, app.filter_bus(held, app.trace_bus), brows, gcount, filt, mut app.gview)
 	} else {
 		vgui.separator_text('frames (newest first)')
 		app.draw_trace_all('trace9', brows, filt)
@@ -199,7 +199,7 @@ fn draw_ftrace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]
 	if app.trace_grouped2 {
 		fheld := app.filter_bus(held.filter(it.can() && app.is_fwatched(it.id, it.ext)),
 			app.ftrace_bus)
-		draw_trace_grouped(mut app, fheld, frows, gcount, filt, mut app.fgopen)
+		draw_trace_grouped(mut app, fheld, frows, gcount, filt, mut app.fgview)
 	} else {
 		app.draw_trace_all('ftrace9', frows, filt)
 	}
@@ -702,7 +702,7 @@ fn origin_cell(origin string, mark string) {
 const gcol_name = 3
 const gcol_data = 7
 
-fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string, mut opened map[string]bool) {
+fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string, mut view GView) {
 	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
 	// added to in place. map.clear() keeps the key and value storage but resets the hash index
 	// to its initial size, so a repaint regrows the index — measured at ~40 KB a repaint at 400
@@ -880,12 +880,17 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 		for g in app.gorder {
 			app.gfirst << lines
 			lines++
-			if opened[g.key] or { false } {
+			if view.open[g.key] or { false } {
 				lines += app.group_sub_count(g)
 			}
 		}
-		// only the lines in view are drawn
+		// only the lines in view are drawn, and the line whose menu is open: a menu whose line
+		// is not drawn closes
 		mut clip := vgui.Clipper.new(lines)
+		if l := app.menu_line(view, lines) {
+			clip.include(l)
+		}
+		view.menu = ''
 		for clip.step() {
 			mut l := clip.start()
 			mut at := line_group(app.gfirst, l)
@@ -894,14 +899,14 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 				first := app.gfirst[at]
 				next := if at + 1 < app.gorder.len { app.gfirst[at + 1] } else { lines }
 				if l == first {
-					if app.draw_group_row(g, gcount, clock, text, dim, mut opened) {
+					if app.draw_group_row(g, gcount, clock, text, dim, mut view) {
 						fading = true
 					}
 					l++
 				}
 				to := if next < clip.end() { next } else { clip.end() }
 				if l < to {
-					app.draw_group_subs(g, l - first - 1, to - first - 1)
+					app.draw_group_subs(g, l - first - 1, to - first - 1, mut view)
 					l = to
 				}
 				at++
@@ -917,7 +922,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 }
 
 // draw_group_row draws a group's own line; true while a byte of it is fading on the live clock.
-fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock, text u32, dim u32, mut opened map[string]bool) bool {
+fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock, text u32, dim u32, mut view GView) bool {
 	mut fading := false
 	r := g.last
 	// ONE key per rendered group. g.last carries the group's identity by construction
@@ -942,10 +947,10 @@ fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock
 		}
 		app.glabels[k] = lb
 	}
-	if vgui.tree_node_table(lb.label) {
-		opened[k] = true
-	} else if k in opened {
-		opened.delete(k)
+	if vgui.tree_node_table(lb.label, view.open[k] or { false }) {
+		view.open[k] = true
+	} else if k in view.open {
+		view.open.delete(k)
 	}
 	// clicking a row selects that frame (drives Signals/Graphics + "Add to filter").
 	// NOT a SOME/IP row: `sel_id`/`sel_ext` are a CAN arbitration id and feed the Send
@@ -965,6 +970,8 @@ fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock
 	// payload with that frame's signal layout; and the filter is keyed on the CAN
 	// identity, so watching one would also match the CAN frame.
 	if g.can() && vgui.begin_popup_context_item(lb.ctx) {
+		view.menu = g.key
+		view.menu_sub = -1
 		// group_message, not find_message: a rejoined J1939 message is looked up by its
 		// PGN against the databases on ITS OWN wire.
 		if m := app.group_message(r) {
@@ -1066,7 +1073,7 @@ fn (app &App) group_sub_count(g &GAgg) int {
 
 // draw_group_subs draws the lines from .. to of an open group's signals, as group_sub_count counts
 // them; a line past what they hold is drawn empty, a line high, so the view's lines keep their places.
-fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
+fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 	r := g.last
 	mut j := 0
 	// an expanded RTR group decodes nothing: its newest frame has no payload, only a DLC
@@ -1091,6 +1098,8 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
 			// key in its id, since two open groups may share a signal name
 			vgui.selectable('    ${s.name}##sigrow${g.key}_${s.name}', false)
 			if vgui.begin_popup_context_item('sigctx##${g.key}_${s.name}') {
+				view.menu = g.key
+				view.menu_sub = j - 1
 				if vgui.menu_item('Add ${s.name} to Graphics') {
 					app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
 					app.show_graphics = true
@@ -1098,7 +1107,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
 				vgui.end_popup()
 			}
 			vgui.table_set_col(gcol_data)
-			vgui.text('${s.physical(r.data):.3}${unit}${extra}')
+			vgui.text(one_line('${s.physical(r.data):.3}${unit}${extra}'))
 		}
 	}
 	// a LIN frame decodes through its bus's LDF
@@ -1107,7 +1116,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
 			if j >= from && j < to {
 				vgui.table_row()
 				vgui.table_set_col(gcol_name)
-				vgui.text_dim('not decoded: the frame has errors (${r.lin_flags})')
+				vgui.text_dim(one_line('not decoded: the frame has errors (${r.lin_flags})'))
 			}
 			j++
 		} else {
@@ -1123,7 +1132,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
 				vgui.table_set_col(gcol_name)
 				vgui.text(sv.name)
 				vgui.table_set_col(gcol_data)
-				vgui.text(lin.value_text(sv))
+				vgui.text(one_line(lin.value_text(sv)))
 			}
 		}
 	}
@@ -1138,6 +1147,38 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
 }
 
 // line_group is the place of the group whose lines hold line l, from each group's first line.
+// GView is what one grouped view keeps across frames: the groups shown open, by key — their
+// signals are lines of the view; one per view, as ImGui keeps a tree node's state per window —
+// and the line whose context menu is open, as its group's key and its signal's place (-1 the
+// group's own line).
+struct GView {
+mut:
+	open     map[string]bool
+	menu     string
+	menu_sub int
+}
+
+// menu_line is the line of the view's open menu, while that line is still its own.
+fn (app &App) menu_line(view GView, lines int) ?int {
+	if view.menu == '' {
+		return none
+	}
+	for at, g in app.gorder {
+		if g.key != view.menu {
+			continue
+		}
+		l := app.gfirst[at] + 1 + view.menu_sub
+		next := if at + 1 < app.gorder.len { app.gfirst[at + 1] } else { lines }
+		return if l < next { l } else { none }
+	}
+	return none
+}
+
+// one_line keeps a text on one line, as a clipped view's lines are of one height.
+fn one_line(s string) string {
+	return if s.contains_any('\r\n') { s.replace_each(['\r\n', ' ', '\n', ' ', '\r', ' ']) } else { s }
+}
+
 fn line_group(first []int, l int) int {
 	mut lo := 0
 	mut hi := first.len - 1
