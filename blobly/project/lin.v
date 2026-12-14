@@ -143,7 +143,7 @@ fn lin_fields(c yaml.Any, label string, address string, network string) !Channel
 	mut ch := lin_row(name, network, address, bitrate, c.value('ldf').default_to('').string(),
 		role, simulate, c.value('schedule').default_to('').string(), c.value('enabled').default_to(true).bool())
 	if v := c.value_opt('color') {
-		ch.color = parse_color(v.string(), label)!
+		ch.color = parse_color(v, label)!
 	}
 	return ch
 }

@@ -42,7 +42,8 @@ pub fn to_rgb(col u32) u32 {
 
 // assign gives each bus of `order` its colour, into `out`: its row's own (`own`, 0 where it states
 // none), else the palette's next that no bus's own colour is — all of them, where every one is —
-// in the order the buses come. A name met before takes its first place's colour.
+// in the order the buses come. A name met before takes its first place's colour, and its own
+// colour is not one.
 pub fn assign(order []string, own []u32, mut out []u32) {
 	out.clear()
 	mut next := 0
@@ -55,16 +56,16 @@ pub fn assign(order []string, own []u32, mut out []u32) {
 			out << own[i]
 			continue
 		}
-		out << free_hue(next, own)
+		out << free_hue(next, order, own)
 		next++
 	}
 }
 
-// free_hue is the `k`th of the palette's colours none of `own` is, counted round and round.
-fn free_hue(k int, own []u32) u32 {
+// free_hue is the `k`th of the palette's colours no bus's own is, counted round and round.
+fn free_hue(k int, order []string, own []u32) u32 {
 	mut open := 0
 	for h in bus_hues {
-		if h !in own {
+		if !chosen(h, order, own) {
 			open++
 		}
 	}
@@ -73,7 +74,7 @@ fn free_hue(k int, own []u32) u32 {
 	}
 	mut want := k % open
 	for h in bus_hues {
-		if h in own {
+		if chosen(h, order, own) {
 			continue
 		}
 		if want == 0 {
@@ -82,6 +83,16 @@ fn free_hue(k int, own []u32) u32 {
 		want--
 	}
 	return bus_hues[0]
+}
+
+// chosen is whether colour `h` is a bus's own: the first row of its name.
+fn chosen(h u32, order []string, own []u32) bool {
+	for i, name in order {
+		if i < own.len && own[i] == h && index_of(order[..i], name) == none {
+			return true
+		}
+	}
+	return false
 }
 
 fn index_of(names []string, name string) ?int {

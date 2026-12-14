@@ -36,6 +36,11 @@ fn test_a_row_colour_is_its_own_and_the_palette_goes_round_it() {
 	assert shown(order, all)[7] == bus_hues[0]
 }
 
+fn test_the_own_colour_of_a_name_met_before_is_not_one() {
+	out := shown(['A', 'B', 'B'], [u32(0), 0, bus_hues[0]])
+	assert out == [bus_hues[0], bus_hues[1], bus_hues[1]]
+}
+
 fn test_rgb_round_trips() {
 	c := from_rgb(0xE69F00)
 	assert c == bus_hues[1]

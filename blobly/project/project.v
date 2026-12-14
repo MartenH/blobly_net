@@ -1177,7 +1177,7 @@ fn parse_channel(c yaml.Any) !Channel {
 	}
 	ch.learned = c.value('learned').default_to('').string()
 	if v := c.value_opt('color') {
-		ch.color = parse_color(v.string(), 'bus ${ch.name}')!
+		ch.color = parse_color(v, 'bus ${ch.name}')!
 	}
 	// protocol/type: v2 `protocol:` (can|canfd), falling back to v1 `type:` (can|canfd|doip).
 	mut proto := c.value('protocol').default_to('').string()
