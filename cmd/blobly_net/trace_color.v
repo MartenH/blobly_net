@@ -58,7 +58,7 @@ fn (app &App) bus_swatch(ch string, framed bool) {
 fn (app &App) bus_cell(ch string) {
 	vgui.table_next_col()
 	app.bus_swatch(ch, false)
-	vgui.text(ch)
+	vgui.text(one_line(ch))
 }
 
 // origin_wash tints the current row when we sent it.

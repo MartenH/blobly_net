@@ -887,7 +887,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 		// only the lines in view are drawn, and the line whose menu is open: a menu whose line
 		// is not drawn closes
 		mut clip := vgui.Clipper.new(lines)
-		if l := app.menu_line(view, lines) {
+		if l := app.menu_line(view) {
 			clip.include(l)
 		}
 		view.menu = ''
@@ -942,7 +942,7 @@ fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock
 	if lb.label.len == 0 || lb.name != name_now {
 		lb = GLabel{
 			name:  name_now
-			label: '${idstr_row(g.id, g.ext, g.someip, g.lin)}  ${name_now}###${k}'
+			label: '${idstr_row(g.id, g.ext, g.someip, g.lin)}  ${one_line(name_now)}###${k}'
 			ctx:   'rowctx##${k}'
 		}
 		app.glabels[k] = lb
@@ -971,7 +971,7 @@ fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock
 	// identity, so watching one would also match the CAN frame.
 	if g.can() && vgui.begin_popup_context_item(lb.ctx) {
 		view.menu = g.key
-		view.menu_sub = -1
+		view.menu_sig = ''
 		// group_message, not find_message: a rejoined J1939 message is looked up by its
 		// PGN against the databases on ITS OWN wire.
 		if m := app.group_message(r) {
@@ -1095,11 +1095,13 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 			// absolute columns: the name in the id/name column, the value in the data column
 			vgui.table_set_col(gcol_name)
 			// a selectable spans the cell, so the whole row is a right-click target; the group
-			// key in its id, since two open groups may share a signal name
-			vgui.selectable('    ${s.name}##sigrow${g.key}_${s.name}', false)
-			if vgui.begin_popup_context_item('sigctx##${g.key}_${s.name}') {
+			// key in its id, length first, since two open groups may share a signal name and a
+			// key may end where another's signal name begins
+			sid := '${g.key.len}:${g.key}:${s.name}'
+			vgui.selectable('    ${s.name}##sigrow${sid}', false)
+			if vgui.begin_popup_context_item('sigctx##${sid}') {
 				view.menu = g.key
-				view.menu_sub = j - 1
+				view.menu_sig = s.name
 				if vgui.menu_item('Add ${s.name} to Graphics') {
 					app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
 					app.show_graphics = true
@@ -1149,17 +1151,17 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 // line_group is the place of the group whose lines hold line l, from each group's first line.
 // GView is what one grouped view keeps across frames: the groups shown open, by key — their
 // signals are lines of the view; one per view, as ImGui keeps a tree node's state per window —
-// and the line whose context menu is open, as its group's key and its signal's place (-1 the
+// and the line whose context menu is open, as its group's key and its signal's name ('' the
 // group's own line).
 struct GView {
 mut:
 	open     map[string]bool
 	menu     string
-	menu_sub int
+	menu_sig string
 }
 
 // menu_line is the line of the view's open menu, while that line is still its own.
-fn (app &App) menu_line(view GView, lines int) ?int {
+fn (app &App) menu_line(view GView) ?int {
 	if view.menu == '' {
 		return none
 	}
@@ -1167,9 +1169,21 @@ fn (app &App) menu_line(view GView, lines int) ?int {
 		if g.key != view.menu {
 			continue
 		}
-		l := app.gfirst[at] + 1 + view.menu_sub
-		next := if at + 1 < app.gorder.len { app.gfirst[at + 1] } else { lines }
-		return if l < next { l } else { none }
+		if view.menu_sig == '' {
+			return app.gfirst[at]
+		}
+		if !(view.open[g.key] or { false }) {
+			return none
+		}
+		// by name: a multiplexed message's signals move as its page changes
+		r := g.last
+		m := app.group_message_kind(r, !g.can()) or { return none }
+		for j, s in m.active_signals(if r.has_payload() { r.data } else { []u8{} }) {
+			if s.name == view.menu_sig {
+				return app.gfirst[at] + 1 + j
+			}
+		}
+		return none
 	}
 	return none
 }
