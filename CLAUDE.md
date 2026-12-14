@@ -750,6 +750,11 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   it in the same window or child is below the visible area with no way to scroll to it. That was
   #270 item 1 (the System panel's id allocation under its matrix). A table with a sibling below
   it is `table_begin_flat(id, cols)` — sized to its rows, the window or child around it scrolls.
+- **A long table draws only the lines in view** through `vgui.Clipper` (ImGui's list clipper), which
+  places lines by index and so needs every line one height. The grouped trace's open groups are
+  that: each group's row and then its signal rows are lines of one list (`App.gfirst`), a group's
+  open state kept by key per view (`App.gopen`, `App.fgopen`: ImGui keeps it per window), and `vgui.tree_node_table` pushes no tree level, so a
+  signal row is drawn without its group's. 1638 groups on 18 buses drew in ~2.8 ms a frame; ~0.1 ms.
 - **Native Windows** is a separate toolchain (MSYS2/mingw). `.github/workflows/windows.yml` is
   the reproducible recipe — it builds the shipped bundle on every push; there is no hand-written
   walkthrough to drift from it.

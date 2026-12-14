@@ -93,6 +93,11 @@ mut:
 	gorder  []&GAgg // ggroups in the order drawn, rebuilt per repaint
 	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg
 	glabels map[string]GLabel
+	// the groups shown open in the Trace and the Trace (filter) view, by key: their signals are
+	// lines of the view; one map per view, as ImGui keeps a tree node's state per window
+	gopen   map[string]bool
+	fgopen  map[string]bool
+	gfirst  []int           // each group's first line, by its place in gorder
 	// The menu-bar wordmark: GL texture id + width/height ratio, 0 until load_logo ran.
 	logo_tex    u32
 	logo_aspect f32

@@ -598,3 +598,36 @@ pub fn color_pick(id string, col u32) ?u32 {
 	}
 	return none
 }
+
+// Clipper draws only the visible lines of a long list of lines of one height:
+//
+//   mut c := vgui.Clipper.new(lines)
+//   for c.step() {
+//       for i in c.start() .. c.end() { draw(i) }
+//   }
+//   c.free()
+pub struct Clipper {
+mut:
+	c imgui.ListClipper
+}
+
+pub fn Clipper.new(lines int) Clipper {
+	return Clipper{imgui.ListClipper.new(lines)}
+}
+
+// step is true while there are lines to draw, start() .. end().
+pub fn (mut c Clipper) step() bool {
+	return c.c.step()
+}
+
+pub fn (c &Clipper) start() int {
+	return c.c.start()
+}
+
+pub fn (c &Clipper) end() int {
+	return c.c.end()
+}
+
+pub fn (mut c Clipper) free() {
+	c.c.free()
+}

@@ -138,7 +138,7 @@ fn draw_trace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u
 	filt := vgui.buf_str(app.trace_filter_buf).to_lower()
 	if app.trace_grouped {
 		vgui.separator_text('by id (click to expand · click row to select · x = NOT SENT, driver refused · ! = no echo)')
-		draw_trace_grouped(mut app, app.filter_bus(held, app.trace_bus), brows, gcount, filt)
+		draw_trace_grouped(mut app, app.filter_bus(held, app.trace_bus), brows, gcount, filt, mut app.gopen)
 	} else {
 		vgui.separator_text('frames (newest first)')
 		app.draw_trace_all('trace9', brows, filt)
@@ -199,7 +199,7 @@ fn draw_ftrace(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]
 	if app.trace_grouped2 {
 		fheld := app.filter_bus(held.filter(it.can() && app.is_fwatched(it.id, it.ext)),
 			app.ftrace_bus)
-		draw_trace_grouped(mut app, fheld, frows, gcount, filt)
+		draw_trace_grouped(mut app, fheld, frows, gcount, filt, mut app.fgopen)
 	} else {
 		app.draw_trace_all('ftrace9', frows, filt)
 	}
@@ -374,7 +374,7 @@ fn origin_filter_of(filt string) string {
 	}
 }
 
-fn trace_pass(r TraceRow, filt string) bool {
+fn trace_pass(r &TraceRow, filt string) bool {
 	if filt == '' {
 		return true
 	}
@@ -475,7 +475,7 @@ fn (app &App) draw_trace_all(id string, rows []TraceRow, filt string) {
 		mut i := rows.len - 1
 		mut shown := 0
 		for i >= 0 && shown < 300 {
-			r := rows[i]
+			r := &rows[i]
 			i--
 			if !trace_pass(r, filt) {
 				continue
@@ -550,7 +550,7 @@ mut:
 	missed  bool
 	refused bool
 	last    TraceRow // newest frame of this group, in the ring or held
-	prev    TraceRow // the frame before `last` (empty data if only one seen) — for byte-delta dim
+	prev_data []u8   // the payload of the frame before `last` (empty if only one seen) — for byte-delta dim
 	chg     int      // its change times' place in App.gchg — the data column's highlight
 }
 
@@ -558,7 +558,7 @@ mut:
 // is shown (`whole`: no filter, or an origin), a held row brings the group's cycle measurement
 // (`meta`) and byte changes (`hchg`) with it — under a text filter the held rows are measured as
 // the ring's are, one by one.
-fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hchg []tracecolor.Changes, whole bool) {
+fn (mut g GAgg) take(r &TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hchg []tracecolor.Changes, whole bool) {
 	if r.missed {
 		g.missed = true
 	}
@@ -566,7 +566,7 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hc
 		g.refused = true
 		// a group nothing of was accepted shows its newest refusal
 		if g.count == 0 {
-			g.last = r
+			g.last = *r
 		}
 		// the verdict folds in, the METRICS do not: a refused frame was never on the
 		// wire, and counting it into count/cycle showed a bus-off group still cycling
@@ -575,7 +575,7 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hc
 		return
 	}
 	if g.count > 0 {
-		g.prev = g.last // slide the previous-frame window forward
+		g.prev_data = g.last.data // slide the previous-frame window forward
 	}
 	// only ACCEPTED frames feed the cycle (the refused ones returned above): a group
 	// whose oldest retained row was refused otherwise carried the whole bus-off interval
@@ -592,7 +592,7 @@ fn (mut g GAgg) take(r TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, hc
 		chg.note(g.last.data, r.data, r.t_ms, g.count == 0 || new_run)
 	}
 	g.count++
-	g.last = r
+	g.last = *r
 }
 
 // gkey is the stable per-group identity used for both the grouped-view rows and the
@@ -648,7 +648,7 @@ fn gkey_someip(ch string, id u32, msg_type u8, iface_version u8, proto_version u
 }
 
 // gkey: the row's own group identity.
-fn (r TraceRow) gkey() string {
+fn (r &TraceRow) gkey() string {
 	if r.someip && r.key.len == 0 {
 		return gkey_someip(r.ch, r.id, r.someip_type, r.someip_iface, r.someip_proto, r.someip_from,
 			r.someip_bad_fixed)
@@ -702,7 +702,7 @@ fn origin_cell(origin string, mark string) {
 const gcol_name = 3
 const gcol_data = 7
 
-fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string) {
+fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string, mut opened map[string]bool) {
 	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
 	// added to in place. map.clear() keeps the key and value storage but resets the hash index
 	// to its initial size, so a repaint regrows the index — measured at ~40 KB a repaint at 400
@@ -722,7 +722,9 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 	whole := filt == '' || origin_filter_of(filt) != ''
 	// the held rows first: each group's are older than any of its rows in the ring
 	for pass in 0 .. 2 {
-		for r in if pass == 0 { held } else { rows } {
+		part := if pass == 0 { held } else { rows }
+		for ri in 0 .. part.len {
+			r := &part[ri]
 			if !trace_pass(r, filt) {
 				continue
 			}
@@ -751,7 +753,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 					rtr:    r.rtr
 					tp:     r.tp
 					wire:   r.wire
-					last:   r
+					last:   *r
 					chg:    gi
 				}
 				app.gchg << tracecolor.Changes{}
@@ -872,188 +874,280 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 		vgui.table_setup_col('cycle (ms)', 78)
 		vgui.table_freeze_top()
 		vgui.table_headers()
+		// the view's lines: each group's row, then its signals' while it is open
+		app.gfirst.clear()
+		mut lines := 0
 		for g in app.gorder {
-			r := g.last
-			// ONE key per rendered group. g.last carries the group's identity by construction
-			// (it is a member), and three separately spelled 7-argument calls per row is how a
-			// transposed pair forks the tree id from the count lookup with no error anywhere.
-			k := r.gkey()
-			vgui.table_row()
-			origin_wash(g.origin)
-			// idx and t are the NEWEST frame's — the same one the data column shows — so the
-			// row reads as one frame plus its history, not as fields from different frames.
-			trace_idx_t_cells(r)
-			app.bus_cell(g.ch)
-			vgui.table_next_col()
-			// ### keys the tree id on identity only, so the live label / sort don't reset it.
-			name_now := trace_name_refused(r, g.refused)
-			mut lb := app.glabels[k] or { GLabel{} }
-			if lb.label.len == 0 || lb.name != name_now {
-				lb = GLabel{
-					name:  name_now
-					label: '${idstr_row(g.id, g.ext, g.someip, g.lin)}  ${name_now}###${k}'
-					ctx:   'rowctx##${k}'
-				}
-				app.glabels[k] = lb
-			}
-			open := vgui.tree_node_table(lb.label)
-			// clicking a row selects that frame (drives Signals/Graphics + "Add to filter").
-			// NOT a SOME/IP row: `sel_id`/`sel_ext` are a CAN arbitration id and feed the Send
-			// panel, so selecting a service:method there would offer to transmit it as a 29-bit
-			// CAN frame on whatever bus Send is pointed at.
-			if vgui.is_item_clicked() && g.can() {
-				app.sel_id = int(g.id)
-				app.sel_ext = g.ext
-				app.sel_tp = r.tp
-				app.sel_wire = r.wire
-				app.sel_da = r.tp_da
-				app.sel_db = -1
-			}
-			// right-click a row → context menu (plot its signals / add to filter). Both entries
-			// are CAN-only for the same reason: the lookup goes to the loaded DBCs, so a SOME/IP
-			// id that happens to equal an extended CAN id would offer to decode a service
-			// payload with that frame's signal layout; and the filter is keyed on the CAN
-			// identity, so watching one would also match the CAN frame.
-			if g.can() && vgui.begin_popup_context_item(lb.ctx) {
-				// group_message, not find_message: a rejoined J1939 message is looked up by its
-				// PGN against the databases on ITS OWN wire.
-				if m := app.group_message(r) {
-					if vgui.menu_item('Add all signals to Graphics') {
-						for s in if r.has_payload() { m.active_signals(r.data) } else { m.signals } {
-							app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
-						}
-						app.show_graphics = true
-					}
-				}
-				if vgui.menu_item('Add to Trace (filter)') {
-					app.add_fwatch(g.id, g.ext)
-				}
-				vgui.end_popup()
-			}
-			origin_cell(g.origin, verdict_mark(g.refused, g.missed))
-			vgui.table_cell(len_str(r.full_len()))
-			vgui.table_cell(flags_str(r))
-			// data column: dim bytes that match the PREVIOUS frame of this group, normal for
-			// ones that changed (conventional change highlight). Compared against the actual prior
-			// frame in the trace buffer — not the last-rendered payload — so the delta is correct
-			// regardless of repaint timing (a byte that flips and flips back between repaints still
-			// shows against the real previous frame). Over that, a byte that changed in the last
-			// second is in the change colour, fading out (tracecolor).
-			vgui.table_next_col()
-			// payload only: the flags column carries RTR and the FD/BRS kind now, and an RTR
-			// frame has no payload to show
-			if !r.rtr {
-				prev := g.prev.data
-				now := clock.now(r.imported)
-				chg := &app.gchg[g.chg]
-				// a recording's rows fade against a clock that stands still
-				animated := clock.live && !r.imported
-				for i, b in r.data {
-					if i > 0 {
-						vgui.same_line()
-					}
-					if i >= trace_data_shown {
-						// a rejoined transport-protocol message: the rest is in the flat view's
-						// cell (truncated the same way) and in the signals below
-						vgui.text_dim('… +${r.data.len - trace_data_shown} bytes')
-						break
-					}
-					tok := hex2[b]
-					base := if i >= prev.len || prev[i] != b { text } else { dim }
-					wt := chg.weight(i, now)
-					if wt > 0 && animated {
-						fading = true
-					}
-					vgui.text_in(tracecolor.mix(base, tracecolor.change, wt), tok)
-				}
-				// THE SAME MARKER THE CHRONOLOGICAL VIEW SHOWS, and this is the DEFAULT view:
-				// without it the bytes read as the whole message, and the missing tail is only
-				// inferable by comparing them against the len column by hand.
-				if r.truncated() {
-					vgui.same_line()
-					vgui.text_dim('… +${r.full_len() - r.data.len}')
-				}
-			}
-			// all-time total (survives the ring trim); fall back to the window count.
-			total := gcount[k] or { u64(g.count) }
-			vgui.table_cell('${total}')
-			// Cycle time over the frames the window holds (cyclerule): the span they cover
-			// divided by the n-1 intervals in it. Two frames minimum — a single frame has no
-			// interval, and inventing one from "now" would show a cycle for a message that may
-			// never come again.
-			//
-			// In MILLISECONDS, the unit CAN is specified in: a DBC states GenMsgCycleTime in
-			// ms, so this column is read against that number. It was fps until #150 — the
-			// same measurement inverted, but one decimal of fps is ~1 ms of cycle at 10 Hz and
-			// ~100 ms at 1 Hz, so the resolution collapsed exactly where most body and
-			// diagnostic traffic sits. Two PCAN channels on ONE bus reading `10` and `9.9`
-			// (#149) looked like the channels disagreeing when it was only that rounding.
-			//
-			// AVERAGED over the window, not the last interval alone. A single-interval delta
-			// is the obvious reading of "time since the previous frame" and is the wrong one
-			// here: it is noisy, and while the timestamps are host arrival stamps (#149) it
-			// would largely display our own poll jitter rather than the bus's cadence.
-			if cm := cyclerule.cycle_ms(g.cyc) {
-				vgui.table_cell('${cm:.1}')
-			} else {
-				vgui.table_cell('-')
-			}
-			if open {
-				// an expanded RTR group decodes nothing: its newest frame has no payload,
-				// only a DLC placeholder (see TraceRow.has_payload); and an expanded SOME/IP
-				// group decodes nothing because its payload layout is the deployment's, not a
-				// DBC's (decoding it from an emb node's config is the next rung).
-				if m := app.group_message_kind(r, !g.can()) {
-					for s in m.active_signals(if r.has_payload() { r.data } else { []u8{} }) {
-						lbl := s.label(r.data)
-						extra := if lbl != '' { ' (${lbl})' } else { '' }
-						unit := if s.unit != '' { ' ${s.unit}' } else { '' }
-						vgui.table_row()
-						// absolute columns, so inserting a column cannot silently land these
-						// cells under a neighbour: the name sits in the id/name column, the
-						// value in the data column — the same ones the parent row uses
-						vgui.table_set_col(gcol_name)
-						// selectable spans the cell so the whole row is a right-click target
-						// THE GROUP KEY in the widget ids: two expanded groups can share
-						// (id, ext, signal) and differ by wire or by a connection's receiver —
-						// they are different watches, and ImGui keyed on the id alone gave
-						// their rows and popups one identity, so a click in one opened the
-						// other's menu (codex).
-						vgui.selectable('    ${s.name}##sigrow${g.key}_${s.name}', false)
-						if vgui.begin_popup_context_item('sigctx##${g.key}_${s.name}') {
-							if vgui.menu_item('Add ${s.name} to Graphics') {
-								app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
-								app.show_graphics = true
-							}
-							vgui.end_popup()
-						}
-						vgui.table_set_col(gcol_data)
-						vgui.text('${s.physical(r.data):.3}${unit}${extra}')
-					}
-				}
-				// a LIN frame decodes through its bus's LDF
-				if g.lin {
-					if r.lin_flags.contains('!') {
-						vgui.table_row()
-						vgui.table_set_col(gcol_name)
-						vgui.text_dim('not decoded: the frame has errors (${r.lin_flags})')
-					} else {
-						for sv in lin_signals(r) {
-							vgui.table_row()
-							vgui.table_set_col(gcol_name)
-							vgui.text(sv.name)
-							vgui.table_set_col(gcol_data)
-							vgui.text(lin.value_text(sv))
-						}
-					}
-				}
-				vgui.tree_pop()
+			app.gfirst << lines
+			lines++
+			if opened[g.key] or { false } {
+				lines += app.group_sub_count(g)
 			}
 		}
+		// only the lines in view are drawn
+		mut clip := vgui.Clipper.new(lines)
+		for clip.step() {
+			mut l := clip.start()
+			mut at := line_group(app.gfirst, l)
+			for l < clip.end() && at < app.gorder.len {
+				g := app.gorder[at]
+				first := app.gfirst[at]
+				next := if at + 1 < app.gorder.len { app.gfirst[at + 1] } else { lines }
+				if l == first {
+					if app.draw_group_row(g, gcount, clock, text, dim, mut opened) {
+						fading = true
+					}
+					l++
+				}
+				to := if next < clip.end() { next } else { clip.end() }
+				if l < to {
+					app.draw_group_subs(g, l - first - 1, to - first - 1)
+					l = to
+				}
+				at++
+			}
+		}
+		clip.free()
 		vgui.table_end()
 	}
 	// a highlight fading on the live clock is redrawn as it fades, not at the idle rate
 	if fading {
 		vgui.keep_busy()
 	}
+}
+
+// draw_group_row draws a group's own line; true while a byte of it is fading on the live clock.
+fn (mut app App) draw_group_row(g &GAgg, gcount map[string]u64, clock TraceClock, text u32, dim u32, mut opened map[string]bool) bool {
+	mut fading := false
+	r := g.last
+	// ONE key per rendered group. g.last carries the group's identity by construction
+	// (it is a member), and three separately spelled 7-argument calls per row is how a
+	// transposed pair forks the tree id from the count lookup with no error anywhere.
+	k := r.gkey()
+	vgui.table_row()
+	origin_wash(g.origin)
+	// idx and t are the NEWEST frame's — the same one the data column shows — so the
+	// row reads as one frame plus its history, not as fields from different frames.
+	trace_idx_t_cells(r)
+	app.bus_cell(g.ch)
+	vgui.table_next_col()
+	// ### keys the tree id on identity only, so the live label / sort don't reset it.
+	name_now := trace_name_refused(r, g.refused)
+	mut lb := app.glabels[k] or { GLabel{} }
+	if lb.label.len == 0 || lb.name != name_now {
+		lb = GLabel{
+			name:  name_now
+			label: '${idstr_row(g.id, g.ext, g.someip, g.lin)}  ${name_now}###${k}'
+			ctx:   'rowctx##${k}'
+		}
+		app.glabels[k] = lb
+	}
+	if vgui.tree_node_table(lb.label) {
+		opened[k] = true
+	} else if k in opened {
+		opened.delete(k)
+	}
+	// clicking a row selects that frame (drives Signals/Graphics + "Add to filter").
+	// NOT a SOME/IP row: `sel_id`/`sel_ext` are a CAN arbitration id and feed the Send
+	// panel, so selecting a service:method there would offer to transmit it as a 29-bit
+	// CAN frame on whatever bus Send is pointed at.
+	if vgui.is_item_clicked() && g.can() {
+		app.sel_id = int(g.id)
+		app.sel_ext = g.ext
+		app.sel_tp = r.tp
+		app.sel_wire = r.wire
+		app.sel_da = r.tp_da
+		app.sel_db = -1
+	}
+	// right-click a row → context menu (plot its signals / add to filter). Both entries
+	// are CAN-only for the same reason: the lookup goes to the loaded DBCs, so a SOME/IP
+	// id that happens to equal an extended CAN id would offer to decode a service
+	// payload with that frame's signal layout; and the filter is keyed on the CAN
+	// identity, so watching one would also match the CAN frame.
+	if g.can() && vgui.begin_popup_context_item(lb.ctx) {
+		// group_message, not find_message: a rejoined J1939 message is looked up by its
+		// PGN against the databases on ITS OWN wire.
+		if m := app.group_message(r) {
+			if vgui.menu_item('Add all signals to Graphics') {
+				for s in if r.has_payload() { m.active_signals(r.data) } else { m.signals } {
+					app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
+				}
+				app.show_graphics = true
+			}
+		}
+		if vgui.menu_item('Add to Trace (filter)') {
+			app.add_fwatch(g.id, g.ext)
+		}
+		vgui.end_popup()
+	}
+	origin_cell(g.origin, verdict_mark(g.refused, g.missed))
+	vgui.table_cell(len_str(r.full_len()))
+	vgui.table_cell(flags_str(r))
+	// data column: dim bytes that match the PREVIOUS frame of this group, normal for
+	// ones that changed (conventional change highlight). Compared against the actual prior
+	// frame in the trace buffer — not the last-rendered payload — so the delta is correct
+	// regardless of repaint timing (a byte that flips and flips back between repaints still
+	// shows against the real previous frame). Over that, a byte that changed in the last
+	// second is in the change colour, fading out (tracecolor).
+	vgui.table_next_col()
+	// payload only: the flags column carries RTR and the FD/BRS kind now, and an RTR
+	// frame has no payload to show
+	if !r.rtr {
+		prev := g.prev_data
+		now := clock.now(r.imported)
+		chg := &app.gchg[g.chg]
+		// a recording's rows fade against a clock that stands still
+		animated := clock.live && !r.imported
+		for i, b in r.data {
+			if i > 0 {
+				vgui.same_line()
+			}
+			if i >= trace_data_shown {
+				// a rejoined transport-protocol message: the rest is in the flat view's
+				// cell (truncated the same way) and in the signals below
+				vgui.text_dim('… +${r.data.len - trace_data_shown} bytes')
+				break
+			}
+			tok := hex2[b]
+			base := if i >= prev.len || prev[i] != b { text } else { dim }
+			wt := chg.weight(i, now)
+			if wt > 0 && animated {
+				fading = true
+			}
+			vgui.text_in(tracecolor.mix(base, tracecolor.change, wt), tok)
+		}
+		// THE SAME MARKER THE CHRONOLOGICAL VIEW SHOWS, and this is the DEFAULT view:
+		// without it the bytes read as the whole message, and the missing tail is only
+		// inferable by comparing them against the len column by hand.
+		if r.truncated() {
+			vgui.same_line()
+			vgui.text_dim('… +${r.full_len() - r.data.len}')
+		}
+	}
+	// all-time total (survives the ring trim); fall back to the window count.
+	total := gcount[k] or { u64(g.count) }
+	vgui.table_cell('${total}')
+	// Cycle time over the frames the window holds (cyclerule): the span they cover
+	// divided by the n-1 intervals in it. Two frames minimum — a single frame has no
+	// interval, and inventing one from "now" would show a cycle for a message that may
+	// never come again.
+	//
+	// In MILLISECONDS, the unit CAN is specified in: a DBC states GenMsgCycleTime in
+	// ms, so this column is read against that number. It was fps until #150 — the
+	// same measurement inverted, but one decimal of fps is ~1 ms of cycle at 10 Hz and
+	// ~100 ms at 1 Hz, so the resolution collapsed exactly where most body and
+	// diagnostic traffic sits. Two PCAN channels on ONE bus reading `10` and `9.9`
+	// (#149) looked like the channels disagreeing when it was only that rounding.
+	//
+	// AVERAGED over the window, not the last interval alone. A single-interval delta
+	// is the obvious reading of "time since the previous frame" and is the wrong one
+	// here: it is noisy, and while the timestamps are host arrival stamps (#149) it
+	// would largely display our own poll jitter rather than the bus's cadence.
+	if cm := cyclerule.cycle_ms(g.cyc) {
+		vgui.table_cell('${cm:.1}')
+	} else {
+		vgui.table_cell('-')
+	}
+	return fading
+}
+
+// group_sub_count is how many lines an open group's signals take (draw_group_subs).
+fn (app &App) group_sub_count(g &GAgg) int {
+	r := g.last
+	mut n := 0
+	if m := app.group_message_kind(r, !g.can()) {
+		n += m.active_signals(if r.has_payload() { r.data } else { []u8{} }).len
+	}
+	if g.lin {
+		n += if r.lin_flags.contains('!') { 1 } else { lin_signals(r).len }
+	}
+	return n
+}
+
+// draw_group_subs draws the lines from .. to of an open group's signals, as group_sub_count counts
+// them; a line past what they hold is drawn empty, a line high, so the view's lines keep their places.
+fn (mut app App) draw_group_subs(g &GAgg, from int, to int) {
+	r := g.last
+	mut j := 0
+	// an expanded RTR group decodes nothing: its newest frame has no payload, only a DLC
+	// placeholder (see TraceRow.has_payload); and an expanded SOME/IP group decodes nothing
+	// because its payload layout is the deployment's, not a DBC's
+	if m := app.group_message_kind(r, !g.can()) {
+		for s in m.active_signals(if r.has_payload() { r.data } else { []u8{} }) {
+			if j >= to {
+				return
+			}
+			j++
+			if j - 1 < from {
+				continue
+			}
+			lbl := s.label(r.data)
+			extra := if lbl != '' { ' (${lbl})' } else { '' }
+			unit := if s.unit != '' { ' ${s.unit}' } else { '' }
+			vgui.table_row()
+			// absolute columns: the name in the id/name column, the value in the data column
+			vgui.table_set_col(gcol_name)
+			// a selectable spans the cell, so the whole row is a right-click target; the group
+			// key in its id, since two open groups may share a signal name
+			vgui.selectable('    ${s.name}##sigrow${g.key}_${s.name}', false)
+			if vgui.begin_popup_context_item('sigctx##${g.key}_${s.name}') {
+				if vgui.menu_item('Add ${s.name} to Graphics') {
+					app.add_watch(g.id, g.ext, r.tp, r.wire, r.tp_da, s.name)
+					app.show_graphics = true
+				}
+				vgui.end_popup()
+			}
+			vgui.table_set_col(gcol_data)
+			vgui.text('${s.physical(r.data):.3}${unit}${extra}')
+		}
+	}
+	// a LIN frame decodes through its bus's LDF
+	if g.lin {
+		if r.lin_flags.contains('!') {
+			if j >= from && j < to {
+				vgui.table_row()
+				vgui.table_set_col(gcol_name)
+				vgui.text_dim('not decoded: the frame has errors (${r.lin_flags})')
+			}
+			j++
+		} else {
+			for sv in lin_signals(r) {
+				if j >= to {
+					return
+				}
+				j++
+				if j - 1 < from {
+					continue
+				}
+				vgui.table_row()
+				vgui.table_set_col(gcol_name)
+				vgui.text(sv.name)
+				vgui.table_set_col(gcol_data)
+				vgui.text(lin.value_text(sv))
+			}
+		}
+	}
+	for j < to {
+		if j >= from {
+			vgui.table_row()
+			vgui.table_set_col(gcol_name)
+			vgui.text('')
+		}
+		j++
+	}
+}
+
+// line_group is the place of the group whose lines hold line l, from each group's first line.
+fn line_group(first []int, l int) int {
+	mut lo := 0
+	mut hi := first.len - 1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if first[mid] <= l {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
 }

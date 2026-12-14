@@ -1117,7 +1117,9 @@ pub fn table_set_col(n int) {
 	vgui_table_set_col(n)
 }
 
-// tree_node_table is a tree node inside a table cell (spans all columns for the click).
+// tree_node_table is a tree node inside a table cell (spans all columns for the click). It pushes
+// no tree level, so no tree_pop follows: the rows under an open node are drawn as rows of their own,
+// which a clipper may draw without the node's.
 pub fn tree_node_table(label string) bool {
 	return vgui_tree_node_table(label.str) == 1
 }
