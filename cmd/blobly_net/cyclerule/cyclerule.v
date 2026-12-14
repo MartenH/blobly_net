@@ -44,13 +44,19 @@ pub const gap_factor = 5.0
 // and converges on the next, where the other mistake was permanent.
 pub const min_intervals = 1
 
+// max_count is the most frames the window holds: past it the oldest interval is let go at the
+// window's average, so each new interval moves the average 1/(max_count - 1) of the way to it —
+// a sender that changes its cadence is followed over a few times this many frames, however long
+// its group has been in the trace.
+pub const max_count = 64
+
 // step folds one accepted frame at `t` into `w`. `new_run` says this frame is the first of the
 // group in the current measurement — the caller knows it from row IDENTITY (a row's seq
 // against the base Start/Clear/Load reset), never from comparing stamps: a loaded recording's
 // rows are on the file's clock, and a Resume appends live rows behind them, so no stamp
 // comparison can tell the two apart (codex on #266). A new run starts the window over; frames
 // from BEFORE it are averaged among themselves as before, so a group that stopped sending
-// keeps its last cadence until its rows age out.
+// keeps its last cadence.
 pub fn step(w Window, t f64, new_run bool) Window {
 	if w.count == 0 || new_run || breaks(w, t) {
 		return Window{t, t, 1, 0}
@@ -58,7 +64,12 @@ pub fn step(w Window, t f64, new_run bool) Window {
 	if w.count == 1 {
 		return Window{w.first_t, t, 2, t}
 	}
-	return reconsider_head(Window{w.first_t, t, w.count + 1, w.second_t})
+	n := reconsider_head(Window{w.first_t, t, w.count + 1, w.second_t})
+	if n.count > max_count {
+		avg := (n.last_t - n.first_t) / f64(n.count - 1)
+		return Window{n.last_t - avg * f64(max_count - 1), n.last_t, max_count, 0}
+	}
+	return n
 }
 
 // reconsider_head drops the window's first frame when the interval after it, judged against

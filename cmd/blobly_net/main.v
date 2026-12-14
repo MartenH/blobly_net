@@ -499,6 +499,7 @@ fn main() {
 		// map is the deeper change, on the ROADMAP.
 		app.snap_rows.clear()
 		app.snap_rows << app.trace
+		app.snap_held_locked()
 		app.snap_trecs.clear()
 		app.snap_trecs << app.trecs
 		app.snap_dumped = app.trace_dumped // the target the records were read from, with them
@@ -521,6 +522,7 @@ fn main() {
 		chans := app.snap_chans
 		model_en := app.snap_model_en
 		app.mu.unlock()
+		app.held_rows()
 
 		app.plot_auto_step(rows, frame)
 		pf := probe_alloc_mark()
@@ -557,10 +559,10 @@ fn main() {
 			draw_perf(mut app)
 		}
 		if app.show_trace {
-			draw_trace(mut app, rows, gcount, rx)
+			draw_trace(mut app, app.snap_held, rows, gcount, rx)
 		}
 		if app.show_ftrace {
-			draw_ftrace(mut app, rows, gcount)
+			draw_ftrace(mut app, app.snap_held, rows, gcount)
 		}
 		if app.show_log {
 			draw_log(mut app)

@@ -27,6 +27,7 @@ import blobly.cyclic
 import blobly.nm
 import rowrule
 import tracecolor
+import cyclerule
 import vgui
 import blobly.uds
 
@@ -67,6 +68,11 @@ mut:
 	// for the rest of the frame without it. GUI thread only. Kept, not cloned, so a frame
 	// allocates nothing to draw the trace (main.v).
 	snap_rows  []TraceRow
+	snap_gheld []cyclerule.Held[TraceRow] // gheld, taken with snap_rows when held_wanted
+	snap_gchg  []tracecolor.Changes       // gheld_chg, taken with it
+	held_taken bool                          // whether this frame's snapshot took it
+	snap_held  []TraceRow  // its rows, built from it after the snapshot (held_rows)
+	snap_hmeta []HeldMeta // their groups' measurements and verdicts, by TraceRow.held
 	snap_trecs []TRec
 	snap_dumped ToolTarget // trace_dumped, taken with snap_trecs
 	snap_dump_gen u64 // trace_dump_gen, taken with snap_trecs
@@ -139,6 +145,13 @@ mut:
 	// reentrant — taking it again inside the tap constructor deadlocked the GUI thread.
 	tx_map_mu sync.Mutex
 	gcount    map[string]u64 // persistent per-group frame totals (survive the ring trim)
+	// What each group kept of its rows that left the ring, so the grouped view still shows a
+	// group whose frames are all older than the ring's (trace_held.v). Cleared with the trace.
+	gheld    []cyclerule.Held[TraceRow]
+	gheld_at map[string]int // each group's place in gheld, by its key
+	gheld_seq map[u64]int   // the place of the group holding each held row, by the row's seq
+	gheld_chg []tracecolor.Changes // each held group's byte changes, at its place in gheld
+	gheld_chg_was []tracecolor.Changes // and before its newest frame was noted
 	// One control block per RUNNING replay group (key = the group's spawn token, the same
 	// identity ReplayState uses). The worker registers it at spawn and removes it on exit;
 	// the Replay panel reads status and writes commands through it, all under app.mu — the

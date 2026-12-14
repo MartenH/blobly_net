@@ -1070,7 +1070,7 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		if tp_done.len > 0 {
 			// at the completing frame's own time, so the message never lands after its last packet
 			a.j1939_push_tp_locked(tp_done, tp_ch, want_dest, want_dest, row_t_ms, tp_origin, false,
-				!a.paused, !a.paused)
+				!a.paused, !a.paused, 0)
 		}
 		// A TraceRsp (per core) reports the capture state + freeze CAUSE — the only way to tell a
 		// trigger-frozen dump from a manual stop. Update it even while the table is paused: the

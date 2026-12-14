@@ -12,6 +12,7 @@ import blobly.j1939
 import blobly.nm
 import blobly.lindb
 import vgui
+import tracecolor
 
 struct TraceRow {
 	t_ms f64
@@ -151,6 +152,9 @@ mut:
 	// NEWEST boundary — a group silent across two Starts still has rows from three
 	// measurements in the ring, and the cycle window must restart at each (codex on #266).
 	run u64
+	// In a snapshot only: a row its group kept when it left the ring (App.gheld), and that group's
+	// HeldMeta at App.snap_hmeta[held - 1]; 0 on every row of the ring.
+	held int
 }
 
 // can is whether the row is a CAN frame: what every consumer of (id, ext) asks before it reads
@@ -201,6 +205,15 @@ fn (mut app App) reset_trace_locked() {
 	// every key it holds describes rows that are gone.
 	app.glabels.clear()
 	app.gcount = map[string]u64{}
+	// replaced, not cleared: a cleared array keeps its elements, and with them every payload
+	app.gheld = []cyclerule.Held[TraceRow]{}
+	app.gheld_at = map[string]int{}
+	app.gheld_seq = map[u64]int{}
+	app.snap_gheld = []cyclerule.Held[TraceRow]{}
+	app.gheld_chg = []tracecolor.Changes{}
+	app.gheld_chg_was = []tracecolor.Changes{}
+	// snap_gchg stays: the frame being drawn indexes it, and the next snapshot refills it
+	app.snap_held = []TraceRow{}
 	app.viewing_rec = '' // whatever replaces the rows, the view is no longer that recording
 	// The address directory goes with the rows (and Start empties it too, run.v): a claim from
 	// the previous measurement, or from a loaded file, is not evidence about this one. Nodes
@@ -251,6 +264,9 @@ fn (mut app App) push_row_locked(row TraceRow) u64 {
 	// to the cap makes the copying amortised O(1) per row; the visible window is unchanged.
 	if app.trace.len > trace_cap + trace_cap / 2 {
 		drop := app.trace.len - trace_cap
+		for r in app.trace[..drop] {
+			app.retire_locked(r)
+		}
 		// IN PLACE: the slice-and-clone this replaced copied the surviving 2000 rows into a
 		// fresh array every 1000 pushes, and let the ring's capacity oscillate, which the
 		// render loop's snapshot then paid for on every frame (#299's follow-up).
@@ -279,6 +295,8 @@ fn (mut app App) expire_pending_locked(now_ms f64) {
 		i := app.row_index_locked(seq)
 		if i >= 0 {
 			app.trace[i].missed = true
+		} else {
+			app.held_mark_locked(seq, false)
 		}
 	}
 }
@@ -393,6 +411,8 @@ fn (mut app App) note_emit(iface string, chan_name string, origin string, f tran
 			i := app.row_index_locked(missed)
 			if i >= 0 {
 				app.trace[i].missed = true
+			} else {
+				app.held_mark_locked(missed, false)
 			}
 		}
 	}
@@ -616,6 +636,9 @@ fn (mut app App) retract_emit(seq u64, origin string, epoch u64, noted bool, def
 		}
 	}
 	i := app.row_index_locked(seq)
+	if i < 0 {
+		app.held_mark_locked(seq, true)
+	}
 	if i >= 0 {
 		app.trace[i].refused = true
 		// the gcount refund, next to the TX-counter refund and under the same epoch guard:

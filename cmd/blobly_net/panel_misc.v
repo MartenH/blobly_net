@@ -740,6 +740,17 @@ fn latest_data(rows []TraceRow, w Watch) []u8 {
 	return []u8{}
 }
 
+// latest_held is the payload of the newest of the held rows (App.snap_held) of watch `w`.
+fn latest_held(held []TraceRow, w Watch) []u8 {
+	mut best := -1
+	for i, r in held {
+		if w.covers(watch_row(r)) && r.has_payload() && (best < 0 || r.seq > held[best].seq) {
+			best = i
+		}
+	}
+	return if best < 0 { []u8{} } else { held[best].data }
+}
+
 // sel_watch is the Signals panel's selection as a watch identity, signal aside.
 fn (app &App) sel_watch(sig string) Watch {
 	return watch_ident(u32(app.sel_id), app.sel_ext, app.sel_tp, app.sel_wire, app.sel_da, sig)
@@ -750,14 +761,23 @@ fn (app &App) sel_watch(sig string) Watch {
 // define THAT message at its id (`watchrule.Ident.bind`). Until such a row arrives it stays unbound and shows
 // nothing, rather than every wire's rows at once.
 fn (mut app App) bind_selection(rows []TraceRow) {
-	if app.sel_id < 0 || app.sel_wire != '' {
+	// and not before the held rows are in the frame's snapshot (the panel just opened)
+	if app.sel_id < 0 || app.sel_wire != '' || !app.held_taken {
 		return
 	}
 	w := app.sel_watch('')
 	a := &app
 	di := app.sel_db
-	app.sel_wire = w.bind(rows.len, fn [rows] (k int) watchrule.Row {
-		return watch_row(rows[k])
+	// the held rows of its id first, older than any row of the ring, in the order they were pushed
+	mut held := []TraceRow{}
+	for r in app.snap_held {
+		if r.id == w.id && r.ext == w.ext {
+			held << r
+		}
+	}
+	held.sort(a.seq < b.seq)
+	app.sel_wire = w.bind(held.len + rows.len, fn [held, rows] (k int) watchrule.Row {
+		return watch_row(if k < held.len { held[k] } else { rows[k - held.len] })
 	}, fn [a] (wire string) bool {
 		return a.wire_configured(wire)
 	}, fn [a, w, di] (wire string) bool {
@@ -824,7 +844,10 @@ fn draw_signals(mut app App, rows []TraceRow) {
 		vgui.end()
 		return
 	}
-	data := latest_data(rows, sel)
+	mut data := latest_data(rows, sel)
+	if data.len == 0 {
+		data = latest_held(app.snap_held, sel)
+	}
 	if data.len == 0 {
 		vgui.text('${m.name} on ${app.wire_label(sel.wire)}: no frame received yet')
 		vgui.end()

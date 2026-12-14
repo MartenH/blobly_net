@@ -185,7 +185,13 @@ said (once while it repeats), and when it asks the GUI again (`App.gen_rev` move
 progress — the path #263 took four rounds on; and `cmd/blobly_net/toporule/`, the System panel's topology diagram (`panel_topology.v`) — a band per bus in declared order, the nodes on that bus alone in a row over its bar, the nodes on several buses in columns beside every band (two sharing one where one's buses all lie below the other's), a dot where a node is on a bus, a break where its line crosses a bar it is not on, and each bar ending at its last box or dot; the zoom step (a fifth, and at least a pixel of text); and where a point goes at another size (`carry`: between the boxes of its band and the columns, since text does not scale with its size, so a zoom keeps the box under the mouse) — so eighteen buses are eighteen bands; the panel fits the view's width (at most 100%) and scrolls the rest, or with Fit all of it, zooms with Ctrl+wheel around the mouse or its buttons (a zoom kept across a UI-scale change), pans by a drag anywhere off the boxes, and keeps a dragged height (`system_topo`); and `cmd/blobly_net/cyclerule/`, the trace's
 `cycle (ms)` window — when it restarts, at a run or clock boundary the caller names from row
 identity and at a gap out of proportion to the cadence, so a Stop's or a dropout's silence is
-never averaged into a cadence (#266); and `cmd/blobly_net/watchrule/`, WHAT MAKES TWO PLOTTED SIGNALS DIFFERENT — a watch's identity
+never averaged into a cadence (#266), and over at most `max_count` frames, so it follows a
+change of cadence however long the group has been in the trace — a group keeps its last
+three accepted frames (two shown), its window, its newest refused frame since and its byte
+changes as they leave the 2000-row ring (`cyclerule.Held`, kept per group by `trace_held.v` in
+`App.gheld`; a refusal that comes after its frame left takes the frame out and measures the
+cycle again over what is held), so the grouped view has a row for every group of the
+measurement, not only for those with a frame in the ring; and `cmd/blobly_net/watchrule/`, WHAT MAKES TWO PLOTTED SIGNALS DIFFERENT — a watch's identity
 (id, ext, the rejoined-vs-frame kind, and the WIRE, which since #330 scopes every watch and the
 Signals panel's selection — the destination key live, the recorded bus for an import's unplaced
 bus (`trace_wire`, `scope.v`), never the row, since aliasing rows carry one wire's frames; a

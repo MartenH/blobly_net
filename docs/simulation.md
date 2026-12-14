@@ -481,8 +481,10 @@ Intent and wire disagree in every bench failure worth catching. CAN needs an ACK
 one other node**, so a lone node's frames never reach the wire at all — the same goes for a wrong
 bitrate, CANH/CANL swapped, or a link that is down. Those all used to look like a working bus.
 
-In the grouped view the mark applies to the **group**: it appears if any frame in the window went
-unanswered, not just the newest one — whose echo window has had the least time to close.
+In the grouped view the mark applies to the **group**: it appears if any of its frames in the
+trace went unanswered, not just the newest one — whose echo window has had the least time to
+close. A frame marked before it left the trace keeps its mark while it is one of the last two
+frames the group holds.
 
 **Recordings follow the wire.** A frame we transmit is written to the `.log` when it comes back
 off the bus, not when we hand it to the driver — so the file is in observation order. Recording

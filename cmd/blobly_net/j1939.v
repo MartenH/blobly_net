@@ -242,6 +242,20 @@ fn (mut app App) j1939_frame_locked(gate string, key string, f transport.CanFram
 		key, f.id, f.extended)
 }
 
+// j1939_reading_of_locked is the reading j1939_frame_locked gives `f`, alone: for a frame whose
+// row is not built, so no display name is cached without its database name. Caller holds app.mu.
+fn (mut app App) j1939_reading_of_locked(gate string, key string, f transport.CanFrame) string {
+	if app.j1939_on_locked(gate) {
+		i := j1939.decompose(f.id)
+		if j1939.claim_frame(f, i) {
+			if n := j1939.decode_name(f.data) {
+				return '${i.label()} ${n.label()}'
+			}
+		}
+	}
+	return app.j1939_reading_locked(gate, key, f.id, f.extended)
+}
+
 // j1939_obs_locked is the listener for a wire, created on first use. ON THE APP, by wire, not
 // in the reader: an aliased wire's reader is handed to a sibling row when its own is disabled,
 // and a listener local to the loop went with it — a transfer announced before the handoff had
@@ -335,7 +349,9 @@ fn (mut app App) j1939_finish_locked(mut obs J1939Obs, ch string, gate string, w
 // the table is taking rows (not while paused, not for the trimmed prefix of an import); `count`
 // whether the grouped view's total counts it (as frames are counted: not while paused, but over
 // the whole of an import). Returns how many rows were pushed. Caller holds app.mu.
-fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate string, key string, t_ms f64, origin string, imported bool, push bool, count bool) int {
+// An imported message not pushed (`push` false: the recording's trimmed part) goes to its group's
+// held rows as frame `at` of the file.
+fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate string, key string, t_ms f64, origin string, imported bool, push bool, count bool, at u64) int {
 	mut n := 0
 	for a in done {
 		id := a.id()
@@ -392,6 +408,14 @@ fn (mut app App) j1939_push_tp_locked(done []j1939.Assembled, ch string, gate st
 				key: k
 			})
 			n++
+		} else if imported {
+			app.retire_locked(TraceRow{
+				...row
+				key: k
+				seq: app.trace_run_base + at
+				idx: at
+				run: app.trace_run_base
+			})
 		}
 	}
 	return n

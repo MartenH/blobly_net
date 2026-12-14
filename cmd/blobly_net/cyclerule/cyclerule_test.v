@@ -102,3 +102,22 @@ fn test_stamps_going_backwards_across_a_run_do_not_matter() {
 	w = step(w, 5_110, false)
 	assert cycle_ms(w)? == 100.0
 }
+
+fn test_a_long_run_follows_a_change_of_cadence() {
+	// a thousand frames at 10 ms, then 20 ms: the window is never more than max_count frames,
+	// and within about that many frames of the change it reads the new cadence
+	mut ts := []f64{}
+	for i in 0 .. 1000 {
+		ts << f64(i) * 10
+	}
+	mut w := fold(ts)
+	assert w.count == max_count
+	assert cycle_ms(w)? > 9.99 && cycle_ms(w)? < 10.01
+	mut t := ts.last()
+	for _ in 0 .. 4 * max_count {
+		t += 20
+		w = step(w, t, false)
+	}
+	assert w.count == max_count
+	assert cycle_ms(w)? > 19.5 && cycle_ms(w)? < 20.01
+}
