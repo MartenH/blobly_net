@@ -766,7 +766,7 @@ asks for the newest frame, not the next one:
   `time.sleep` or its own code: the engine's reader keeps them whatever the channel's own queue
   does meanwhile (bounded: 4096 records on a shared wire, where a loaded bus loses the oldest).
   `latest` first waits for that reader to take what its handle holds queued — at most 2 ms on a
-  quiet wire — so a frame that arrived before the call is in the answer. The reader opens with the
+  quiet wire, a 15.6 ms timer tick on Windows — so a frame that arrived before the call is in the answer. The reader opens with the
   channel's handle and ends with it; where the engine cannot open it, a `RuntimeWarning` says so
   and `latest` answers from what the channel reads, reading what is queued first.
 

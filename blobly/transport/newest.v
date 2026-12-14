@@ -11,11 +11,14 @@ pub const newest_echo_ns = i64(time.second)
 pub const newest_notes_max = 256
 
 // how long one read of the view's own handle waits before it asks whether to stop, and so how
-// long `settle` waits at most on a quiet wire
+// long `settle` waits at most on a quiet wire — on Linux; on Windows the wait is a 15.6 ms timer
+// tick
 pub const newest_slice_ms = 2
 
-// how long `settle` waits at most for the reader, which a slow backend's read may hold
-pub const newest_settle_ms = 50
+// how long `settle` waits at most for the reader, which a slow backend's read may hold, and a
+// loaded machine may not run for a while (a Windows runner, whose settle takes a tick or two, did
+// not answer within 50 ms); no more than a Python wait's slice, so Ctrl-C is not held longer
+pub const newest_settle_ms = 100
 
 // how many queued frames one catch-up reads at most before it waits again
 const newest_drain_max = 4096
@@ -175,7 +178,7 @@ fn (mut v NewestView) answer(asked u64) {
 }
 
 // settle waits until the reader has kept every frame queued on its handle now — at most
-// newest_slice_ms on a quiet wire, newest_settle_ms in all — so the next `get` answers as of the
+// newest_slice_ms on a quiet wire (a timer tick on Windows), newest_settle_ms in all — so the next `get` answers as of the
 // call. Nothing for a view no reader feeds, or one whose reader ended.
 pub fn (mut v NewestView) settle() {
 	v.mu.lock()
@@ -188,7 +191,12 @@ pub fn (mut v NewestView) settle() {
 	v.mu.unlock()
 	deadline := time.sys_mono_now() + u64(newest_settle_ms) * u64(time.millisecond)
 	for v.answered_now() < my && v.failure() == '' && time.sys_mono_now() < deadline {
-		time.sleep(50 * time.microsecond)
+		// a whole millisecond on Windows, where a shorter sleep is Sleep(0) and spins
+		$if windows {
+			time.sleep(time.millisecond)
+		} $else {
+			time.sleep(50 * time.microsecond)
+		}
 	}
 }
 
