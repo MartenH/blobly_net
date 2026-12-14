@@ -1,6 +1,5 @@
 module main
 
-import os
 import cyclerule
 import tracecolor
 import blobly.transport
