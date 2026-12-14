@@ -1,5 +1,6 @@
 module main
 
+import os
 import cyclerule
 import tracecolor
 import blobly.transport
@@ -472,42 +473,56 @@ fn (app &App) draw_trace_all(id string, rows []TraceRow, filt string) {
 		vgui.table_setup_col('data', 0) // stretch
 		vgui.table_freeze_top()
 		vgui.table_headers()
-		mut i := rows.len - 1
-		mut shown := 0
-		for i >= 0 && shown < 300 {
-			r := &rows[i]
-			i--
-			if !trace_pass(r, filt) {
-				continue
+		// the rows shown, newest first: the newest trace_flat_rows that pass the filter
+		mut at := [trace_flat_rows]int{}
+		mut n := 0
+		for i := rows.len - 1; i >= 0 && n < trace_flat_rows; i-- {
+			if trace_pass(&rows[i], filt) {
+				at[n] = i
+				n++
 			}
-			shown++
-			vgui.table_row()
-			origin_wash(r.origin)
-			trace_idx_t_cells(r)
-			app.bus_cell(r.ch)
-			vgui.table_cell(idstr_row(r.id, r.ext, r.someip, r.lin))
-			// A violation is appended to the NAME rather than given a column: it is rare, and
-			// a permanently-empty column costs width on every row for the frames that are fine.
-			vgui.table_cell(trace_name_cell(r))
-			origin_cell(r.origin, origin_mark(r))
-			vgui.table_cell(len_str(r.full_len()))
-			vgui.table_cell(flags_str(r))
-			// the FD/BRS suffix moved out of this cell into the flags column — payload only here
-			// Two different "more than is shown" cases meet here: a row whose PAYLOAD was
-			// cut at push (`truncated`, a large SOME/IP message) and a row whose payload is
-			// whole but too wide to draw (`hex_shown`, a rejoined J1939 message up to 1785
-			// bytes). The first states the bytes the row does not HAVE, the second the bytes
-			// the cell does not SHOW.
-			vgui.table_cell(if r.rtr {
-				''
-			} else if r.truncated() {
-				'${hex_shown(r.data)} … +${r.full_len() - r.data.len}'
-			} else {
-				hex_shown(r.data)
-			})
 		}
+		// only those in view are drawn
+		mut clip := vgui.Clipper.new(n)
+		for clip.step() {
+			for k in clip.start() .. clip.end() {
+				app.draw_flat_row(&rows[at[k]])
+			}
+		}
+		clip.free()
 		vgui.table_end()
 	}
+}
+
+// trace_flat_rows is how many rows the flat trace shows.
+const trace_flat_rows = 300
+
+// draw_flat_row draws one row of the flat trace.
+fn (app &App) draw_flat_row(r &TraceRow) {
+	vgui.table_row()
+	origin_wash(r.origin)
+	trace_idx_t_cells(r)
+	app.bus_cell(r.ch)
+	vgui.table_cell(idstr_row(r.id, r.ext, r.someip, r.lin))
+	// A violation is appended to the NAME rather than given a column: it is rare, and
+	// a permanently-empty column costs width on every row for the frames that are fine.
+	vgui.table_cell(one_line(trace_name_cell(r)))
+	origin_cell(r.origin, origin_mark(r))
+	vgui.table_cell(len_str(r.full_len()))
+	vgui.table_cell(flags_str(r))
+	// the FD/BRS suffix moved out of this cell into the flags column — payload only here
+	// Two different "more than is shown" cases meet here: a row whose PAYLOAD was
+	// cut at push (`truncated`, a large SOME/IP message) and a row whose payload is
+	// whole but too wide to draw (`hex_shown`, a rejoined J1939 message up to 1785
+	// bytes). The first states the bytes the row does not HAVE, the second the bytes
+	// the cell does not SHOW.
+	vgui.table_cell(if r.rtr {
+		''
+	} else if r.truncated() {
+		'${hex_shown(r.data)} … +${r.full_len() - r.data.len}'
+	} else {
+		hex_shown(r.data)
+	})
 }
 
 // can is whether the group is of CAN frames (TraceRow.can).

@@ -757,7 +757,8 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   `vgui.tree_node_table` every frame (`GView`, `App.gview` / `App.fgview`), which pushes no tree
   level, so a signal row is drawn without its group's; the line whose menu is open is drawn wherever
   the view is (`Clipper.include`), since a menu whose line is not drawn closes. 1638 groups on 18
-  buses drew in ~2.8 ms a frame; ~0.1 ms.
+  buses drew in ~2.8 ms a frame; ~0.1 ms. The flat trace's newest 300 rows likewise
+  (`draw_flat_row`): ~0.63 ms to ~0.1 ms.
 - **`App.mu` tries for 20 µs before it sleeps** (`AppLock`, `cmd/blobly_net/applock.v`): every frame a
   run sends or receives takes it, for microseconds, and a plain mutex's sleep and wake made each
   wait ~150 µs — 18 simulated buses (56k frames/s) sent 49.5k frames/s on 4.2 cores, a 10 ms
