@@ -163,10 +163,11 @@ fn addr_names(ifaces []NetIface, f NetIface, spec string) bool {
 // number no index can be.
 fn scope_index(ifaces []NetIface, zone string) ?u32 {
 	if zone != '' && zone.bytes().all(it.is_digit()) {
-		if zone.len > 10 || zone.u64() > 0xFFFF_FFFF {
+		digits := zone.trim_left('0')
+		if digits.len > 10 || digits.u64() > 0xFFFF_FFFF {
 			return none
 		}
-		return u32(zone.u64())
+		return u32(digits.u64())
 	}
 	for f in ifaces {
 		if f.name == zone || alias_names(f, zone) {

@@ -151,6 +151,7 @@ fn test_a_zone_beside_an_address_without_one_is_its_interfaces() {
 	]
 	assert join_index(lo6, '::1%lo', true)! == 1
 	assert join_index(lo6, '::1%1', true)! == 1
+	assert join_index(lo6, '::1%00000000001', true)! == 1, 'a number however it is padded'
 	for spec in ['::1%eth0', '::1%nosuch0'] {
 		if _ := join_index(lo6, spec, true) {
 			assert false, '${spec} names another interface or none'

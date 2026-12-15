@@ -1712,6 +1712,18 @@ fn test_someip_group_interface() {
 	back := parse(y) or { panic(err) }
 	assert back.channels[0].group_iface == 'Ethernet 2'
 	assert back.unknown_keys == []
+	// an interface named like a number keeps its name through a Save
+	for name in ['001', '0x12', '1e2'] {
+		named := Project{
+			...orig
+			channels: [Channel{
+				...orig.channels[0]
+				group_iface: name
+			}]
+		}
+		again := parse(named.to_yaml()) or { panic(err) }
+		assert again.channels[0].group_iface == name
+	}
 	assert version_for(Project{
 		channels: [Channel{
 			...orig.channels[0]
