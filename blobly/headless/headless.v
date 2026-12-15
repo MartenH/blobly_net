@@ -690,9 +690,10 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	}
 	// Let the sims start emitting / the UDS server start polling before scripts run.
 	time.sleep(150 * time.millisecond)
-	// NOW announce: the entities have been listening since bind, and a suite that starts a
-	// doip.listen() in its first lines can actually catch the sequence. A real ECU announces
-	// when it comes up; from outside this process that is still what this looks like.
+	// NOW announce, once the loops are up: the entities have been listening since bind, and a
+	// suite that starts a doip.listen() in its first lines can actually catch the sequence. A
+	// real ECU announces when it comes up; from outside this process that is still what this
+	// looks like.
 	for mut a in announcers {
 		r.counted()
 		spawn r.doip_announce(mut a.srv, a.name)
@@ -932,12 +933,18 @@ mut:
 	name string
 }
 
-// doip_announce sends the power-on announcements, reporting a failure rather than dropping it.
-// Counted like a bus loop: the sequence is sliced on the entity's `stopping`, which its close
+// doip_announce sends the power-on announcements, reporting a failure rather than dropping it,
+// once no loop of the run is opening (5 s at most, as cmd/script waits before its scripts): a
+// host that waits for the run and then listens hears the sequence. Counted like a bus loop: the
+// wait ends at a stop, and the sequence is sliced on the entity's `stopping`, which its close
 // sets, so a stop ends it within ~50 ms and no sink is called after stop has returned.
 fn (mut r Run) doip_announce(mut s doip.DoipServer, name string) {
 	defer {
 		r.done()
+	}
+	r.wait_ready(5000)
+	if !r.ctl.running {
+		return
 	}
 	s.announce() or { r.say('${name}: announce failed: ${err}') }
 }

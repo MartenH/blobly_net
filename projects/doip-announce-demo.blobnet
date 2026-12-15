@@ -3,8 +3,8 @@
 # ISO 13400: an entity broadcasts a vehicle announcement when it comes up, so a
 # tester finds ECUs nobody told it about by LISTENING rather than asking. Talker
 # uses the STANDARD 3 × 500ms — the headless runner fires announcements once the
-# script environment is up, so a suite can observe the real defaults rather than
-# an inflated sequence invented to make the test pass.
+# run's loops are up, as its scripts start, so a suite can observe the real defaults
+# rather than an inflated sequence invented to make the test pass.
 #
 # SILENT is the third ECU on purpose: announce_count 0 simulates an ECU that never
 # announces itself, which is the fault to inject at a tester that relies on
