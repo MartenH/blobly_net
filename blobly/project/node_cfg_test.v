@@ -417,6 +417,28 @@ channels:
 	assert twice.version == 13
 }
 
+// a uds: list written as a mapping is not read as its values, whose keys nothing would check
+fn test_a_uds_list_that_is_not_a_list_is_malformed() {
+	y := 'project:
+  name: t
+buses:
+  - name: CAN1
+    interface: inproc:CAN1
+    simulation:
+      - name: BCM
+        uds:
+          rx: "0x7E1"
+          tx: "0x7E9"
+          routines: { SelfTest: { id: "0x203", start: "00", stpo: "" } }
+          dids: 5
+          memory:
+'
+	p := parse(y) or { panic(err) }
+	u := p.channels[0].nodes[0].uds or { panic('uds lost') }
+	assert u.routines.len == 0 && u.dids.len == 0 && u.memory.len == 0
+	assert u.malformed == ['dids (not a list)', 'routines (not a list)']
+}
+
 fn test_routines_round_trip() {
 	y := 'project:
   name: t

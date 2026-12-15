@@ -1001,6 +1001,10 @@ fn const_coding_refusal(p flatxml.Node, dct flatxml.Node, bits int) ?string {
 	if dct.child('BIT-MASK').ok() {
 		return 'with a BIT-MASK'
 	}
+	base := dct.attr('BASE-DATA-TYPE')
+	if base != 'A_UINT32' {
+		return 'as ${if base == '' { 'no BASE-DATA-TYPE' } else { base }}'
+	}
 	if bits > 8 && !dct.attr_bool('IS-HIGHLOW-BYTE-ORDER', true) {
 		return 'low byte first'
 	}

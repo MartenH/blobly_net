@@ -99,7 +99,8 @@ headless runner's stderr, the Script panel in the GUI):
   of its size (a value at a bit position spanning every byte it reaches; `kind` `data`; of no fixed size when that is not known), with the reason;
 - a service whose service id, sub-function, DID or routine identifier is coded other than as
   its value's bytes — at a bit position, with a bit mask, low byte first (`IS-HIGHLOW-BYTE-ORDER`
-  false), a coded type other than `STANDARD-LENGTH-TYPE` — is not read, since its request carries
+  false), a coded type other than `STANDARD-LENGTH-TYPE`, a base type other than `A_UINT32` — is
+  not read, since its request carries
   other bytes than the value, and said;
 - every other service (by its service id — a `0x10` or `0x27` service too, whose state
   transitions are read for the gates but which a script does not call by name), every
