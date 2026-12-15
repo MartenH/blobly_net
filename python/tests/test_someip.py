@@ -236,3 +236,11 @@ def test_a_group_interface_is_the_rows_and_one_the_host_lacks_is_refused(tmp_pat
             someip.listen(10, channel=net.channels.ETH1, group_iface="eth9")
         with pytest.raises(blobly.Refused, match='no network interface "nosuch0"'):
             someip.listen(10, channel=net.channels.ETH1)
+
+
+def test_a_group_interface_holding_a_nul_is_refused_at_load(tmp_path, port):
+    path = tmp_path / "nul.blobnet"
+    path.write_text(GROUP_ETH.format(port=port).replace("nosuch0", '"lo\\u0000nosuch"'),
+                    encoding="utf-8")
+    with pytest.raises(blobly.BloblyError, match="NUL"):
+        blobly.Project(str(path)).start()

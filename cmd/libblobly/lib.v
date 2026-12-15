@@ -753,11 +753,12 @@ pub fn bb_load_flags(path &char, interfaces &char, flags i32) i32 {
 		}
 		return fail(bb_err, err.msg())
 	}
-	// a name or an interface the host would receive cut at its first NUL names another row, or
-	// another bus (an inproc name is free text)
+	// a name, an interface or a SOME/IP group or its interface the host would receive cut at its
+	// first NUL names another row, another bus (an inproc name is free text) or another interface
 	for ch in proj.channels {
-		if ch.enabled && (ch.name.contains_u8(0) || ch.iface_with_bitrate().contains_u8(0)) {
-			return fail(bb_err, 'load: channel "${ch.name.replace('\0', '\\0')}" has a NUL in its name or interface, which a C string cannot carry')
+		if ch.enabled && (ch.name.contains_u8(0) || ch.iface_with_bitrate().contains_u8(0)
+			|| ch.group.contains_u8(0) || ch.group_iface.contains_u8(0)) {
+			return fail(bb_err, 'load: channel "${ch.name.replace('\0', '\\0')}" has a NUL in its name, interface, group or group interface, which a C string cannot carry')
 		}
 	}
 	gens_nul_refusal(proj) or { return fail(bb_err, err.msg()) }

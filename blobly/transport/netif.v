@@ -74,13 +74,30 @@ fn parse_netifaces(text string) []NetIface {
 // join_index is the interface index a group of the family `v6` is joined on for `spec`: an
 // interface by its name (or Windows' GUID), or by an address it holds (an IPv6 link-local one
 // with or without its `%scope`). Refused by name: an interface the host does not have (naming
-// the ones it has), an address several interfaces hold, and an interface with no index for the
-// group's family.
+// the ones it has), an address several interfaces hold, an interface with no index for the
+// group's family, and a name holding a NUL, which a C call would read cut short. Records of one
+// interface (an address label such as Linux's `lo:0`, by its index) are one interface.
 pub fn join_index(ifaces []NetIface, spec string, v6 bool) !u32 {
+	if spec.contains_u8(0) {
+		return error('interface "${spec.replace('\0', '\\0')}" holds a NUL byte')
+	}
 	mut hit := []NetIface{}
 	for f in ifaces {
-		if f.name == spec || (f.alias != '' && f.alias == spec) || addr_names(ifaces, f.addr, spec) {
-			if !hit.any(it.name == f.name) {
+		if f.name == spec || (f.alias != '' && f.alias == spec) || addr_names(ifaces, f, spec) {
+			mut same := false
+			for i, h in hit {
+				if h.name == f.name || (h.index4 != 0 && h.index4 == f.index4)
+					|| (h.index6 != 0 && h.index6 == f.index6) {
+					hit[i] = NetIface{
+						...h
+						index4: if h.index4 != 0 { h.index4 } else { f.index4 }
+						index6: if h.index6 != 0 { h.index6 } else { f.index6 }
+					}
+					same = true
+					break
+				}
+			}
+			if !same {
 				hit << f
 			}
 		}
@@ -105,17 +122,23 @@ pub fn join_index(ifaces []NetIface, spec string, v6 bool) !u32 {
 	return idx
 }
 
-// addr_names is whether the interface address `addr` (as getnameinfo spells it) is the one `spec`
-// names: an IPv6 address by value, whatever its spelling, its `%scope` compared as the interface
-// index it names where both give one (a zone by name or by number, scope_index).
-fn addr_names(ifaces []NetIface, addr string, spec string) bool {
+// addr_names is whether the address of the interface record `f` (as getnameinfo spells it) is
+// the one `spec` names: an IPv6 address by value, whatever its spelling, a `%scope` in `spec`
+// compared as the interface index it names (a zone by name or by number, scope_index) with the
+// address's own, else with the interface's.
+fn addr_names(ifaces []NetIface, f NetIface, spec string) bool {
+	addr := f.addr
 	if addr == '' {
 		return false
 	}
 	a, s := addr.all_before('%'), spec.all_before('%')
-	if addr.contains('%') && spec.contains('%') {
-		za := scope_index(ifaces, addr.all_after('%')) or { return false }
+	if spec.contains('%') {
 		zs := scope_index(ifaces, spec.all_after('%')) or { return false }
+		za := if addr.contains('%') {
+			scope_index(ifaces, addr.all_after('%')) or { return false }
+		} else {
+			f.index6
+		}
 		if za != zs {
 			return false
 		}
@@ -184,6 +207,9 @@ pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
 		group_in
 	}
 	v6 := group.contains(':')
+	if group.contains_u8(0) {
+		return error('group ${group_in.replace('\0', '\\0')} holds a NUL byte')
+	}
 	if group.contains('%') {
 		return error('${group_in} names a zone, and the interface is the one ${spec} names; drop the zone')
 	}

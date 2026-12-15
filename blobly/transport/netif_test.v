@@ -132,6 +132,61 @@ fn test_an_interface_without_the_groups_family_is_refused() {
 	assert false, 'an IPv6 group joined on an interface with no IPv6 index'
 }
 
+// a zone given beside an address that carries none of its own is the interface's index
+fn test_a_zone_beside_an_address_without_one_is_its_interfaces() {
+	lo6 := [
+		NetIface{
+			index4: 1
+			index6: 1
+			name:   'lo'
+			addr:   '::1'
+		},
+		NetIface{
+			index4: 2
+			index6: 2
+			name:   'eth0'
+			addr:   '192.168.0.2'
+		},
+	]
+	assert join_index(lo6, '::1%lo', true)! == 1
+	assert join_index(lo6, '::1%1', true)! == 1
+	for spec in ['::1%eth0', '::1%nosuch0'] {
+		if _ := join_index(lo6, spec, true) {
+			assert false, '${spec} names another interface or none'
+		}
+	}
+}
+
+// records of one interface by its index (Linux's address label `lo:0`) are one interface
+fn test_an_address_label_of_one_interface_is_that_interface() {
+	f := [
+		NetIface{
+			index4: 1
+			index6: 1
+			name:   'lo'
+			addr:   '192.0.2.1'
+		},
+		NetIface{
+			index4: 1
+			index6: 1
+			name:   'lo:0'
+			addr:   '192.0.2.1'
+		},
+	]
+	assert join_index(f, '192.0.2.1', false)! == 1
+}
+
+// a name holding a NUL is refused, never joined on what precedes it
+fn test_a_selector_holding_a_nul_is_refused() {
+	for spec in ['lo\0nosuch', '::1\0x'] {
+		join_index(sample_ifaces(), spec, false) or {
+			assert err.msg().contains('holds a NUL byte'), err.msg()
+			continue
+		}
+		assert false, 'a selector with a NUL was joined on'
+	}
+}
+
 fn test_the_shims_lines_are_read() {
 	got := parse_netifaces('1\t1\tlo\t\t127.0.0.1\n7\t0\tEthernet 2\t{G}\t10.0.0.5\n2\t2\teth0\t\t\nbroken\n')
 	assert got.len == 3
