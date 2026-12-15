@@ -426,6 +426,8 @@ pub struct IoCfg {
 pub mut:
 	id   u32
 	size u32
+	// the id as written where it is not a clean hex id, written back as given (RoutineCfg.id_text)
+	id_text ?string
 }
 
 // MemCfg is one memory range a simulated ECU reads (0x23) and writes (0x3D), zeros at start.
@@ -450,6 +452,11 @@ pub mut:
 	id    u32
 	text  string
 	bytes []u8
+	// the id as written where it is not a clean hex id, written back as given (RoutineCfg.id_text)
+	id_text ?string
+	// `bytes:` as YAML text (`yaml_as_written`) where it is not quoted whole hex bytes: the entry is
+	// malformed and a Save writes this back, never bytes it was not
+	bad_bytes ?string
 }
 
 // value_len is how many bytes this DID will actually carry on the wire.
@@ -465,6 +472,8 @@ pub mut:
 	// reports bits the project never asked for. Checked before narrowing, never at the cast.
 	code   u32
 	status u32 = 0x09 // confirmed + testFailed
+	// the code as written where it is not a clean hex id, written back as given (RoutineCfg.id_text)
+	code_text ?string
 }
 
 // ProtectCfg — end-to-end protection for one of the node's messages: an alive counter and/or
@@ -1760,39 +1769,53 @@ fn parse_node(n yaml.Any) !NodeCfg {
 		}
 		if ds := u.value_opt('dids') {
 			for d in uds_entries(ds, 'dids', mut ucfg) {
+				id_text := d.value('id').str()
 				mut dc := DidCfg{
-					id:   clamp_u32(parse_id_wide(d.value('id').str()))
+					id:   clamp_u32(parse_id_wide(id_text))
 					text: d.value('text').default_to('').string()
 				}
-				if bv := d.value_opt('bytes') {
-					dc.bytes = parse_hex_bytes(bv.str())
+				if !hex_id_is_clean(id_text) {
+					ucfg.malformed << 'did ${id_text}'
+					dc.id_text = id_text
 				}
-				if !hex_id_is_clean(d.value('id').str()) {
-					ucfg.malformed << 'did ${d.value('id').str()}'
+				if bv := d.value_opt('bytes') {
+					// as a routine's answer: YAML has made an unquoted 0100 a number, whose text is
+					// not the digits written
+					dc.bytes = answer_bytes(bv) or {
+						ucfg.malformed << 'did ${id_text} bytes ${bv.str()} (quoted hex bytes, as "01 00")'
+						dc.bad_bytes = yaml_as_written(bv)
+						[]u8{}
+					}
 				}
 				ucfg.dids << dc
 			}
 		}
 		if ts := u.value_opt('dtcs') {
 			for t in uds_entries(ts, 'dtcs', mut ucfg) {
-				if !hex_id_is_clean(t.value('code').str()) {
-					ucfg.malformed << 'dtc ${t.value('code').str()}'
-				}
-				ucfg.dtcs << DtcCfg{
-					code:   clamp_u32(parse_id_wide(t.value('code').str()))
+				code_text := t.value('code').str()
+				mut tc := DtcCfg{
+					code:   clamp_u32(parse_id_wide(code_text))
 					status: clamp_i64_u32(t.value('status').default_to(i64(0x09)).i64())
 				}
+				if !hex_id_is_clean(code_text) {
+					ucfg.malformed << 'dtc ${code_text}'
+					tc.code_text = code_text
+				}
+				ucfg.dtcs << tc
 			}
 		}
 		if xs := u.value_opt('io') {
 			for x in uds_entries(xs, 'io', mut ucfg) {
-				if !hex_id_is_clean(x.value('id').str()) {
-					ucfg.malformed << 'io ${x.value('id').str()}'
-				}
-				ucfg.io << IoCfg{
-					id:   clamp_u32(parse_id_wide(x.value('id').str()))
+				id_text := x.value('id').str()
+				mut ic := IoCfg{
+					id:   clamp_u32(parse_id_wide(id_text))
 					size: clamp_i64_u32(x.value('size').default_to(i64(0)).i64())
 				}
+				if !hex_id_is_clean(id_text) {
+					ucfg.malformed << 'io ${id_text}'
+					ic.id_text = id_text
+				}
+				ucfg.io << ic
 			}
 		}
 		if ms := u.value_opt('memory') {
@@ -2028,9 +2051,6 @@ fn answer_bytes(v yaml.Any) ?[]u8 {
 	return parse_hex_bytes(t)
 }
 
-// yaml_as_written is a value as YAML text of its own kind: a string quoted, a number or bool bare,
-// a list or map in flow form — so a Save keeps a value that was not a string from reading back as
-// one.
 // uds_entries: the entries of a uds: block's list `key`, none where it is not a list, said in
 // `malformed` and kept as written (a mapping's values read as entries would carry keys nothing
 // checks)
@@ -2045,6 +2065,9 @@ fn uds_entries(v yaml.Any, key string, mut u UdsCfg) []yaml.Any {
 	return []
 }
 
+// yaml_as_written is a value as YAML text of its own kind: a string quoted, a number or bool bare,
+// a list or map in flow form — so a Save keeps a value that was not a string from reading back as
+// one.
 fn yaml_as_written(v yaml.Any) string {
 	return match v {
 		string { yaml_flow_scalar(v) }

@@ -199,28 +199,35 @@ pub fn (p Project) to_yaml() string {
 					if u.dids.len > 0 {
 						b.writeln('          dids:')
 						for d in u.dids {
+							id := if t := d.id_text { yaml_flow_scalar(t) } else { '"0x${d.id:X}"' }
 							if d.bytes.len > 0 {
 								hex := d.bytes.map('${it:02X}').join(' ')
-								b.writeln('            - { id: "0x${d.id:X}", bytes: "${hex}" }')
+								b.writeln('            - { id: ${id}, bytes: "${hex}" }')
+							} else if bad := d.bad_bytes {
+								// malformed: written back as given, so it stays malformed
+								text := if d.text != '' { ', text: ${yaml_flow_scalar(d.text)}' } else { '' }
+								b.writeln('            - { id: ${id}, bytes: ${bad}${text} }')
 							} else {
 								// ALWAYS quoted: yaml_scalar's rules are for block scalars and
 								// only inspect the first character, so "ACME,INC" came out bare
 								// inside { } and the comma started another flow entry — the
 								// project then failed to reopen, or reopened truncated.
-								b.writeln('            - { id: "0x${d.id:X}", text: ${yaml_flow_scalar(d.text)} }')
+								b.writeln('            - { id: ${id}, text: ${yaml_flow_scalar(d.text)} }')
 							}
 						}
 					}
 					if u.dtcs.len > 0 {
 						b.writeln('          dtcs:')
 						for t in u.dtcs {
-							b.writeln('            - { code: "0x${t.code:06X}", status: ${t.status} }')
+							code := if c := t.code_text { yaml_flow_scalar(c) } else { '"0x${t.code:06X}"' }
+							b.writeln('            - { code: ${code}, status: ${t.status} }')
 						}
 					}
 					if u.io.len > 0 {
 						b.writeln('          io:')
 						for x in u.io {
-							b.writeln('            - { id: "0x${x.id:X}", size: ${x.size} }')
+							id := if t := x.id_text { yaml_flow_scalar(t) } else { '"0x${x.id:X}"' }
+							b.writeln('            - { id: ${id}, size: ${x.size} }')
 						}
 					}
 					if u.memory.len > 0 {
