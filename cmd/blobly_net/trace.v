@@ -197,6 +197,19 @@ struct TRec {
 	rec    telem.Record
 }
 
+// snap_gcount_locked brings the GUI thread's copy of the group totals up to date: in place,
+// since a set on a key the copy holds copies no string where a clone copied every key each
+// frame, and afresh when the totals were (gcount_gen). Caller holds app.mu.
+fn (mut app App) snap_gcount_locked() {
+	if app.snap_gcount_gen != app.gcount_gen {
+		app.snap_gcount = map[string]u64{}
+		app.snap_gcount_gen = app.gcount_gen
+	}
+	for k, v in app.gcount {
+		app.snap_gcount[k] = v
+	}
+}
+
 // reset_trace_locked empties the trace and everything keyed to it. Caller holds app.mu.
 fn (mut app App) reset_trace_locked() {
 	app.trace = []
@@ -205,6 +218,7 @@ fn (mut app App) reset_trace_locked() {
 	// every key it holds describes rows that are gone.
 	app.glabels.clear()
 	app.gcount = map[string]u64{}
+	app.gcount_gen++
 	// replaced, not cleared: a cleared array keeps its elements, and with them every payload
 	app.gheld = []cyclerule.Held[TraceRow]{}
 	app.gheld_at = map[string]int{}

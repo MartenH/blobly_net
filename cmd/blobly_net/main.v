@@ -521,7 +521,8 @@ fn main() {
 			app.snap_model_en << pc.enabled
 		}
 		rows := app.snap_rows
-		gcount := app.gcount.clone()
+		app.snap_gcount_locked()
+		gcount := app.snap_gcount
 		trecs := app.snap_trecs
 		chans := app.snap_chans
 		model_en := app.snap_model_en
