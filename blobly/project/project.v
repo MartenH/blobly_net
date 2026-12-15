@@ -377,6 +377,8 @@ pub mut:
 	// a list key (dids, dtcs, io, memory, routines) written as something else, as written, so a
 	// Save keeps it malformed rather than dropping it
 	bad_lists map[string]string
+	// per list key, its entries that are not mappings, as written, for the same reason
+	bad_entries map[string][]string
 }
 
 // RoutineCfg is one routine a simulated ECU answers (0x31): the record after `71 <control> <id>`
@@ -1779,6 +1781,10 @@ fn parse_node(n yaml.Any) !NodeCfg {
 					dc.id_text = id_text
 				}
 				if bv := d.value_opt('bytes') {
+					if bv is yaml.Null {
+						ucfg.dids << dc // `bytes:` with nothing is no bytes
+						continue
+					}
 					// as a routine's answer: YAML has made an unquoted 0100 a number, whose text is
 					// not the digits written
 					dc.bytes = answer_bytes(bv) or {
@@ -2037,14 +2043,14 @@ fn parse_gencfg(s yaml.Any, dflt_typ string) GenCfg {
 	}
 }
 
-// answer_bytes reads a YAML string of whole hex bytes, spaced or not ("01 00 2A", "01002A", ""
-// for none); none for anything else — an odd digit, a character that is not hex, or a value YAML
-// read as something other than a string.
+// answer_bytes reads a YAML string of whole hex bytes, separated by spaces, tabs, colons or dashes
+// or not at all ("01 00 2A", "01:00:2A", "01002A", "" for none); none for anything else — an odd
+// digit, another character, or a value YAML read as something other than a string.
 fn answer_bytes(v yaml.Any) ?[]u8 {
 	if v !is string {
 		return none
 	}
-	t := v.str().replace(' ', '')
+	t := v.str().bytes().filter(it !in [u8(` `), `\t`, `:`, `-`]).bytestr()
 	if t.len % 2 != 0 || !t.bytes().all(it.is_hex_digit()) {
 		return none
 	}
@@ -2053,10 +2059,21 @@ fn answer_bytes(v yaml.Any) ?[]u8 {
 
 // uds_entries: the entries of a uds: block's list `key`, none where it is not a list, said in
 // `malformed` and kept as written (a mapping's values read as entries would carry keys nothing
-// checks)
+// checks), as is each entry that is not a mapping
 fn uds_entries(v yaml.Any, key string, mut u UdsCfg) []yaml.Any {
 	if v is []yaml.Any {
-		return v
+		mut out := []yaml.Any{cap: v.len}
+		for e in v {
+			if e is map[string]yaml.Any {
+				out << e
+				continue
+			}
+			// an entry that is not a mapping has no keys to read: malformed, kept as written
+			text := yaml_as_written(e)
+			u.malformed << '${key} entry ${text} (not a mapping)'
+			u.bad_entries[key] << text
+		}
+		return out
 	}
 	if v !is yaml.Null {
 		u.malformed << '${key} (not a list)'

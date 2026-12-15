@@ -204,23 +204,32 @@ buses:
             - { id: "0xF198", bytes: "123" }
             - { id: "0xF199", bytes: "1G" }
             - { id: "0xF19G", text: "x" }
+            - { id: "0xF19A", bytes: "DE:AD-BE EF", text: "beside" }
+            - { id: "0xF19B", bytes: , text: "VIN" }
+            - "0xF19C"
           dtcs:
             - { code: "0x90010Z" }
           io:
             - { id: "0x12Z4", size: 1 }
+          routines:
+            - 5
 '
 	p := parse(y) or { panic(err) }
 	u := p.channels[0].nodes[0].uds or { panic('uds not parsed') }
 	hint := '(quoted hex bytes, as "01 00")'
 	assert u.dids[0].bytes == [u8(0x01), 0x00]
 	assert u.dids[1..5].all(it.bytes.len == 0), 'a malformed value read as bytes'
-	assert u.malformed == ['did 0xF196 bytes 64 ${hint}', 'did 0xF197 bytes 10 ${hint}',
-		'did 0xF198 bytes 123 ${hint}', 'did 0xF199 bytes 1G ${hint}', 'did 0xF19G', 'dtc 0x90010Z',
-		'io 0x12Z4']
+	assert u.dids[6].bytes == [u8(0xDE), 0xAD, 0xBE, 0xEF], 'the separators the old reader took'
+	assert u.dids[7].bytes.len == 0 && u.dids[7].text == 'VIN', 'an empty bytes: is none'
+	assert u.malformed == ['dids entry "0xF19C" (not a mapping)', 'did 0xF196 bytes 64 ${hint}',
+		'did 0xF197 bytes 10 ${hint}', 'did 0xF198 bytes 123 ${hint}', 'did 0xF199 bytes 1G ${hint}',
+		'did 0xF19G', 'dtc 0x90010Z', 'io 0x12Z4', 'routines entry 5 (not a mapping)']
 	again := parse(p.to_yaml()) or { panic('saved file cannot be reopened: ${err}') }
 	v := again.channels[0].nodes[0].uds or { panic('uds lost on save') }
 	assert v.malformed == u.malformed, 'a malformed entry is written back as written'
 	assert v.dids[0].bytes == [u8(0x01), 0x00] && v.dids[2].text == 'kept'
+	assert v.dids[6].text == 'beside', 'a text beside bytes is the file\'s'
+	assert v.dids[7].text == 'VIN'
 }
 
 // #383: a protect:/verify: entry reads its profile through candb.profile_from_dbc, so `P01` and

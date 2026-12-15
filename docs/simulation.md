@@ -530,8 +530,9 @@ distinguishable one:
 
 A DID's value is `text` **or** `bytes`, never guessed from the string — `"0100"` is four
 characters or two bytes depending on which you meant, so you say which. `bytes` is quoted whole
-hex bytes: unquoted, YAML reads `0100` as the number 64, so a value that is not a quoted string of
-hex bytes is malformed and the node does not start (a Save writes it back as you wrote it).
+hex bytes, spaced or separated by colons or dashes or not at all: unquoted, YAML reads `0100` as
+the number 64, so a value that is not a quoted string of hex bytes is malformed and the node does
+not start (a Save keeps it malformed, written as YAML read it: `bytes: 64`).
 
 Supported services are `0x10` session control, `0x11` ECU reset, `0x14` clear DTCs,
 `0x19` read DTCs (sub-functions `0x01` count, `0x02` by status mask, `0x0A` all supported,

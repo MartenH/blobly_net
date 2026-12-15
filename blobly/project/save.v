@@ -196,16 +196,20 @@ pub fn (p Project) to_yaml() string {
 					if u.tx_dl != 0 {
 						b.writeln('          tx_dl: ${u.tx_dl}')
 					}
-					if u.dids.len > 0 {
+					if u.dids.len > 0 || 'dids' in u.bad_entries {
 						b.writeln('          dids:')
+						for e in u.bad_entries['dids'] or { []string{} } {
+							b.writeln('            - ${e}') // not a mapping: malformed, as written
+						}
 						for d in u.dids {
 							id := if t := d.id_text { yaml_flow_scalar(t) } else { '"0x${d.id:X}"' }
+							// a text given beside bytes is not served, but it is the file's
+							text := if d.text != '' { ', text: ${yaml_flow_scalar(d.text)}' } else { '' }
 							if d.bytes.len > 0 {
 								hex := d.bytes.map('${it:02X}').join(' ')
-								b.writeln('            - { id: ${id}, bytes: "${hex}" }')
+								b.writeln('            - { id: ${id}, bytes: "${hex}"${text} }')
 							} else if bad := d.bad_bytes {
-								// malformed: written back as given, so it stays malformed
-								text := if d.text != '' { ', text: ${yaml_flow_scalar(d.text)}' } else { '' }
+								// malformed: written back as YAML read it, so it stays malformed
 								b.writeln('            - { id: ${id}, bytes: ${bad}${text} }')
 							} else {
 								// ALWAYS quoted: yaml_scalar's rules are for block scalars and
@@ -216,22 +220,31 @@ pub fn (p Project) to_yaml() string {
 							}
 						}
 					}
-					if u.dtcs.len > 0 {
+					if u.dtcs.len > 0 || 'dtcs' in u.bad_entries {
 						b.writeln('          dtcs:')
+						for e in u.bad_entries['dtcs'] or { []string{} } {
+							b.writeln('            - ${e}') // not a mapping: malformed, as written
+						}
 						for t in u.dtcs {
 							code := if c := t.code_text { yaml_flow_scalar(c) } else { '"0x${t.code:06X}"' }
 							b.writeln('            - { code: ${code}, status: ${t.status} }')
 						}
 					}
-					if u.io.len > 0 {
+					if u.io.len > 0 || 'io' in u.bad_entries {
 						b.writeln('          io:')
+						for e in u.bad_entries['io'] or { []string{} } {
+							b.writeln('            - ${e}') // not a mapping: malformed, as written
+						}
 						for x in u.io {
 							id := if t := x.id_text { yaml_flow_scalar(t) } else { '"0x${x.id:X}"' }
 							b.writeln('            - { id: ${id}, size: ${x.size} }')
 						}
 					}
-					if u.memory.len > 0 {
+					if u.memory.len > 0 || 'memory' in u.bad_entries {
 						b.writeln('          memory:')
+						for e in u.bad_entries['memory'] or { []string{} } {
+							b.writeln('            - ${e}') // not a mapping: malformed, as written
+						}
 						for m in u.memory {
 							addr := if m.address_text != '' {
 								yaml_flow_scalar(m.address_text)
@@ -241,8 +254,11 @@ pub fn (p Project) to_yaml() string {
 							b.writeln('            - { address: ${addr}, size: ${m.size} }')
 						}
 					}
-					if u.routines.len > 0 {
+					if u.routines.len > 0 || 'routines' in u.bad_entries {
 						b.writeln('          routines:')
+						for e in u.bad_entries['routines'] or { []string{} } {
+							b.writeln('            - ${e}') // not a mapping: malformed, as written
+						}
 						for r in u.routines {
 							mut kv := [if text := r.id_text {
 								'id: ${yaml_flow_scalar(text)}'
