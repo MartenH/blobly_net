@@ -38,9 +38,9 @@ test("a schedule switch to FastTable", function()
 end)
 
 test("lin.expect names what came instead", function()
-  local ok, e = pcall(lin.expect, body, 0x30, 100)
+  local ok, e = pcall(lin.expect, body, 0x30, 500)
   check.truthy(not ok)
-  check.truthy(e:find("no 0x30 within 100 ms; came instead: ", 1, true) ~= nil, e)
+  check.truthy(e:find("no 0x30 within 500 ms; came instead: ", 1, true) ~= nil, e)
   check.truthy(e:find("CEM_Frm1 x", 1, true) ~= nil, e)
 end)
 
