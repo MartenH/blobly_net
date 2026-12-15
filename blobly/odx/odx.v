@@ -963,8 +963,14 @@ fn const_at(params []flatxml.Node, at_byte int, bits int, mut r Resolve, sn stri
 		if xsi_type(p) != 'CODED-CONST' || pos < 0 || pos != at_byte {
 			continue
 		}
-		width := int_of(p.child('DIAG-CODED-TYPE').child('BIT-LENGTH').text()) or { -1 }
+		dct := p.child('DIAG-CODED-TYPE')
+		width := int_of(dct.child('BIT-LENGTH').text()) or { -1 }
 		if width != bits {
+			return none
+		}
+		// an identifier is the bytes the request carries: low byte first is other bytes than read
+		if bits > 8 && !dct.attr_bool('IS-HIGHLOW-BYTE-ORDER', true) {
+			r.notes << 'service ${sn}: the constant at byte ${at_byte} is coded low byte first; not read'
 			return none
 		}
 		raw := p.child('CODED-VALUE').text()

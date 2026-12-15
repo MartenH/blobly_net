@@ -712,6 +712,15 @@ fn test_a_routine_control_or_identifier_that_is_none_is_refused_never_zero() {
 	})!
 	assert !w.routines.any(it.name == 'Start_CheckDependencies')
 	assert w.notes.any(it.contains('CODED-VALUE "0xZZ" is not an integer'))
+	// an identifier coded low byte first is other request bytes than the value: not read
+	x := variant_with('routine_low_first', fn (s string) string {
+		return s.replace('<CODED-VALUE>65281</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">',
+			'<CODED-VALUE>65281</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32" IS-HIGHLOW-BYTE-ORDER="false">')
+	})!
+	assert !x.routines.any(it.name == 'Start_CheckDependencies')
+	assert x.notes.any(it.contains('Start_CheckDependencies: the constant at byte 2 is coded low byte first; not read'))
 }
 
 fn test_routine_answers_laid_out_differently_are_bytes_and_said() {
