@@ -102,6 +102,13 @@ done
 probe_s=${CODEX_PROBE_TIMEOUT:-10}
 [[ $probe_s =~ ^[0-9]+$ ]] && ((10#$probe_s > 0)) || probe_s=10
 
+# the wall clock now in microseconds: EPOCHREALTIME's digits (bash 5; its separator is the
+# locale's), so a candidate that exits 124 at once is not read as the deadline passing when its run
+# straddles a second — an older bash's whole SECONDS still can be
+now_us() {
+	if [ -n "${EPOCHREALTIME:-}" ]; then echo "${EPOCHREALTIME//[!0-9]/}"; else echo "$((SECONDS * 1000000))"; fi
+}
+
 # runs <path>: prints its --version (the first non-empty line) when the binary runs; otherwise
 # prints why not and fails. Its stdout goes to a file, not a pipe — a child it leaves behind cannot
 # hold the capture open — within the probe's deadline (TERM, then KILL 2 s later). No file-size
@@ -115,7 +122,7 @@ runs() {
 	# worktree whose cleanliness the review then checks
 	d=$(mktemp -d) || { echo "no temporary directory to probe it in"; return 1; }
 	f=$d/version
-	t0=$SECONDS
+	t0=$(now_us)
 	if command -v timeout >/dev/null 2>&1; then
 		(cd "$d" && exec timeout -k 2 "$probe_s" "$1" --version) </dev/null >"$f" 2>/dev/null
 	else
@@ -125,7 +132,7 @@ runs() {
 	v=$(grep -m 1 '[^[:space:]]' "$f" || true)
 	rm -rf "$d"
 	# 124 / 137 are timeout's, but a candidate may exit with them too: the deadline must have passed
-	if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ $((SECONDS - t0)) -ge "$probe_s" ]; then
+	if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ $((($(now_us) - t0) / 1000000)) -ge "$probe_s" ]; then
 		echo "no answer to --version within $probe_s s (CODEX_PROBE_TIMEOUT raises it)"
 	elif [ "$rc" != 0 ]; then
 		echo "--version exited $rc"
