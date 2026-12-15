@@ -242,5 +242,5 @@ def test_a_group_interface_holding_a_nul_is_refused_at_load(tmp_path, port):
     path = tmp_path / "nul.blobnet"
     path.write_text(GROUP_ETH.format(port=port).replace("nosuch0", '"lo\\u0000nosuch"'),
                     encoding="utf-8")
-    with pytest.raises(blobly.BloblyError, match="NUL"):
+    with pytest.raises(blobly.BloblyError, match="control character"):
         blobly.Project(str(path)).start()

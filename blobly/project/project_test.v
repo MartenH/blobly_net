@@ -1733,7 +1733,8 @@ fn test_someip_group_interface() {
 	// on another kind of row it would be ignored and dropped on Save; with a NUL, read cut short
 	for row, why in {
 		'adapter: doip\n    address: "127.0.0.1:13400"\n    group_iface: eth1': 'a DoIP row joins none'
-		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "lo\\u0000x"':   'holds a NUL byte'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "lo\\u0000x"':   'holds a control character'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "Ethernet\\n2"': 'holds a control character'
 	} {
 		if _ := parse('project:\n  name: s\nchannels:\n  - name: R\n    ${row}\n') {
 			assert false, row
