@@ -28,7 +28,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 18
+pub const schema_version = 19
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -42,6 +42,12 @@ pub const schema_version = 18
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v19 — the interface a SOME/IP row joins its multicast group on (`group_iface`, #334), which
+	// an older build drops on its next structured save, and the group is joined on the default
+	// interface again with nothing said
+	if p.channels.any(it.kind() == .someip && it.group != '' && it.group_iface != '') {
+		return 19
+	}
 	// v18 — a row's own colour (`color:`), which an older build drops on its next structured save,
 	// and the row takes the palette's next colour again
 	if p.channels.any(it.color != none) {
@@ -641,6 +647,9 @@ pub mut:
 	// group joined on that socket ('' = unicast only). What arrives is shown as trace rows
 	// (message id, type, raw payload); nothing is sent. See docs/ethernet_architecture.md.
 	group string
+	// group_iface is the interface the group is joined on: an interface name or an address it
+	// holds ('' = the default interface, schema v19); refused without a group
+	group_iface string
 	// A LIN row (kind .lin, lin.v): its LDF, role (master | slave | monitor) and the schedule its
 	// master runs from the start; `simulate` is the LDF nodes it plays.
 	ldf      string
@@ -659,6 +668,15 @@ pub mut:
 fn iface_scheme_is(iface string, scheme string) bool {
 	t := iface.trim_space()
 	return t == scheme || t.starts_with('${scheme}:')
+}
+
+// group_iface_refusal is why a SOME/IP row's `group_iface` cannot stand: it names where a group
+// is joined, and the row joins none. The file's reader and the GUI's editor refuse by it.
+pub fn (ch Channel) group_iface_refusal() ?string {
+	if ch.group_iface != '' && ch.group == '' && ch.kind() == .someip {
+		return 'group_iface ${ch.group_iface} names where a multicast group is joined, but the row joins no group'
+	}
+	return none
 }
 
 // someip_endpoint parses `iface` ("someip:host:port" / "someip:host" / "someip") into the
@@ -1410,6 +1428,10 @@ fn parse_channel(c yaml.Any) !Channel {
 	}
 	ch.announce_to = c.value('announce_to').default_to('').string()
 	ch.group = c.value('group').default_to('').string().trim_space()
+	ch.group_iface = c.value('group_iface').default_to('').string().trim_space()
+	if why := ch.group_iface_refusal() {
+		return error('channel "${ch.name}": ${why}')
+	}
 	if v := c.value_opt('tester_address') {
 		ch.tester_addr = parse_addr16(v.str()) or { return error('tester_address: ${err.msg()}') }
 	}
