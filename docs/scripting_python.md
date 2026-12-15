@@ -1467,6 +1467,7 @@ normal for a functional request: ISO 14229-1 has a server not refuse one with 0x
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                        # until the simulated nodes listen
     can1 = net.channels.CAN1
     with can1.uds(tx=0x7E0, rx=0x7E8) as sut, can1.uds(tx=0x7E1, rx=0x7E9) as chassis:
         for r in can1.uds_functional(0x7DF, [sut, chassis], b"\x22\xf1\x90"):
@@ -1499,6 +1500,7 @@ own, with its own waits.
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                           # until the simulated nodes listen
     can1 = net.channels.CAN1
     with can1.uds(tx=0x6F0, rx=0x6F8, timeout_ms=100) as nobody:   # nothing answers there
         try:
@@ -1534,6 +1536,7 @@ import time
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                         # until the simulated nodes listen
     with net.channels.CAN1.uds(keep_alive_ms=250) as diag:
         diag.session(0x03)                       # extended: kept from here
         time.sleep(0.6)                          # the script does something else
@@ -1561,6 +1564,7 @@ went out, the answer, the NRC, whether it went out whole, and its timing.
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                        # until the simulated nodes listen
     with net.channels.CAN1.uds(tx=0x6F0, rx=0x6F8) as nobody:   # nothing answers there
         try:
             nobody.tester_present()
@@ -1581,6 +1585,7 @@ node and the DID; the model supplies the channel and the ids, and the descriptio
 import blobly
 
 with blobly.Project("projects/described-ecu-demo/described-ecu-demo.blobnet") as net:
+    net.wait_ready(5000)                              # until the simulated nodes listen
     zone_a = net.nodes.zone_a                         # a Node; net.nodes.keys() == ["zone_a"]
     print(zone_a.dids.SteerLimit)                     # <Did 0x0110 'SteerLimit' param, 2 bytes, written in extended, level 1>
     with zone_a.uds() as diag:                        # a NodeClient: edge, 0x7C0 / 0x7C8
@@ -1667,6 +1672,7 @@ decodes a DID: `None` for a record of no parts, one part's value, or `{label: va
 import blobly
 
 with blobly.Project("projects/odx-demo.blobnet") as net:
+    net.wait_ready(5000)                                     # until the simulated nodes listen
     with net.nodes.BodyController.uds() as diag:
         diag.session(0x03)                                   # its gate: the extended session
         print(diag.run_routine("Start_SelfTest", Level=3))   # Running
@@ -1685,6 +1691,7 @@ the same rule (`blobly/udsconn`).
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                # until the simulated nodes listen
     with net.channels.CAN1.isotp(0x7E0, 0x7E8) as tp:   # sim-demo's SUT, with no UDS on top
         tp.send(b"\x22\xf1\x90")
         print(tp.recv())                    # b'b\xf1\x90BLOBLYNETV0SUT001', reassembled
@@ -1739,6 +1746,7 @@ with blobly.Project("projects/sim-demo.blobnet") as net:
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                    # until the simulated nodes listen
     with net.channels.CAN1.uds(stmin_ms=5, block_size=8, padding=0xCC) as diag:
         print(diag.read_did(0xF190))        # its answer in blocks of 8 frames, 5 ms apart
 ```

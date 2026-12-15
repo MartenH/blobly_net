@@ -162,6 +162,7 @@ class TestLifecycle:
         import gc
         from blobly import uds
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             net.channels.CAN1.isotp(0x7E0, 0x7E8)  # never closed: collected
             gc.collect()
             assert [closer for closer, _ in uds._orphans] == ["bb_isotp_close"]

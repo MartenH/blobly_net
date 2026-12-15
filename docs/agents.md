@@ -147,6 +147,7 @@ databases, or in its folder's parent) has **nodes**, each with a diagnostic desc
 import blobly
 
 with blobly.Project("projects/described-ecu-demo/described-ecu-demo.blobnet") as net:
+    net.wait_ready(5000)                               # until the simulated nodes listen
     print(net.system, net.nodes.keys())                # .../system.toml ['zone_a']
     node = net.nodes.zone_a
     for t in node.targets:                             # where the run reaches it

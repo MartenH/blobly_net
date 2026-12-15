@@ -159,6 +159,7 @@ class TestReachedNowhere:
             # the description's names are the next run's
             ecu.write_text(ecu.read_text(encoding="utf-8").replace("SpeedImplausible", "SpeedWrong"), encoding="utf-8")
             net.start()
+            net.wait_ready()  # start() returns before the simulated nodes listen
             assert diag.dtcs()[0].fault == "SpeedWrong"
             net.stop()
             # reached elsewhere: the kept client refuses rather than address the old ids

@@ -46,6 +46,7 @@ def name(identity, function, manufacturer=100):
 @pytest.fixture(scope="module")
 def net():
     with blobly.Project(PROJECT) as p:
+        p.wait_ready()  # start() returns before the simulated nodes listen
         yield p
 
 

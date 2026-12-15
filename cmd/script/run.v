@@ -262,6 +262,9 @@ fn run(mut o script.Outcome, mut w Watch, t0 u64) string {
 		spawn watchdog(mut w, o, report_path, t0, after_ms * time.millisecond)
 	}
 
+	// start() returns before the run's loops have opened their buses; a request a script sends
+	// sooner is lost on an in-process bus. A loop that fails says so through the run itself.
+	hrun.wait_ready(5000)
 	for s in scripts {
 		println('\n=== ${s} ===')
 		w.mu.lock()

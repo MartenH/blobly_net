@@ -18,6 +18,7 @@ pytestmark = pytest.mark.usefixtures("engine")
 @pytest.fixture(scope="class")
 def net(engine):
     with blobly.Project(ODX_DEMO) as n:
+        n.wait_ready()  # start() returns before the simulated nodes listen
         yield n
 
 
