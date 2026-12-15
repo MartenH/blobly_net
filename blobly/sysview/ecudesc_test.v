@@ -1142,3 +1142,17 @@ name = "SensorCalibration"
 	assert d.routines.len == 0
 	assert d.errs.any(it.starts_with('2 [[routine]] not read'))
 }
+
+// a services row for 0x31 is served for the routines a project declares, and Start says so rather
+// than that it is refused
+fn test_a_routine_services_row_is_said_as_served_for_what_is_declared() {
+	doc := toml.parse_text('
+[uds.services]
+"0x31" = { sessions = ["extended"] }
+"0x28" = {}
+') or { panic(err) }
+	_, notes := parse_ecu_desc(doc, map[string][]Field{}).server_spec(false)
+	assert notes.any(it.starts_with('[uds] services 0x31 is simulated only for the io:/memory:/routines:')), notes.str()
+	assert !notes.any(it.contains('0x31 is not simulated'))
+	assert notes.any(it.contains('0x28 is not simulated'))
+}

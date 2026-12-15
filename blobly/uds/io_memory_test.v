@@ -114,6 +114,16 @@ fn test_io_control_never_answers_past_the_carrier() {
 		0x00]
 }
 
+fn test_a_routine_never_answers_past_the_carrier() {
+	mut s := server_from(ServerSpec{
+		max_response: 8
+	})
+	s.declare_routine(0x0203, 0x01, [u8(1), 2, 3, 4])
+	s.declare_routine(0x0203, 0x03, [u8(1), 2, 3, 4, 5])
+	assert s.handle([u8(0x31), 0x01, 0x02, 0x03]) == [u8(0x71), 0x01, 0x02, 0x03, 1, 2, 3, 4]
+	assert s.handle([u8(0x31), 0x03, 0x02, 0x03]) == [u8(0x7F), 0x31, 0x14]
+}
+
 fn test_memory_without_ranges_is_not_supported() {
 	mut s := default_server()
 	assert s.handle([u8(0x23), 0x14, 0x20, 0x00, 0x00, 0x00, 0x01]) == [u8(0x7F), 0x23, 0x11]

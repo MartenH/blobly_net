@@ -236,7 +236,7 @@ pub fn (mut s Server) declare_routine(id u16, control u8, answer []u8) {
 // routine_control answers 0x31 in blobly_emb comm/uds's order: the length to the control (0x13),
 // the control (0x12), the length to the identifier (0x13), the identifier (0x31), a control the
 // routine does not declare (0x12); a declared one answers its record, whatever option record the
-// request carries.
+// request carries, or 0x14 where the record is past what one answer carries.
 fn (s &Server) routine_control(req []u8) []u8 {
 	if req.len < 2 {
 		return neg(0x31, 0x13)
@@ -252,6 +252,10 @@ fn (s &Server) routine_control(req []u8) []u8 {
 		return neg(0x31, 0x31)
 	}
 	answer := s.routines[u32(id) << 8 | u32(req[1])] or { return neg(0x31, 0x12) }
+	// never an answer the carrier refuses: the tester is told
+	if answer.len > routine_answer_max(s.spec.resp_cap()) {
+		return neg(0x31, 0x14)
+	}
 	mut resp := [u8(0x71), req[1], req[2], req[3]]
 	resp << answer
 	return resp
