@@ -111,6 +111,7 @@ import blobly
 
 blobly.init()                                                  # load the engine, on the main thread
 with blobly.Project("projects/sim-demo.blobnet") as net:       # loaded and started; stopped at the end
+    net.wait_ready(5000)                                       # until the simulated nodes listen
     can1 = net.channels.CAN1
     can1.send(0x101, b"\x05")                                  # sim-demo's SUT answers with 0x102
     answer = can1.expect(0x102, timeout_ms=1000)               # every wait is bounded: blobly.Timeout after a second
@@ -628,6 +629,7 @@ with blobly.Project("projects/lin-demo.blobnet") as net:
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                       # until the simulated nodes listen
     can1 = net.channels.CAN1
     can1.send(0x101, [0x05])
     answer = can1.expect(0x102, timeout_ms=1000)               # an 11-bit 0x102, or blobly.Timeout
@@ -733,6 +735,7 @@ like the channels: `ch.messages.Powertrain`, `["X"]`, by position, iteration, `k
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                        # until the simulated nodes listen
     can1 = net.channels.CAN1
     pt = can1.messages.Powertrain
     print(pt.name, hex(pt.id), pt.dlc, pt.signals.keys())
@@ -1382,6 +1385,7 @@ payload of its own. `with` closes the client at the end of the block.
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                                     # until the simulated nodes listen
     with net.channels.CAN1.uds(tx=0x7E0, rx=0x7E8) as diag:  # sim-demo's SUT
         diag.session(0x01)                                    # b'\x01\x00\x32\x01\xf4'
         print(diag.read_did(0xF190))                          # b'BLOBLYNETV0SUT001', multi-frame
@@ -1445,6 +1449,7 @@ learned by reading the DID once (0x22); `did_size` states one that cannot be rea
 import blobly
 
 with blobly.Project("projects/sim-demo.blobnet") as net:
+    net.wait_ready(5000)                        # until the simulated nodes listen
     with net.channels.CAN2.uds() as diag:       # CAN2's built-in server stores a snapshot
         for d in diag.supported_dtcs():         # 0x19 0A
             print(d.name, hex(d.status), d.bits["confirmedDTC"])   # P1234-56 0x9 True, ...

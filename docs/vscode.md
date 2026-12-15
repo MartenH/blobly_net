@@ -133,6 +133,7 @@ VS Code asks to install `ipykernel` into the environment the first time.
 import blobly
 
 net = blobly.Project("projects/sim-demo.blobnet").start()
+net.wait_ready(5000)  # until the simulated nodes listen
 can1 = net.channels.CAN1
 
 # %%
