@@ -147,7 +147,7 @@ fn test_a_watched_handle_allocates_its_echo_note_per_send() {
 			tx.send(f)!
 			time.sleep(500 * time.microsecond)
 		}
-		tx.view.settle()
+		tx.view.settle() or {} // a reader behind keeps nothing this round costs
 		after := total_allocated()
 		cost := f64(after - before) / f64(n)
 		if per < 0 || cost < per {

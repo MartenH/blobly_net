@@ -17,7 +17,8 @@ pub const newest_slice_ms = 2
 
 // how long `settle` waits at most for the reader, which a slow backend's read may hold, and a
 // loaded machine may not run for a while (a Windows runner, whose settle takes a tick or two, did
-// not answer within 50 ms); no more than a Python wait's slice, so Ctrl-C is not held longer
+// not answer within 50 ms); no more than a Python wait's slice, so Ctrl-C is not held longer. A
+// settle it ends is a NewestBehind, never an answer older than the call.
 pub const newest_settle_ms = 100
 
 // how many queued frames one catch-up reads at most before it waits again
@@ -177,10 +178,22 @@ fn (mut v NewestView) answer(asked u64) {
 	v.mu.unlock()
 }
 
+// NewestBehind is a settle that reached newest_settle_ms before the view's reader had kept what
+// its handle held queued at the call: the table is as of the reader's last read, which may be
+// older than the call.
+pub struct NewestBehind {
+	Error
+}
+
+pub fn (e NewestBehind) msg() string {
+	return 'the newest-frame reader did not take what its handle held queued within ${newest_settle_ms} ms (a loaded machine, or a wire faster than it): an answer now would be older than the call; ask again'
+}
+
 // settle waits until the reader has kept every frame queued on its handle now — at most
-// newest_slice_ms on a quiet wire (a timer tick on Windows), newest_settle_ms in all — so the next `get` answers as of the
-// call. Nothing for a view no reader feeds, or one whose reader ended.
-pub fn (mut v NewestView) settle() {
+// newest_slice_ms on a quiet wire (a timer tick on Windows), newest_settle_ms in all — so the next
+// `get` answers as of the call; a NewestBehind when the bound passed first. Nothing to wait for in
+// a view no reader feeds, one being closed, or one whose reader ended (`failure` says why).
+pub fn (mut v NewestView) settle() ! {
 	v.mu.lock()
 	if v.bus == none || v.failed != '' || v.stop {
 		v.mu.unlock()
@@ -190,7 +203,7 @@ pub fn (mut v NewestView) settle() {
 	my := v.asked
 	v.mu.unlock()
 	deadline := time.sys_mono_now() + u64(newest_settle_ms) * u64(time.millisecond)
-	for v.answered_now() < my && v.failure() == '' && time.sys_mono_now() < deadline {
+	for v.waiting(my) && time.sys_mono_now() < deadline {
 		// a whole millisecond on Windows, where a shorter sleep is Sleep(0) and spins
 		$if windows {
 			time.sleep(time.millisecond)
@@ -198,6 +211,19 @@ pub fn (mut v NewestView) settle() {
 			time.sleep(50 * time.microsecond)
 		}
 	}
+	if v.waiting(my) {
+		return NewestBehind{}
+	}
+}
+
+// waiting is whether the settle asked as `my` still waits: not answered, by a reader that has not
+// failed and was not told to stop.
+fn (mut v NewestView) waiting(my u64) bool {
+	v.mu.lock()
+	defer {
+		v.mu.unlock()
+	}
+	return v.answered < my && v.failed == '' && !v.stop
 }
 
 // copied is a copy of `data`, taken by value: `.clone()` on a field of a parameter or a local puts

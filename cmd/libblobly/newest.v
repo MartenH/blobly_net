@@ -38,7 +38,8 @@ pub fn bb_bus_latest(h i32, id u32, ext i32, out &C.bb_frame) i32 {
 		hd.leave()
 	}
 	mut view := hd.view() or { return fail(bb_err_state, 'latest: handle ${h} is not watched (bb_bus_watch)') }
-	view.settle() // what is queued on the view's handle now kept first: the answer is as of the call
+	// what is queued on the view's handle now kept first: the answer is as of the call, or none
+	view.settle() or { return fail(bb_err_timeout, 'latest: ${hd.iface}: ${err.msg()}') }
 	why := view.failure()
 	if why != '' {
 		return fail(bb_err, 'latest: ${why}')
@@ -58,7 +59,8 @@ pub fn bb_bus_latest_clear(h i32) i32 {
 		hd.leave()
 	}
 	mut view := hd.view() or { return fail(bb_err_state, 'latest_clear: handle ${h} is not watched (bb_bus_watch)') }
-	view.settle() // what was queued before the call forgotten with the rest
+	// what was queued before the call forgotten with the rest, or nothing forgotten
+	view.settle() or { return fail(bb_err_timeout, 'latest_clear: ${hd.iface}: ${err.msg()}') }
 	view.clear()
 	return ok()
 }

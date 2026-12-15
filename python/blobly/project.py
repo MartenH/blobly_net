@@ -37,6 +37,11 @@ FrameFormat: TypeAlias = Literal["classic", "fd", "fd_brs"]
 # gets an answer
 CATCH_UP_MS = 100
 
+# how long latest() and the clear of the newest frames go on asking while the library's
+# newest-frame reader is behind: an ask begun within it waits 100 ms at most for the reader
+# (Ctrl-C lands between asks), so a call may end one ask past it
+SETTLE_MS = 1000
+
 
 class Frame:
     """A CAN frame. `data` is the payload; `length` its length, or for a remote frame (`rtr`, no
@@ -192,6 +197,19 @@ def _deadline(who, timeout_ms):
     return monotonic_ms() + max(0, timeout_ms)
 
 
+def _settled(call):
+    """call()'s answer, asked again while it raises Timeout (the library's newest-frame reader
+    behind) until SETTLE_MS has passed; then the last Timeout raised. An answer is taken whenever
+    it comes: each ask is as of its own start."""
+    end = monotonic_ms() + SETTLE_MS
+    while True:
+        try:
+            return call()
+        except Timeout:
+            if monotonic_ms() >= end:
+                raise
+
+
 def _ms(timeout_ms):
     """A timeout as bb_bus_recv takes it: whole milliseconds rounded DOWN (a receive waits at most
     what was asked), None for forever."""
@@ -335,15 +353,17 @@ class Bus:
         as expect's (None: the newer of either kind); on a Channel `id` may be a Message of it.
         Its t_ms says how old it is; its e2e is None (no verdict). A remote frame (rtr) is not
         kept: it asks for the data and carries none. The frames of a closed handle are forgotten
-        with it."""
+        with it. Raises Timeout when the library's reader had not taken what the wire held
+        queued within a second (a starved machine, a wire faster than it) rather than answer
+        with an older frame or None."""
         with _lib.state_lock:
             want = self._frame_key("latest", id, ext)
         h = self._handle()
         if self._watch is not None and self._watch == h:
             f = _lib.BbFrame()
             lib = _lib.lib()
-            rc = _lib.check(lib.bb_bus_latest(h, want[0], -1 if want[1] is None else int(want[1]),
-                                              ctypes.byref(f)))
+            rc = _settled(lambda: _lib.check(lib.bb_bus_latest(
+                h, want[0], -1 if want[1] is None else int(want[1]), ctypes.byref(f))))
             return None if rc == _lib.BB_NONE else frame_of(f, received=True)
         # no view: what is queued read first (at most CATCH_UP_MS), so the answer is as of the call
         self._catch_up()
@@ -353,11 +373,11 @@ class Bus:
 
     def _forget_latest(self):
         """Forgets the newest frames kept so far, the handle kept: latest answers from what comes
-        after, as on a handle just opened."""
-        self._latest = {}
+        after, as on a handle just opened. Timeout as latest's, nothing forgotten."""
         h = self._h
         if h is not None and self._watch == h:
-            _lib.check(_lib.lib().bb_bus_latest_clear(h))
+            _settled(lambda: _lib.check(_lib.lib().bb_bus_latest_clear(h)))
+        self._latest = {}
 
     def _catch_up(self):
         """Reads what is queued on the handle now into the newest-frame table, for at most
@@ -669,7 +689,7 @@ class Channel(Bus):
         current at the call); None before the first frame of it, or
         where that frame does not carry the signal (a multiplexed one its switch does not
         select). `message` and `signal` as expect_signal's. latest(message).t_ms says how old
-        the value is."""
+        the value is. Timeout as latest's."""
         with _lib.state_lock:
             msg = self._own("value", message)
             sig = self._signal_of("value", msg, signal)

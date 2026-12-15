@@ -49,8 +49,9 @@ class NegativeResponse(BloblyError):
 
 
 class Timeout(BloblyError):
-    """Nothing came within the wait: no answer to a UDS request, or not the frame or signal value
-    an expect waited for."""
+    """Nothing came within the wait: no answer to a UDS request, not the frame or signal value an
+    expect waited for, or a latest or value whose library reader had not caught up within a
+    second."""
 
     def __init__(self, message: str, code: int = -5) -> None:  # BB_ERR_TIMEOUT
         super().__init__(message, code)
