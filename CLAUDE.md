@@ -478,7 +478,8 @@ bound rather than GitHub's six hours.
 the suite in parts, `scripts/unit_tests.sh --shard I/N`: whole module folders balanced by test
 count (`scripts/unit_shard.sh`, tested by `unit_shard_test.sh`), the part count the matrix's
 length — beside `abi` (libblobly + the Python package) and `checks` (the cmd sweep, the
-scripts' tests, the Lua suites); Windows is `checks-msys2` (gcc only) beside `build-msys2`.
+scripts' tests, the Lua suites); Windows is `checks-msys2` and
+`abi-msys2` (libblobly, the Python package; gcc only, both) beside `build-msys2` (the GUI).
 The protect-main ruleset requires three check NAMES — `linux • modules + headless Lua`,
 `linux • GUI (imgui) compile-link`, `mingw (MSYS2) • GUI bundle` — and the first and last
 are now verdict jobs over the parts (`test`, `verdict-msys2`). A new job joins its verdict's
