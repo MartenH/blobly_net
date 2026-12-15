@@ -27,6 +27,9 @@ if [ -z "$jobs" ]; then
 	jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
 	[ "$jobs" -le 8 ] || jobs=8
 fi
+case "$jobs" in
+0* | *[!0-9]*) echo "check_cmds: CHECK_JOBS is a number above 0, not '$jobs'" >&2; exit 2 ;;
+esac
 out="$(mktemp -d)" || exit 2
 trap 'rm -rf "$out"' EXIT
 trap 'exit 130' INT TERM # dash runs no EXIT trap for a signal

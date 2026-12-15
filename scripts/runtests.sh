@@ -90,9 +90,20 @@ jobs="${TEST_JOBS:-}"
 if [ -z "$jobs" ]; then
   jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
   [ "$jobs" -le 8 ] || jobs=8
-  [ "$shared" = 0 ] || jobs=1
 fi
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "runtests: TEST_JOBS is a number above 0, not '$jobs'" >&2; exit 2; }
+[ "$shared" = 0 ] || jobs=1
+
+# Ctrl-C names the suites it cut off, with what each had printed: one of them may be a hang
+interrupted() {
+  for o in "$bin_dir"/*.out; do
+    [ -e "$o" ] && [ ! -e "${o%.out}.status" ] || continue
+    echo "== tests/$(basename "$o" .out).lua (interrupted)"
+    cat "$o"
+  done
+  exit 130
+}
+trap interrupted INT
 
 # one suite: its output and exit status into files, then its path on stdout, which says it ended
 suite='
