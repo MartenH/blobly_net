@@ -260,6 +260,7 @@ class TestLifecycle:
     def test_stated_waits_hold_on_the_next_connection(self):
         net = blobly.Project(SIM_DEMO)
         with net:
+            net.wait_ready()  # the server up before a 150 ms wait for its answer
             d = net.channels.CAN1.uds(timeout_ms=150)
             d.margin_ms = 300
             d.session(0x01)  # lengthens the first wait to P2 + margin
