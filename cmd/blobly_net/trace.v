@@ -264,12 +264,11 @@ fn (mut app App) push_row_locked(row TraceRow) u64 {
 	// to the cap makes the copying amortised O(1) per row; the visible window is unchanged.
 	if app.trace.len > trace_cap + trace_cap / 2 {
 		drop := app.trace.len - trace_cap
-		for r in app.trace[..drop] {
-			app.retire_locked(r)
+		// By index: a slice of the ring would make the delete_many below copy the survivors into
+		// a fresh array, which the next pushes then grow again (~120 MB/s at 18 buses).
+		for i in 0 .. drop {
+			app.retire_locked(app.trace[i])
 		}
-		// IN PLACE: the slice-and-clone this replaced copied the surviving 2000 rows into a
-		// fresh array every 1000 pushes, and let the ring's capacity oscillate, which the
-		// render loop's snapshot then paid for on every frame (#299's follow-up).
 		app.trace.delete_many(0, drop)
 		app.trace_base += u64(drop)
 	}
@@ -448,13 +447,18 @@ fn (mut app App) rec_append_locked(e canlog.LogEntry) u64 {
 	// the recording's arena, and this list outlives the run that held it.
 	app.rec << e.owned()
 	app.rec_ids << id
-	if app.rec.len > 200000 {
-		drop := app.rec.len - 200000
-		app.rec = app.rec[drop..].clone()
-		app.rec_ids = app.rec_ids[drop..].clone()
+	// Trimmed in chunks and in place, as the trace ring is: cut back to the cap on every append,
+	// each frame past it copied the whole buffer.
+	if app.rec.len > rec_cap + rec_cap / 8 {
+		drop := app.rec.len - rec_cap
+		app.rec.delete_many(0, drop)
+		app.rec_ids.delete_many(0, drop)
 	}
 	return id
 }
+
+// rec_cap is how many of the newest frames a recording keeps (up to an eighth more between trims).
+const rec_cap = 200000
 
 // unrecord drops a frame we recorded at emit but never managed to send, BY IDENTITY. The
 // previous version searched backwards for a matching frame, which a busy bus outruns: a vendor

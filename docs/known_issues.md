@@ -13,6 +13,15 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
 
 ## V language / compiler / tooling
 
+- 🟡 **A slice of an array makes its next `delete_many` copy** (and `delete`, `trim`, `clear`,
+  `pop`, `insert`). V3 marks a buffer when a slice of it is taken — `a[..n]`, a `for x in a[..n]`
+  included (`header.has_slices`, vlib `builtin/array.v`) — and a delete on a marked buffer does
+  not move elements in place: it copies the survivors into a fresh array of exactly their length
+  (`needs_unique_shrink`), which the next push grows again. By design — the slice must not see
+  its elements move — but it turns an in-place ring trim into two allocations of the whole ring.
+  The GUI's trace ring did it on every trim (`for r in app.trace[..drop]` before the delete):
+  ~120 MB/s of its 180 at 18 simulated buses, and two to three collections a second. Walk an
+  array you trim by index.
 - 🔴 **A local named `near`, `far` or `small` breaks the Windows build, and only there.** V3
   emits a V local under its own name unless it is a C keyword (`naming.reserved_words`), and
   `<windows.h>` defines `near` and `far` as empty macros (`small` as `char`), so `near := ...`
