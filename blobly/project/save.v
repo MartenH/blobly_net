@@ -105,6 +105,10 @@ pub fn (p Project) to_yaml() string {
 		if ch.kind() == .someip && ch.group != '' {
 			b.writeln('    group: ${yaml_scalar(ch.group)}')
 		}
+		if ch.kind() == .someip && ch.group != '' && ch.group_iface != '' {
+			// quoted always: an interface may be named like a number (`001`), which YAML reads as one
+			b.writeln('    group_iface: ${yaml_quoted(ch.group_iface)}')
+		}
 		if ch.kind() == .doip {
 			b.writeln('    tester_address: "0x${ch.tester_addr:04X}"')
 			b.writeln('    ecu_address: "0x${ch.ecu_addr:04X}"')
@@ -415,6 +419,11 @@ fn yaml_scalar(s string) string {
 	if !needs {
 		return s
 	}
+	return yaml_quoted(s)
+}
+
+// yaml_quoted is `s` as a double-quoted YAML string, read back as the same text whatever it holds.
+fn yaml_quoted(s string) string {
 	return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
 }
 

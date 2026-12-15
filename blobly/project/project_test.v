@@ -1690,6 +1690,66 @@ fn test_someip_round_trip() {
 	assert c.group == '239.1.2.3'
 }
 
+// The interface a group is joined on round-trips, labels the file v19, and is refused without a
+// group to join.
+fn test_someip_group_interface() {
+	orig := Project{
+		name:     'net'
+		channels: [
+			Channel{
+				name:        'ETH1'
+				adapter:     'someip'
+				address:     '0.0.0.0:30491'
+				typ:         'someip'
+				iface:       'someip:0.0.0.0:30491'
+				group:       '239.1.2.3'
+				group_iface: 'Ethernet 2'
+			},
+		]
+	}
+	assert version_for(orig) == 19
+	y := orig.to_yaml()
+	back := parse(y) or { panic(err) }
+	assert back.channels[0].group_iface == 'Ethernet 2'
+	assert back.unknown_keys == []
+	// an interface named like a number keeps its name through a Save
+	for name in ['001', '0x12', '1e2'] {
+		named := Project{
+			...orig
+			channels: [Channel{
+				...orig.channels[0]
+				group_iface: name
+			}]
+		}
+		again := parse(named.to_yaml()) or { panic(err) }
+		assert again.channels[0].group_iface == name
+	}
+	assert version_for(Project{
+		channels: [Channel{
+			...orig.channels[0]
+			group_iface: ''
+		}]
+	}) < 19
+	// on another kind of row it would be ignored and dropped on Save; with a NUL, read cut short
+	for row, why in {
+		'adapter: doip\n    address: "127.0.0.1:13400"\n    group_iface: eth1': 'a DoIP row joins none'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "lo\\u0000x"':   'holds a control character'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "Ethernet\\n2"': 'holds a control character'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "\\t"':          'holds a control character'
+	} {
+		if _ := parse('project:\n  name: s\nchannels:\n  - name: R\n    ${row}\n') {
+			assert false, row
+		} else {
+			assert err.msg().contains(why), err.msg()
+		}
+	}
+	parse('project:\n  name: s\nchannels:\n  - name: ETH1\n    adapter: someip\n    group_iface: eth1\n') or {
+		assert err.msg().contains('joins no group'), err.msg()
+		return
+	}
+	assert false, 'an interface with no group to join was accepted'
+}
+
 // Two enabled listeners on one endpoint is a config mistake nothing else reports: UDP lets both
 // bind (SO_REUSEADDR) and then splits the stream between them.
 fn test_two_someip_rows_on_one_endpoint_warn() {
