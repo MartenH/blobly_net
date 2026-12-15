@@ -37,27 +37,29 @@ fn (mut hd UdsHandle) stop_keep_alive_held() {
 }
 
 // keep_alive_host is how a keep-alive reaches handle hd's client: under its `mu`, while it is open
-// and its connection is there.
+// and its connection is there. Through the handle's UdsReach, which the close empties: release and
+// failed run with `mu` held, so only within an acquire that found the handle.
 fn keep_alive_host(hd &UdsHandle) uds.KeepAliveHost {
+	reach := hd.reach
 	return uds.KeepAliveHost{
-		acquire: fn [hd] () ?&uds.Client {
-			mut h := unsafe { hd }
-			if stdatomic.load_i64(&h.closing) != 0 {
+		acquire: fn [reach] () ?&uds.Client {
+			mut h := unsafe { reach.hd }
+			if isnil(h) || stdatomic.load_i64(&h.halt.closing) != 0 {
 				return none
 			}
 			h.mu.lock()
-			if stdatomic.load_i64(&h.closing) != 0 || h.lost || h.idle_lost != '' {
+			if stdatomic.load_i64(&h.halt.closing) != 0 || h.lost || h.idle_lost != '' {
 				h.mu.unlock()
 				return none
 			}
 			return &h.conn.cli
 		}
-		release: fn [hd] () {
-			mut h := unsafe { hd }
+		release: fn [reach] () {
+			mut h := unsafe { reach.hd }
 			h.mu.unlock()
 		}
-		failed:  fn [hd] (err IError) {
-			mut h := unsafe { hd }
+		failed:  fn [reach] (err IError) {
+			mut h := unsafe { reach.hd }
 			if uds.failure_of(err) == .lost {
 				h.mark_lost() // the next call opens the connection again
 			}
@@ -74,7 +76,7 @@ pub fn bb_uds_keep_alive(u i32, period_ms i32) i32 {
 	defer {
 		stdatomic.add_i64(&hd.users, -1)
 	}
-	if stdatomic.load_i64(&hd.closing) != 0 {
+	if stdatomic.load_i64(&hd.halt.closing) != 0 {
 		return fail(bb_err_handle, 'the UDS handle was closed')
 	}
 	// the stop and the start one step: two calls at once leave one keep-alive, never an orphan

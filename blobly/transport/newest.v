@@ -1,6 +1,7 @@
 module transport
 
 import sync
+import sync.stdatomic
 import time
 
 // how long a send's note waits for its echo before it stops claiming one: a backend that does not
@@ -41,6 +42,15 @@ struct EchoNote {
 	at_ns   i64
 }
 
+// NewestHalt is a view's stop, asked by its reader's stop closure, which captures this alone: V
+// keeps what a closure captures for as long as the process runs, so a closure capturing the view
+// would keep every closed view, its handle and its table.
+@[heap]
+struct NewestHalt {
+mut:
+	asked u64
+}
+
 // NewestView is the newest frame per (id, kind) on a wire, kept current by a reader of its own: a
 // handle opened for it alone and read on its own thread, so a script blocked in a UDS exchange, a
 // flash or a sleep still finds the newest frame at its next ask. A script's handle tells it what
@@ -54,7 +64,7 @@ mut:
 	notes  []EchoNote
 	next   u64
 	failed string
-	stop   bool
+	halt   &NewestHalt = &NewestHalt{} // `close` asked; set under `mu`
 	// the wire, as the view's handle was opened on it: what a send becomes on it (wire_frame)
 	iface string
 	// whether the view's handle hears the script handle's sends (echoes_own_sends): where it does
@@ -94,19 +104,16 @@ pub fn watch_newest(bus Bus, iface string) &NewestView {
 	return v
 }
 
-fn (mut v NewestView) stopping() bool {
-	v.mu.lock()
-	defer {
-		v.mu.unlock()
-	}
-	return v.stop
+fn (v &NewestView) stopping() bool {
+	return stdatomic.load_u64(&v.halt.asked) != 0
 }
 
 // read keeps every frame the view's handle reads until `close`; a handle that fails ends it, and
 // `failure` then says why. A settle asked for is answered once the handle has nothing queued.
 fn (mut v NewestView) read() {
-	stop := fn [mut v] () bool {
-		return v.stopping()
+	halt := v.halt
+	stop := fn [halt] () bool {
+		return stdatomic.load_u64(&halt.asked) != 0
 	}
 	mut b := v.bus or { return }
 	for {
@@ -195,7 +202,7 @@ pub fn (e NewestBehind) msg() string {
 // a view no reader feeds, one being closed, or one whose reader ended (`failure` says why).
 pub fn (mut v NewestView) settle() ! {
 	v.mu.lock()
-	if v.bus == none || v.failed != '' || v.stop {
+	if v.bus == none || v.failed != '' || v.stopping() {
 		v.mu.unlock()
 		return
 	}
@@ -223,7 +230,7 @@ fn (mut v NewestView) waiting(my u64) bool {
 	defer {
 		v.mu.unlock()
 	}
-	return v.answered < my && v.failed == '' && !v.stop
+	return v.answered < my && v.failed == '' && !v.stopping()
 }
 
 // copied is a copy of `data`, taken by value: `.clone()` on a field of a parameter or a local puts
@@ -376,8 +383,8 @@ pub fn (mut v NewestView) clear() {
 // close ends the reader within a slice and closes its handle. Twice is nothing.
 pub fn (mut v NewestView) close() {
 	v.mu.lock()
-	was := v.stop
-	v.stop = true
+	was := v.stopping()
+	stdatomic.store_u64(&v.halt.asked, 1)
 	v.mu.unlock()
 	mut b := v.bus or { return }
 	if was {

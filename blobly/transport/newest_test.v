@@ -399,3 +399,43 @@ fn test_a_settle_ends_when_its_view_is_closed() {
 	hb.gate.close()
 	closed.wait()
 }
+
+// a closed view is let go: V keeps what its reader's stop closure captures for as long as the
+// process runs, so a closure that captured the view kept every view a host watched and closed,
+// with its table
+fn test_a_closed_view_is_let_go() {
+	$if !gcboehm ? {
+		println('closed views: skipped, no Boehm heap in this build')
+		return
+	}
+	mut other := open('inproc:NEWEST_GONE') or { panic(err) }
+	defer {
+		other.close()
+	}
+	// a view whose table holds 400 ids, sent as one burst so its handle's queue backs up first
+	mut one := fn [mut other] () {
+		mut v := watch_newest(open('inproc:NEWEST_GONE') or { panic(err) }, 'inproc:NEWEST_GONE')
+		for i in 0 .. 400 {
+			other.send(CanFrame{ id: u32(i), data: [u8(i), 1, 2, 3, 4, 5, 6, 7] }) or { panic(err) }
+		}
+		for _ in 0 .. 10 {
+			v.settle() or { continue } // a reader behind on a loaded machine: asked again
+			break
+		}
+		assert v.get(399, false) != none, 'the reader did not keep the burst'
+		v.close()
+	}
+	for _ in 0 .. 20 {
+		one()
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 200 {
+		one()
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('200 views watched and closed: the heap in use grew ${grown / 1024} KiB')
+	// held, the 200 kept 24 MiB; let go, under 100 KiB
+	assert grown < 3 * 1024 * 1024, '200 closed views kept ${grown / 1024} KiB'
+}

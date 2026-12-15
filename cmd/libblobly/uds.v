@@ -24,23 +24,34 @@ const bb_err_lost = i32(C.BB_ERR_LOST)
 const bb_err_cancelled = i32(C.BB_ERR_CANCELLED)
 const bb_answered = i32(C.BB_ANSWERED)
 
+// UdsReach is how the closures a UDS handle's client and keep-alive keep reach the handle: V keeps
+// what a closure captures for as long as the process runs, so they capture this, never the handle,
+// and the close empties it — the closed handle, its connection and its queue are let go (Halt).
+@[heap]
+struct UdsReach {
+mut:
+	hd &UdsHandle = unsafe { nil }
+}
+
 // UdsHandle is one UDS client the host opened. Used outside bb_mu, counted (`users`), closed only
-// once nobody is inside it; `closing` ends a call in progress — the client and its ISO-TP channel
-// both ask it while they wait (uds.Client / isotp.SoftChannel stop_requested).
+// once nobody is inside it; `halt.closing` ends a call in progress — the client and its ISO-TP
+// channel both ask it while they wait (uds.Client / isotp.SoftChannel stop_requested).
 @[heap]
 struct UdsHandle {
 mut:
-	conn     udsconn.Conn
-	users    i64
-	closing  i64
-	// a call in progress on the handle (`calling`), a flash among them (`flashing`), and their
-	// cancellation (bb_uds_cancel, bb_flash_cancel), which ends its waits as `closing` does; all
-	// three written under `fmu`
+	conn  udsconn.Conn
+	users i64
+	// `closing`: bb_uds_close has begun; `cancel`: the call in progress is cancelled
+	// (bb_uds_cancel, bb_flash_cancel), which ends its waits as `closing` does
+	halt &Halt = &Halt{}
+	// the handle for its client's on_exchange and its keep-alive, until the close (UdsReach)
+	reach &UdsReach = &UdsReach{}
+	// a call in progress on the handle (`calling`), a flash among them (`flashing`); these two
+	// and `halt.cancel` written under `fmu`
 	calling  bool
 	flashing bool
-	cancel   i64
 	fmu      &sync.Mutex = sync.new_mutex()
-	// asks `closing`: the client's and its channel's stop_requested, put back after a functional
+	// asks `halt`: the client's and its channel's stop_requested, put back after a functional
 	// request has them ask every target's
 	stop     fn () bool = unsafe { nil }
 	last     uds.Exchange // the last exchange the client put through (on_exchange)
@@ -152,10 +163,9 @@ fn uds_open(r i32, tx &i64, rx &i64, out &C.bb_uds_target, dflt udsconn.Ask) i32
 		car:      car
 		target:   car.ecu
 	}
-	closing := &hd.closing
-	cancel := &hd.cancel
-	stop := fn [closing, cancel] () bool {
-		return stdatomic.load_i64(closing) != 0 || stdatomic.load_i64(cancel) != 0
+	halt := hd.halt
+	stop := fn [halt] () bool {
+		return stdatomic.load_i64(&halt.closing) != 0 || stdatomic.load_i64(&halt.cancel) != 0
 	}
 	hd.stop = stop
 	hd.conn.cli.stop_requested = stop
@@ -164,15 +174,15 @@ fn uds_open(r i32, tx &i64, rx &i64, out &C.bb_uds_target, dflt udsconn.Ask) i32
 	} else if mut hd.conn.ch is DoipLink {
 		hd.conn.ch.c.stop_requested = stop
 	}
-	last := &hd.last
-	has := &hd.has_last
-	h := hd
-	hd.conn.cli.on_exchange = fn [last, has, h] (x uds.Exchange) {
-		unsafe {
-			*last = x
-			*has = true
+	hd.reach.hd = hd
+	reach := hd.reach
+	hd.conn.cli.on_exchange = fn [reach] (x uds.Exchange) {
+		mut hh := unsafe { reach.hd }
+		if isnil(hh) {
+			return // closed
 		}
-		mut hh := unsafe { h }
+		hh.last = x
+		hh.has_last = true
 		hh.seed_heard(x.req, if x.err == '' && !x.negative && !x.malformed { x.resp } else { []u8{} })
 	}
 	bb_mu.lock()
@@ -198,7 +208,7 @@ fn uds_open(r i32, tx &i64, rx &i64, out &C.bb_uds_target, dflt udsconn.Ask) i32
 // doip_held is the open handle on DoIP row `r` of run `run`, or -1 (under bb_mu).
 fn doip_held(run u64, r i32) int {
 	for u, hd in bb_uds {
-		if hd.doip && hd.run == run && hd.row == r && stdatomic.load_i64(&hd.closing) == 0 {
+		if hd.doip && hd.run == run && hd.row == r && stdatomic.load_i64(&hd.halt.closing) == 0 {
 			return u
 		}
 	}
@@ -252,7 +262,7 @@ pub fn bb_uds_close(u i32) i32 {
 	}
 	bb_uds.delete(int(u))
 	bb_mu.unlock()
-	stdatomic.store_i64(&hd.closing, 1)
+	stdatomic.store_i64(&hd.halt.closing, 1)
 	for stdatomic.load_i64(&hd.users) > 0 {
 		time.sleep(time.millisecond)
 	}
@@ -261,6 +271,8 @@ pub fn bb_uds_close(u i32) i32 {
 	if !hd.lost {
 		hd.conn.ch.close()
 	}
+	// a keep-alive's hooks run under `mu`, and every call has left: nothing reaches it from here
+	hd.reach.hd = unsafe { nil }
 	hd.mu.unlock()
 	return ok()
 }
@@ -273,12 +285,12 @@ const idle_poll_ms = 50
 // closes it) between the host's calls, until the handle closes: doip.DoipClient.idle, under the
 // handle's lock so it never reads inside a call.
 fn serve_idle(mut hd UdsHandle) {
-	for stdatomic.load_i64(&hd.closing) == 0 {
+	for stdatomic.load_i64(&hd.halt.closing) == 0 {
 		time.sleep(idle_poll_ms * time.millisecond)
 		// waits out a call in progress, which answers what arrives meanwhile (a blocking lock:
 		// V's try_lock is always false on Windows unless built -d windows_7)
 		hd.mu.lock()
-		if stdatomic.load_i64(&hd.closing) == 0 && !hd.lost && hd.idle_lost == '' {
+		if stdatomic.load_i64(&hd.halt.closing) == 0 && !hd.lost && hd.idle_lost == '' {
 			if mut hd.conn.ch is DoipLink {
 				hd.conn.ch.c.idle() or {
 					if err.msg() != doip.stopped_note {
@@ -396,7 +408,7 @@ fn with_uds(u i32, call fn (mut hd UdsHandle) !i32) i32 {
 	defer {
 		stdatomic.add_i64(&hd.users, -1)
 	}
-	if stdatomic.load_i64(&hd.closing) != 0 {
+	if stdatomic.load_i64(&hd.halt.closing) != 0 {
 		return fail(bb_err_handle, 'the UDS handle was closed')
 	}
 	// cancellable from here: the idle service a cancel ends may hold the lock inside a message
@@ -409,7 +421,7 @@ fn with_uds(u i32, call fn (mut hd UdsHandle) !i32) i32 {
 		hd.mu.unlock()
 	}
 	// a close or a cancel while this call waited for the idle service ends it before it starts
-	if stdatomic.load_i64(&hd.closing) != 0 {
+	if stdatomic.load_i64(&hd.halt.closing) != 0 {
 		return fail(bb_err_handle, 'the UDS handle was closed')
 	}
 	if hd.cancelled() {
@@ -433,7 +445,7 @@ fn with_uds(u i32, call fn (mut hd UdsHandle) !i32) i32 {
 // not this call's.
 fn (mut hd UdsHandle) begin_call() {
 	hd.fmu.lock()
-	stdatomic.store_i64(&hd.cancel, 0)
+	stdatomic.store_i64(&hd.halt.cancel, 0)
 	hd.calling = true
 	hd.fmu.unlock()
 }
@@ -441,13 +453,13 @@ fn (mut hd UdsHandle) begin_call() {
 fn (mut hd UdsHandle) end_call() {
 	hd.fmu.lock()
 	hd.calling = false
-	stdatomic.store_i64(&hd.cancel, 0)
+	stdatomic.store_i64(&hd.halt.cancel, 0)
 	hd.fmu.unlock()
 }
 
 // cancelled: the call in progress was ended by bb_uds_cancel, not by a close of the handle.
 fn (hd &UdsHandle) cancelled() bool {
-	return stdatomic.load_i64(&hd.closing) == 0 && stdatomic.load_i64(&hd.cancel) != 0
+	return stdatomic.load_i64(&hd.halt.closing) == 0 && stdatomic.load_i64(&hd.halt.cancel) != 0
 }
 
 fn cancelled_call() i32 {
@@ -464,7 +476,7 @@ pub fn bb_uds_cancel(u i32) i32 {
 	}
 	hd.fmu.lock()
 	if hd.calling {
-		stdatomic.store_i64(&hd.cancel, 1)
+		stdatomic.store_i64(&hd.halt.cancel, 1)
 	}
 	hd.fmu.unlock()
 	return ok()
@@ -1205,7 +1217,7 @@ pub fn bb_uds_functional(r i32, id i64, handles &i32, n i32, req &u8, len i32, w
 		u := unsafe { handles[i] }
 		mut hd := uds_enter(u) or { return fail(bb_err_handle, 'no open UDS handle ${u}') }
 		hds << hd
-		if stdatomic.load_i64(&hd.closing) != 0 {
+		if stdatomic.load_i64(&hd.halt.closing) != 0 {
 			return fail(bb_err_handle, 'the UDS handle ${u} was closed')
 		}
 		if hd.run != run {
@@ -1253,13 +1265,12 @@ pub fn bb_uds_functional(r i32, id i64, handles &i32, n i32, req &u8, len i32, w
 	// a close or a cancel of any target ends the request, whichever target's transfer is in
 	// progress then: each client and its channel ask every target's flags for the call, their own
 	// again after
-	mut flags := []&i64{}
+	mut halts := []&Halt{}
 	for h in hds {
-		flags << &h.closing
-		flags << &h.cancel
+		halts << h.halt
 	}
-	any_closing := fn [flags] () bool {
-		return flags.any(stdatomic.load_i64(it) != 0)
+	any_closing := fn [halts] () bool {
+		return halts.any(stdatomic.load_i64(&it.closing) != 0 || stdatomic.load_i64(&it.cancel) != 0)
 	}
 	for mut h in hds {
 		h.conn.cli.stop_requested = any_closing
@@ -1356,7 +1367,7 @@ pub fn bb_uds_functional_doip(u i32, address &i64, req &u8, len i32, window_ms i
 
 // any_cancelled: a functional request's targets were cancelled, and none closed.
 fn any_cancelled(hds []&UdsHandle) bool {
-	return hds.all(stdatomic.load_i64(&it.closing) == 0) && hds.any(stdatomic.load_i64(&it.cancel) != 0)
+	return hds.all(stdatomic.load_i64(&it.halt.closing) == 0) && hds.any(stdatomic.load_i64(&it.halt.cancel) != 0)
 }
 
 // functional_open_failed answers an open of a functional request's taps that failed: a close of a
