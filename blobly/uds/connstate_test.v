@@ -242,6 +242,13 @@ fn test_a_refused_unlock_write_or_routine_forgets_what_its_code_says() {
 	mut i := base
 	i.observe(nrc_x([u8(0x31), 0x01, 0x02, 0x03], 0x22))
 	assert i == base // about the routine, not the connection
+	// 0x31 has a sub-function: refused as not served in the active session, the session is gone
+	mut j := base
+	j.observe(nrc_x([u8(0x31), 0x01, 0x02, 0x03], 0x7E))
+	assert j.session == 0 && !j.security.known
+	mut k := base
+	k.observe(nrc_x([u8(0x2E), 0x01, 0x10, 0], 0x7E))
+	assert k == base // 0x2E has no sub-function to refuse
 	// a key sent and unanswered may have been processed
 	mut f := base
 	f.observe(silent_x([u8(0x27), 0x02, 0], true))

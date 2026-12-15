@@ -422,8 +422,29 @@ fn protect_inline(pr ProtectCfg) string {
 	return '{ ${parts.join(', ')} }'
 }
 
+// yaml_flow_scalar: `s` as a double-quoted YAML scalar, a control character escaped, since one
+// written as it is (a newline) is folded into a space when read back
 fn yaml_flow_scalar(s string) string {
-	return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+	mut b := strings.new_builder(s.len + 2)
+	b.write_u8(`"`)
+	for c in s.bytes() {
+		match c {
+			`\\` { b.write_string('\\\\') }
+			`"` { b.write_string('\\"') }
+			`\n` { b.write_string('\\n') }
+			`\t` { b.write_string('\\t') }
+			`\r` { b.write_string('\\r') }
+			else {
+				if c < 0x20 || c == 0x7F {
+					b.write_string('\\u00${c:02X}')
+				} else {
+					b.write_u8(c)
+				}
+			}
+		}
+	}
+	b.write_u8(`"`)
+	return b.str()
 }
 
 fn yaml_scalar(s string) string {

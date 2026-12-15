@@ -101,6 +101,12 @@ pub fn write_refusal_forgets(nrc u8) Forget {
 	}
 }
 
+// routine_refusal_forgets: write_refusal_forgets for 0x31, which has a sub-function, so 0x7E
+// (subFunctionNotSupportedInActiveSession) says the session is not the one believed too.
+pub fn routine_refusal_forgets(nrc u8) Forget {
+	return if nrc == 0x7E { Forget.session } else { write_refusal_forgets(nrc) }
+}
+
 // unlock_refusal_forgets: what a 0x27 the ECU ANSWERED without granting says the connection no
 // longer has — `nrc` its negative response's code, 0 for an answer that was not one (malformed, or
 // with no seed). 0x7F (the service not served in this session): the session is not the one
@@ -150,7 +156,7 @@ pub fn (s ConnState) words() string {
 // locked (ISO 14229-1 relocks on every transition), a positive 0x11 the default session, locked —
 // either voiding a 0x29 challenge outstanding, as forgetting the session does; a
 // granted 0x27 key, or an all-zero seed, its level; a 0x27, 0x2E or 0x31 refusal forgets what its
-// code says (unlock_refusal_forgets, write_refusal_forgets). A session change or a 0x27 the ECU may have
+// code says (unlock_refusal_forgets, write_refusal_forgets, routine_refusal_forgets). A session change or a 0x27 the ECU may have
 // acted on without answering leaves that state unknown; a request that never went out changes
 // nothing.
 pub fn (mut s ConnState) observe(x Exchange) {
@@ -203,9 +209,14 @@ pub fn (mut s ConnState) observe(x Exchange) {
 		sid_authentication {
 			s.observe_auth(x, sub, answered)
 		}
-		sid_write_data_by_identifier, sid_routine_control {
+		sid_write_data_by_identifier {
 			if x.negative && x.resp.len == 3 {
 				s.forget(write_refusal_forgets(x.resp[2]))
+			}
+		}
+		sid_routine_control {
+			if x.negative && x.resp.len == 3 {
+				s.forget(routine_refusal_forgets(x.resp[2]))
 			}
 		}
 		else {}

@@ -676,8 +676,12 @@ fn (db &Db) routine(svc flatxml.Node, params []flatxml.Node, states map[string]S
 	// another leave the answer bytes of no fixed size
 	mut answers := []Record{}
 	mut seen := map[string]bool{}
+	mut dangling := []string{}
 	for rref in kids(svc.child('POS-RESPONSE-REFS'), 'POS-RESPONSE-REF') {
-		resp := db.ref(rref) or { continue }
+		resp := db.ref(rref) or {
+			dangling << rref.attr('ID-REF')
+			continue
+		}
 		if seen[node_key(resp)] {
 			continue
 		}
@@ -685,7 +689,9 @@ fn (db &Db) routine(svc flatxml.Node, params []flatxml.Node, states map[string]S
 		answers << db.record(kids(resp.child('PARAMS'), 'PARAM'), what, 'its answer', mut r)
 	}
 	mut answer := Record{}
-	if answers.len == 0 {
+	if dangling.len > 0 {
+		r.notes << '${what}: its POS-RESPONSE ${dangling.join(', ')} resolves to nothing, so its answer is not known; read as bytes of no fixed size'
+	} else if answers.len == 0 {
 		r.notes << '${what}: no POS-RESPONSE, so its answer is not known; read as bytes of no fixed size'
 	} else if answers.any(it != answers[0]) {
 		r.notes << '${what}: its ${answers.len} POS-RESPONSEs lay the answer out differently; read as bytes of no fixed size'

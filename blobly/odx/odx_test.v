@@ -729,3 +729,12 @@ fn test_routine_answers_laid_out_differently_are_bytes_and_said() {
 	})!
 	assert routine_of(w, 'RequestResults_SelfTest').answer.size == 3
 }
+
+fn test_a_routine_answer_that_resolves_to_nothing_leaves_the_layout_unknown() {
+	v := variant_with('routine_dangling', fn (s string) string {
+		return s.replace('<POS-RESPONSE-REF ID-REF="PR_SelfTest_Results" />', '<POS-RESPONSE-REF ID-REF="PR_SelfTest_Results" />
+              <POS-RESPONSE-REF ID-REF="PR_Nowhere" />')
+	})!
+	assert routine_of(v, 'RequestResults_SelfTest').answer == Record{-1, []}
+	assert v.notes.any(it.contains('routine 0x0203 (RequestResults_SelfTest): its POS-RESPONSE PR_Nowhere resolves to nothing'))
+}

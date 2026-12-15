@@ -2330,14 +2330,15 @@ fn clamp_u32(v u64) u32 {
 	return if v > u64(0xFFFFFFFF) { u32(0xFFFFFFFF) } else { u32(v) }
 }
 
-// hex_id_is_clean reports whether every character after the 0x prefix is a hex digit.
+// hex_id_is_clean reports whether every character after the 0x prefix is a hex digit, or, with no
+// prefix, every character a decimal digit (`12junk` and `12.5` are not 12).
 // parse_id_wide SKIPS anything else, so "0x7G1" quietly became 0x71 — a valid, unintended id.
 pub fn hex_id_is_clean(s string) bool {
 	t := s.trim_space().trim('"')
 	body := if t.starts_with('0x') || t.starts_with('0X') {
 		t[2..]
 	} else {
-		return t.u64() > 0 || t.trim_space() == '0'
+		return t.len > 0 && t.bytes().all(it >= `0` && it <= `9`)
 	}
 	if body.len == 0 {
 		return false
