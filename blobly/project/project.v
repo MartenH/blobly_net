@@ -47,7 +47,7 @@ pub fn version_for(p Project) int {
 	for c in p.channels {
 		for n in c.nodes {
 			if u := n.uds {
-				if u.routines.len > 0 {
+				if u.routines.len > 0 || u.keeps('routines') {
 					return 20
 				}
 			}
@@ -140,7 +140,7 @@ pub fn version_for(p Project) int {
 				return 13
 			}
 			if u := n.uds {
-				if u.io.len > 0 || u.memory.len > 0 {
+				if u.io.len > 0 || u.memory.len > 0 || u.keeps('io') || u.keeps('memory') {
 					return 13
 				}
 			}
@@ -2044,17 +2044,24 @@ fn parse_gencfg(s yaml.Any, dflt_typ string) GenCfg {
 }
 
 // answer_bytes reads a YAML string of whole hex bytes, separated by spaces, tabs, colons or dashes
-// or not at all ("01 00 2A", "01:00:2A", "01002A", "" for none); none for anything else — an odd
-// digit, another character, or a value YAML read as something other than a string.
+// or not at all ("01 00 2A", "01:00:2A", "01002A", "" for none), white space at either end (a block
+// scalar's newline) left out; none for anything else — an odd digit, another character, or a value
+// YAML read as something other than a string.
 fn answer_bytes(v yaml.Any) ?[]u8 {
 	if v !is string {
 		return none
 	}
-	t := v.str().bytes().filter(it !in [u8(` `), `\t`, `:`, `-`]).bytestr()
+	t := v.str().trim_space().bytes().filter(it !in [u8(` `), `\t`, `:`, `-`]).bytestr()
 	if t.len % 2 != 0 || !t.bytes().all(it.is_hex_digit()) {
 		return none
 	}
 	return parse_hex_bytes(t)
+}
+
+// keeps: whether a Save writes the uds: block's list `key` back as it was written, for a value or an
+// entry that could not be read — which needs the schema version the list does
+fn (u UdsCfg) keeps(key string) bool {
+	return key in u.bad_lists || key in u.bad_entries
 }
 
 // uds_entries: the entries of a uds: block's list `key`, none where it is not a list, said in
