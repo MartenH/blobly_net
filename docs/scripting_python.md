@@ -623,7 +623,9 @@ with blobly.Project("projects/lin-demo.blobnet") as net:
   hears it. `id` and `ext` are `expect`'s (`None`: the newer of either kind); on a channel `id`
   may be a `Message`. The frame's `t_ms` says how old it is; its `e2e` is `None`. A remote frame
   (`rtr`) is not kept, since it carries no data. The frames are forgotten when the handle closes
-  (`close()`, a stop). See [The value now](#the-value-now).
+  (`close()`, a stop). Should the engine's reader not have taken what the wire held queued within
+  a second (a starved machine, a wire faster than the reader), `latest` raises `blobly.Timeout`
+  rather than answer with an older frame or `None`. See [The value now](#the-value-now).
 
 ```python
 import blobly
@@ -769,9 +771,11 @@ asks for the newest frame, not the next one:
   `time.sleep` or its own code: the engine's reader keeps them whatever the channel's own queue
   does meanwhile (bounded: 4096 records on a shared wire, where a loaded bus loses the oldest).
   `latest` first waits for that reader to take what its handle holds queued — at most 2 ms on a
-  quiet wire, a 15.6 ms timer tick on Windows — so a frame that arrived before the call is in the answer. The reader opens with the
-  channel's handle and ends with it; where the engine cannot open it, a `RuntimeWarning` says so
-  and `latest` answers from what the channel reads, reading what is queued first.
+  quiet wire, a 15.6 ms timer tick on Windows — so a frame that arrived before the call is in the
+  answer — asked again while the reader is behind, and `blobly.Timeout` when it has not caught up
+  within a second, so an answer is never older than the call without saying so. The reader opens
+  with the channel's handle and ends with it; where the engine cannot open it, a `RuntimeWarning`
+  says so and `latest` answers from what the channel reads, reading what is queued first.
 
 ```python
 import blobly
@@ -2091,7 +2095,7 @@ blobly_interfaces =
 
 | fixture | what |
 |---|---|
-| `project` | The started `blobly.Project`. Its run is the test module's: started at the module's first test that asks for it and stopped after the module's last test, so a module may also bring up a project of its own; with `blobly_run = session` it is the session's (below). Each test's setup reads away what the CAN channels' handles hold queued, opening a handle that is not open, and lets go of the channels' UDS clients: the test hears every frame that arrives from then on, one that comes before its first `expect` included, and nothing an earlier test left queued (nor its newest frames: `latest` and `value` answer from what arrives during the test), while the channel stays on the bus. After each test, the handlers it registered are dropped and the faults it armed cleared. A test that stopped the run finds it started again in the next one. After each start the fixture waits until the run's loops have opened their buses (`wait_ready`), so a test's first request does not go out before a simulated node listens; a loop that failed is left to the test that uses its row, as a row that does not open is (`blobly_channels`). |
+| `project` | The started `blobly.Project`. Its run is the test module's: started at the module's first test that asks for it and stopped after the module's last test, so a module may also bring up a project of its own; with `blobly_run = session` it is the session's (below). Each test's setup reads away what the CAN channels' handles hold queued, opening a handle that is not open, and lets go of the channels' UDS clients: the test hears every frame that arrives from then on, one that comes before its first `expect` included, and nothing an earlier test left queued (nor its newest frames: `latest` and `value` answer from what arrives during the test; where the engine's newest-frame reader stays behind, the handle is replaced as one that will not read is), while the channel stays on the bus. After each test, the handlers it registered are dropped and the faults it armed cleared. A test that stopped the run finds it started again in the next one. After each start the fixture waits until the run's loops have opened their buses (`wait_ready`), so a test's first request does not go out before a simulated node listens; a loop that failed is left to the test that uses its row, as a row that does not open is (`blobly_channels`). |
 | `can1`, `can2`, ... | One per enabled channel of the project, named after it: the started project's `Channel` of that name. |
 | `diag` | A `UdsClient`, closed after the test: on the project's first enabled CAN channel at the default ids (0x7E0 out, 0x7E8 back), else its first DoIP one, or on the channel a test names with `@pytest.mark.parametrize("diag", ["DoIP1"], indirect=True)` ([DoIP](#11-doip)). A name no channel has is a node of the system model, and the fixture a `NodeClient` on it (`["zone_a"]`, [Nodes and their DIDs](#nodes-and-their-dids)). Other ids are `can2.uds(tx, rx)` in the test. |
 
@@ -2237,7 +2241,7 @@ with blobly.Project("projects/sim-demo.blobnet") as net:
 | `blobly.FaultRefused` | A `Refused` (code -1): the engine refused a fault that could not take effect, and armed nothing (see [Fault injection and E2E](#9-fault-injection-and-e2e)). |
 | `blobly.SignalRefused` | A `Refused` (code -1): the engine refused a signal value that could not reach the wire, and set nothing (see [A signal of a simulated message](#a-signal-of-a-simulated-message)). |
 | `blobly.GeneratorRefused` | A `Refused` (code -1): the engine refused a generator call that could not take effect (see [Generators](#generators)). |
-| `blobly.Timeout` | Nothing came within the wait: an `expect` or `expect_signal` saw no match (the message says what was expected and what came instead), a UDS request or a SOME/IP call nothing answered, a raw ISO-TP send whose receiver sent no Flow Control. A `BloblyError`, code -5. |
+| `blobly.Timeout` | Nothing came within the wait: an `expect` or `expect_signal` saw no match (the message says what was expected and what came instead), a UDS request or a SOME/IP call nothing answered, a raw ISO-TP send whose receiver sent no Flow Control, a `latest` or `value` whose engine reader had not taken what was queued within a second. A `BloblyError`, code -5. |
 | `blobly.FlashFailed` | A flash's own verdict: the bootloader's answers say the flash did not happen (see [Flashing](#13-flashing)). A `BloblyError`, code -11. |
 | `blobly.E2eError` | An `expect` or `expect_signal` with `e2e=True` read a frame of its message that failed its E2E check, or whose message has no E2E (`e.status` `None`): see [E2E on what a script reads and sends](#e2e-on-what-a-script-reads-and-sends). A `BloblyError`, code -12. |
 | `ValueError` | An argument no CAN frame or wait can have: an id that is not an integer of at most 29 bits, more than 64 bytes of data, a NUL in a path or signal name, a timeout past 2^31 - 1 ms, a timer period that is not a number of at least 1 ms, a `run()` duration that is not a finite number, zero or more. A fault's `ms` that is not more than 0 (or past 2^31 - 1), a fault's `Message` of another channel or of a name its channel shares. An `on_message` id past the width its `ext` names (29 bits when `None`). What Profile 1 or Profile 5 cannot be, in `blobly.e2e`, with the engine's reason. A SOME/IP header field past its width, a nonzero `return_code` or a payload past one datagram on a message sent, a call's timeout under 1 ms. A flash's `base` past 32 bits, a NUL in its `seed_file`, an image past 2 GiB. |
@@ -2262,7 +2266,7 @@ A UDS call's failures are subclasses, each with a code of its own: see
 |---|---|---|
 | -1 | `blobly.Refused` | refused (every `BloblyError` with code -1 is one) |
 | -4 | `blobly.NegativeResponse` | the ECU answered with a negative response |
-| -5 | `blobly.Timeout` | nothing came within the wait: no UDS answer, or no match for an expectation |
+| -5 | `blobly.Timeout` | nothing came within the wait: no UDS answer, no match for an expectation, or a `latest` the engine could not answer as of the call |
 | -6 | `blobly.PendingExpired` | responsePending (0x78), then nothing within the ECU's P2* |
 | -7 | `blobly.UndecodableAnswer` | an answer arrived that cannot be read as one |
 | -8 | `blobly.CarrierFailed` | the carrier failed under the request |
@@ -2599,8 +2603,8 @@ after `start()`.
 | `ch.send_cyclic(id, data=b"", period_ms=100, *, ext=False, fd=False, brs=False, format=None)` | Sends the frame every `period_ms` in the background, the first at once: a `CyclicSender` ([Sending in the background](#sending-in-the-background)). |
 | `ch.recv(timeout_ms=1000)` | The next frame another node sent, or `None` after `timeout_ms` (rounded down to whole ms; `0` only looks; `None` waits for ever). Ctrl-C ends the wait within 100 ms. |
 | `ch.look()` | `(frame or None, spent)`: one look at what is queued, without waiting. |
-| `ch.latest(id, *, ext=None)` | The newest frame on the wire with this id and kind (an int and `ext`, or a `Message`) since the handle opened, or `None` before the first: kept by the engine's reader, so current at the call while nothing reads the channel, and reading nothing off it. What the channel sends is not kept. Forgotten when the handle closes. |
-| `ch.value(message, signal)` | `signal`'s decoded value in `ch.latest(message)`, or `None` before the first frame or where it does not carry the signal ([The value now](#the-value-now)). |
+| `ch.latest(id, *, ext=None)` | The newest frame on the wire with this id and kind (an int and `ext`, or a `Message`) since the handle opened, or `None` before the first: kept by the engine's reader, so current at the call while nothing reads the channel, and reading nothing off it. What the channel sends is not kept. Forgotten when the handle closes. `Timeout` when the engine's reader had not caught up within a second. |
+| `ch.value(message, signal)` | `signal`'s decoded value in `ch.latest(message)`, or `None` before the first frame or where it does not carry the signal ([The value now](#the-value-now)); `Timeout` as `latest`. |
 | `ch.expect(id, timeout_ms=1000, *, ext=None, e2e=False)` | The first frame another node sends with this id and kind (an int and `ext`, or a `Message`), within one deadline; `Timeout` otherwise. With `e2e=True` it must pass its E2E check, else `E2eError`. Frames read meanwhile are consumed. |
 | `ch.expect_signal(message, signal, want, timeout_ms=1000, *, e2e=False)` | `(frame, value)`: the first frame of `message` whose `signal` matches `want` (a predicate, or a value compared with `==`), within one deadline; `Timeout` otherwise. With `e2e=True` every frame of `message` read must pass its E2E check, else `E2eError`. Frames read meanwhile are consumed. |
 | `ch.health()` | The controller's ladder now: `"ok"`, `"error warning"`, `"ERROR-PASSIVE"`, `"BUS-OFF"`, or `""`. |

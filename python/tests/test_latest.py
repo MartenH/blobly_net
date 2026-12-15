@@ -271,3 +271,57 @@ class TestOnSimDemo:
         f = can1.latest(pt)
         assert f is not None and blobly.now_ms() - f.t_ms < 150, "Powertrain comes every 100 ms"
         assert can1.recv(0) is not None, "latest read the frames queued during the sleep off the channel"
+
+
+class TestBehind:
+    """The library's newest-frame reader behind: asked again for SETTLE_MS, then Timeout, never an
+    older answer."""
+
+    class Behind:
+        def __init__(self, behind):
+            self.behind, self.asked = behind, 0
+
+        def answer(self):
+            self.asked += 1
+            return project._lib.BB_ERR_TIMEOUT if self.asked <= self.behind else project._lib.BB_NONE
+
+        def bb_bus_latest(self, h, id, ext, ref):
+            return self.answer()
+
+        def bb_bus_latest_clear(self, h):
+            return self.answer()
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        t = [0]
+
+        def now():  # each look at the clock 60 ms on, as an ask that waited out its bound
+            t[0] += 60
+            return t[0]
+        monkeypatch.setattr(project, "monotonic_ms", now)
+
+    def watched(self, lib):
+        bus = fake_bus()
+        bus._watch = bus._h
+        return bus, mock.patch.object(project._lib, "lib", lambda: lib)
+
+    def test_a_reader_behind_once_is_asked_again(self, clock):
+        lib = self.Behind(1)
+        bus, patched = self.watched(lib)
+        with patched:
+            assert bus.latest(0x123) is None
+        assert lib.asked == 2
+
+    def test_a_reader_that_stays_behind_is_a_timeout_not_an_older_answer(self, clock):
+        lib = self.Behind(10**6)
+        bus, patched = self.watched(lib)
+        with patched, pytest.raises(blobly.Timeout):
+            bus.latest(0x123)
+        assert 1 < lib.asked <= project.SETTLE_MS // 60 + 1
+
+    def test_a_clear_that_stays_behind_forgets_nothing(self, clock):
+        bus, patched = self.watched(self.Behind(10**6))
+        bus._latest = {(0x123, False): blobly.Frame(0x123, b"\x01")}
+        with patched, pytest.raises(blobly.Timeout):
+            bus._forget_latest()
+        assert (0x123, False) in bus._latest

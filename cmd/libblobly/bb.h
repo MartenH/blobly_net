@@ -718,11 +718,17 @@ int bb_bus_close(int h);  /* a send or recv on another thread ends first (a recv
  * bb_bus_latest copies the newest frame of `id` and kind `ext` (-1: the newer of either kind, 0:
  * 11-bit, 1: 29-bit) into *out — its t_ns when it arrived, its e2e BB_E2E_NONE — reading nothing
  * off h, as of the call (what the view's handle holds queued is kept first, waited for at most
- * 100 ms; on a quiet wire 2 ms at most, a 15.6 ms timer tick on Windows); BB_NONE before the first; BB_ERR_STATE on a handle not watched, BB_ERR once the view's
- * handle failed (its reason). bb_bus_latest_clear forgets what the view kept, what its handle held
- * queued at the call included. Both may come from any thread. */
+ * 100 ms; on a quiet wire 2 ms at most, a 15.6 ms timer tick on Windows); BB_NONE before the
+ * first; BB_ERR_STATE on a handle not watched, BB_ERR once the view's handle failed (its reason);
+ * BB_ERR_TIMEOUT when the view's reader had not taken what its handle held queued within those
+ * 100 ms (a loaded machine, or a wire faster than the reader) — nothing copied, since the answer
+ * would be older than the call: ask again. bb_bus_latest_clear forgets what the view kept, what
+ * its handle held queued at the call included (BB_ERR_TIMEOUT likewise, nothing forgotten). Both
+ * may come from any thread. */
 int bb_bus_watch(int h);
-int bb_bus_latest(int h, uint32_t id, int ext, bb_frame *out); /* 0: a frame; BB_NONE: none yet */
+int bb_bus_latest(int h, uint32_t id, int ext, bb_frame *out); /* 0: a frame; BB_NONE: none yet;
+                                                                  BB_ERR_TIMEOUT: not as of the
+                                                                  call */
 int bb_bus_latest_clear(int h);
 
 /* A row's databases: the merge of its `databases:` that the RUN loaded — the one its simulated
