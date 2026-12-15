@@ -13,7 +13,7 @@ import pytest
 
 import blobly
 from blobly import _lib, vector
-from conftest import SIM_DEMO, write
+from conftest import SIM_DEMO, run_python, write
 
 pytestmark = pytest.mark.usefixtures("engine")
 
@@ -70,6 +70,55 @@ def test_a_closed_bus_refuses_and_a_close_from_another_thread_ends_a_wait():
     with pytest.raises(blobly.BloblyError, match="closed"):
         bus.send(0x1, b"")
     bus.close()  # twice is nothing
+
+
+CHURN = textwrap.dedent("""\
+    import os, sys
+    sys.path.insert(0, sys.argv[1])
+    import blobly
+    mode = sys.argv[3]
+
+    def resident():
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+    if mode == "uds":
+        net = blobly.Project(sys.argv[2]).start()
+        net.wait_ready()
+    loud = blobly.open("inproc:CAN1" if mode == "uds" else "inproc:PY_CHURN")
+
+    def one():
+        # a handle closed with a thousand frames queued on it
+        if mode == "uds":
+            diag = net.channels.CAN1.uds()
+            diag.tester_present()
+        else:
+            diag = blobly.open("inproc:PY_CHURN")
+        for i in range(1000):
+            loud.send(0x210, bytes([i & 0xFF]))
+        diag.close()
+
+    for _ in range(20):
+        one()
+    before = resident()
+    for _ in range(200):
+        one()
+    print("grown", resident() - before)
+    if mode == "uds":
+        net.stop()
+    """)
+
+
+# a closed bus or UDS client is the collector's again, with the frames queued on it: kept by what
+# its closures captured, the 200 kept over 40 MB; let go, about 100 KB
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc/self/statm")
+@pytest.mark.parametrize("mode", ["bus", "uds"])
+def test_a_closed_handle_lets_its_queued_frames_go(mode):
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(blobly.__file__)))
+    out = run_python("-c", CHURN, pkg, SIM_DEMO, mode, timeout=60)
+    grown = [int(line.split()[1]) for line in out.stdout.splitlines() if line.startswith("grown")]
+    assert grown, out.stdout + out.stderr
+    assert grown[0] < 16 << 20, f"200 closed handles kept {grown[0] >> 10} KiB"
 
 
 @pytest.mark.parametrize("bad, kind", [("", TypeError), (None, TypeError), ("inproc:A\0B", ValueError)])

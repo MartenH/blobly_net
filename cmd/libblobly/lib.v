@@ -571,10 +571,21 @@ const bb_releasing = i32(C.BB_RELEASING)
 // bounds how long a close waits for a receive on another thread
 const recv_slice_ms = 20
 
+// Halt is what the closures a handle keeps ask: whether its close (`closing`) or a cancel of the
+// call in progress (`cancel`) has begun. Apart from the handle, because V keeps what a closure
+// captures for as long as the process runs: a closure capturing the handle, or a pointer into it,
+// keeps every closed handle and all it holds (an inproc queue backed up to 8192 frames is ~1.5 MB).
+@[heap]
+struct Halt {
+mut:
+	closing i64
+	cancel  i64
+}
+
 // BusHandle is one bus the host opened. The table is keyed by an index that is never reused
-// (`bb_next`), and a closed handle is DELETED from it, so its bus — an inproc queue is 8192
-// frames — is the collector's again; held, 3000 open/close churns peaked at 2.4 GB and 73 s, let
-// go 35 MB and 1.6 s (self-review).
+// (`bb_next`), and a closed handle is DELETED from it and reachable from nothing else (its
+// closures capture its `halt` alone), so its bus — an inproc queue grows to 8192 frames — is the
+// collector's again; held, 3000 open/close churns peaked at 2.4 GB and 73 s, let go 35 MB and 1.6 s.
 // The table is under `bb_mu`, since a handle's thread may be an attached one of its own while the
 // driver thread opens and closes others (bb.h: one thread per handle, and a close from another);
 // the bus is used outside the lock, COUNTED (`users`), and closed only once nobody is inside it: a
@@ -586,13 +597,14 @@ mut:
 	bus &transport.MeteredBus // counts its load (metrics.v)
 	// `bus` as a transport.Bus, for transport.recv_sliced: converted once at open, since the
 	// conversion allocates and a receive is made per frame
-	rd      transport.Bus
-	users   i64 // calls inside `bus` now
-	closing i64 // bb_bus_close has begun: a receive in progress ends at its next slice
-	cancel  i64 // bb_message_cancel: the bb_message_send in progress ends between its frames
-	// asks `closing`, for transport.recv_sliced: built once at open, not per receive
+	rd    transport.Bus
+	users i64 // calls inside `bus` now
+	// `closing`: bb_bus_close has begun, a receive in progress ends at its next slice; `cancel`:
+	// bb_message_cancel, the bb_message_send in progress ends between its frames
+	halt &Halt = &Halt{}
+	// asks `halt.closing`, for transport.recv_sliced: built once at open, not per receive
 	stop fn () bool = unsafe { nil }
-	// asks `closing` and `cancel`, for bb_message_send's BAM: built once at open, not per send
+	// asks `halt`'s both, for bb_message_send's BAM: built once at open, not per send
 	send_stop fn () bool = unsafe { nil }
 	// the row bb_e2e_attach bound its frames' E2E verdicts to (e2e.v)
 	judge E2eJudge
@@ -1024,13 +1036,12 @@ pub fn bb_bus_open(iface &char) i32 {
 		rd:    m
 		iface: name
 	}
-	closing := &hd.closing
-	hd.stop = fn [closing] () bool {
-		return stdatomic.load_i64(closing) != 0
+	halt := hd.halt
+	hd.stop = fn [halt] () bool {
+		return stdatomic.load_i64(&halt.closing) != 0
 	}
-	cancel := &hd.cancel
-	hd.send_stop = fn [closing, cancel] () bool {
-		return stdatomic.load_i64(closing) != 0 || stdatomic.load_i64(cancel) != 0
+	hd.send_stop = fn [halt] () bool {
+		return stdatomic.load_i64(&halt.closing) != 0 || stdatomic.load_i64(&halt.cancel) != 0
 	}
 	bb_mu.lock()
 	h := bb_next
@@ -1145,7 +1156,7 @@ pub fn bb_bus_recv(h i32, timeout_ms i32, out &C.bb_frame) i32 {
 	defer {
 		hd.leave()
 	}
-	if stdatomic.load_i64(&hd.closing) != 0 {
+	if stdatomic.load_i64(&hd.halt.closing) != 0 {
 		return fail(bb_err_handle, 'recv: the handle was closed')
 	}
 	fr := transport.recv_sliced(mut hd.rd, int(timeout_ms), recv_slice_ms, hd.stop) or {
@@ -1239,7 +1250,7 @@ pub fn bb_bus_close(h i32) i32 {
 	}
 	bb_handles.delete(int(h))
 	bb_mu.unlock()
-	stdatomic.store_i64(&hd.closing, 1)
+	stdatomic.store_i64(&hd.halt.closing, 1)
 	for stdatomic.load_i64(&hd.users) > 0 {
 		time.sleep(time.millisecond)
 	}
