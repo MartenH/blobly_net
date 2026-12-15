@@ -1440,7 +1440,8 @@ fn parse_channel(c yaml.Any) !Channel {
 	}
 	ch.announce_to = c.value('announce_to').default_to('').string()
 	ch.group = c.value('group').default_to('').string().trim_space()
-	ch.group_iface = c.value('group_iface').default_to('').string().trim_space()
+	// spaces trimmed and nothing else, so a control character is left for the refusal to see
+	ch.group_iface = c.value('group_iface').default_to('').string().trim(' ')
 	if why := ch.group_iface_refusal() {
 		return error('channel "${ch.name}": ${why}')
 	}

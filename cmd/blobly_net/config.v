@@ -212,7 +212,7 @@ fn (mut app App) commit_cfg() {
 		}
 		if ch.adapter == 'someip' {
 			ch.group = vgui.buf_str(b.group_buf).trim_space()
-			ch.group_iface = vgui.buf_str(b.gif_buf).trim_space()
+			ch.group_iface = vgui.buf_str(b.gif_buf).trim(' ') // a control character left to refuse
 			if why := ch.group_iface_refusal() {
 				app.cfg_invalid << CfgInvalid{
 					idx:  i
