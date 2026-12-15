@@ -182,6 +182,65 @@ channels:
 	assert v.dids[0].text == 'ACME,INC', 'got "${v.dids[0].text}"'
 }
 
+// A DID's bytes are quoted whole hex bytes: YAML makes an unquoted 0100 the number 64, whose text
+// is not the digits written. Anything else is malformed, and an id that is not clean, a DTC code and
+// an IO id alike, and every one of them stays malformed through a Save rather than becoming the
+// value the parser made of it.
+fn test_a_did_value_or_id_that_is_not_clean_stays_malformed_through_a_save() {
+	y := 'project:
+  name: t
+buses:
+  - name: CAN1
+    interface: inproc:CAN1
+    simulation:
+      - name: BCM
+        uds:
+          rx: "0x7E1"
+          tx: "0x7E9"
+          dids:
+            - { id: "0xF195", bytes: "01 00" }
+            - { id: "0xF196", bytes: 0100 }
+            - { id: "0xF197", bytes: 0x0A, text: "kept" }
+            - { id: "0xF198", bytes: "123" }
+            - { id: "0xF199", bytes: "1G" }
+            - { id: "0xF19G", text: "x" }
+            - { id: "0xF19A", bytes: "DE:AD-BE EF", text: "beside" }
+            - { id: "0xF19B", bytes: , text: "VIN" }
+            - "0xF19C"
+            - id: "0xF19D"
+              bytes: >
+                01 02
+          dtcs:
+            - { code: "0x90010Z" }
+          io:
+            - { id: "0x12Z4", size: 1 }
+          routines:
+            - 5
+'
+	p := parse(y) or { panic(err) }
+	u := p.channels[0].nodes[0].uds or { panic('uds not parsed') }
+	hint := '(quoted hex bytes, as "01 00")'
+	assert u.dids[0].bytes == [u8(0x01), 0x00]
+	assert u.dids[1..5].all(it.bytes.len == 0), 'a malformed value read as bytes'
+	assert u.dids[6].bytes == [u8(0xDE), 0xAD, 0xBE, 0xEF], 'the separators the old reader took'
+	assert u.dids[7].bytes.len == 0 && u.dids[7].text == 'VIN', 'an empty bytes: is none'
+	assert u.dids[8].bytes == [u8(0x01), 0x02], 'a block scalar ends in a newline'
+	assert u.malformed == ['dids entry "0xF19C" (not a mapping)', 'did 0xF196 bytes 64 ${hint}',
+		'did 0xF197 bytes 10 ${hint}', 'did 0xF198 bytes 123 ${hint}', 'did 0xF199 bytes 1G ${hint}',
+		'did 0xF19G', 'dtc 0x90010Z', 'io 0x12Z4', 'routines entry 5 (not a mapping)']
+	again := parse(p.to_yaml()) or { panic('saved file cannot be reopened: ${err}') }
+	v := again.channels[0].nodes[0].uds or { panic('uds lost on save') }
+	assert v.malformed == u.malformed, 'a malformed entry is written back as written'
+	assert v.dids[0].bytes == [u8(0x01), 0x00] && v.dids[2].text == 'kept'
+	assert v.dids[6].text == 'beside', 'a text beside bytes is the file\'s'
+	assert v.dids[7].text == 'VIN'
+	// a list written back as it was needs the version the list does
+	assert version_for(p) == 20 && version_for(again) == 20
+	m := parse(y.replace('          routines:\n            - 5\n', '          memory: 5\n').replace('          io:\n            - { id: "0x12Z4", size: 1 }\n',
+		'')) or { panic(err) }
+	assert version_for(m) == 13
+}
+
 // #383: a protect:/verify: entry reads its profile through candb.profile_from_dbc, so `P01` and
 // `PROFILE_01` are Profile 1 here as in a DBC — and the file declares the version Profile 1 needs
 fn test_protect_profile_1_spellings() {
