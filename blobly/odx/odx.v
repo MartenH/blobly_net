@@ -1005,6 +1005,10 @@ fn const_coding_refusal(p flatxml.Node, dct flatxml.Node, bits int) ?string {
 	if base != 'A_UINT32' {
 		return 'as ${if base == '' { 'no BASE-DATA-TYPE' } else { base }}'
 	}
+	enc := dct.attr('BASE-TYPE-ENCODING')
+	if enc != '' && enc != 'NONE' {
+		return 'in ${enc}'
+	}
 	if bits > 8 && !dct.attr_bool('IS-HIGHLOW-BYTE-ORDER', true) {
 		return 'low byte first'
 	}

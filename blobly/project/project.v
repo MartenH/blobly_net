@@ -374,6 +374,9 @@ pub mut:
 	tx_dl u32
 	// routine controls it answers through 0x31 (v20)
 	routines []RoutineCfg
+	// a list key (dids, dtcs, io, memory, routines) written as something else, as written, so a
+	// Save keeps it malformed rather than dropping it
+	bad_lists map[string]string
 }
 
 // RoutineCfg is one routine a simulated ECU answers (0x31): the record after `71 <control> <id>`
@@ -1756,7 +1759,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			tx_dl:     clamp_i64_u32(u.value('tx_dl').default_to(i64(0)).i64())
 		}
 		if ds := u.value_opt('dids') {
-			for d in uds_entries(ds, 'dids', mut ucfg.malformed) {
+			for d in uds_entries(ds, 'dids', mut ucfg) {
 				mut dc := DidCfg{
 					id:   clamp_u32(parse_id_wide(d.value('id').str()))
 					text: d.value('text').default_to('').string()
@@ -1771,7 +1774,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if ts := u.value_opt('dtcs') {
-			for t in uds_entries(ts, 'dtcs', mut ucfg.malformed) {
+			for t in uds_entries(ts, 'dtcs', mut ucfg) {
 				if !hex_id_is_clean(t.value('code').str()) {
 					ucfg.malformed << 'dtc ${t.value('code').str()}'
 				}
@@ -1782,7 +1785,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if xs := u.value_opt('io') {
-			for x in uds_entries(xs, 'io', mut ucfg.malformed) {
+			for x in uds_entries(xs, 'io', mut ucfg) {
 				if !hex_id_is_clean(x.value('id').str()) {
 					ucfg.malformed << 'io ${x.value('id').str()}'
 				}
@@ -1793,7 +1796,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if ms := u.value_opt('memory') {
-			for m in uds_entries(ms, 'memory', mut ucfg.malformed) {
+			for m in uds_entries(ms, 'memory', mut ucfg) {
 				text := m.value('address').str()
 				address := parse_id_exact(text) or {
 					ucfg.malformed << 'memory ${text}'
@@ -1810,7 +1813,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if rs := u.value_opt('routines') {
-			for x in uds_entries(rs, 'routines', mut ucfg.malformed) {
+			for x in uds_entries(rs, 'routines', mut ucfg) {
 				id_text := x.value('id').str()
 				mut rc := RoutineCfg{
 					id: clamp_u32(parse_id_wide(id_text))
@@ -2029,13 +2032,15 @@ fn answer_bytes(v yaml.Any) ?[]u8 {
 // a list or map in flow form — so a Save keeps a value that was not a string from reading back as
 // one.
 // uds_entries: the entries of a uds: block's list `key`, none where it is not a list, said in
-// `malformed` (a mapping's values read as entries would carry keys nothing checks)
-fn uds_entries(v yaml.Any, key string, mut malformed []string) []yaml.Any {
+// `malformed` and kept as written (a mapping's values read as entries would carry keys nothing
+// checks)
+fn uds_entries(v yaml.Any, key string, mut u UdsCfg) []yaml.Any {
 	if v is []yaml.Any {
 		return v
 	}
 	if v !is yaml.Null {
-		malformed << '${key} (not a list)'
+		u.malformed << '${key} (not a list)'
+		u.bad_lists[key] = yaml_as_written(v)
 	}
 	return []
 }

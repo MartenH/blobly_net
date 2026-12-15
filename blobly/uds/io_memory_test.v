@@ -274,4 +274,5 @@ fn test_a_declared_routine_control_answers_its_record() {
 	assert d.handle([u8(0x31), 0x01, 0x02, 0x03]) == [u8(0x71), 0x01, 0x02, 0x03, 0x07]
 	// addressed functionally, ignored: an action on one ECU
 	assert d.handle_functional([u8(0x31), 0x01, 0x02, 0x03]) == []u8{}
+	assert s.handle_functional([u8(0x31), 0x01, 0x02, 0x03]) == []u8{} // a project-only server too
 }

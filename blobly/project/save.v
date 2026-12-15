@@ -256,6 +256,11 @@ pub fn (p Project) to_yaml() string {
 							b.writeln('            - { ${kv.join(', ')} }')
 						}
 					}
+					for key in ['dids', 'dtcs', 'io', 'memory', 'routines'] {
+						if text := u.bad_lists[key] {
+							b.writeln('          ${key}: ${text}')
+						}
+					}
 				}
 				// Protection MUST be written back. A field the parser reads and the writer drops
 				// is worse than one that was never supported: the project loads protected, saves

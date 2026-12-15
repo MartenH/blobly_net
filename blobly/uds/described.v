@@ -307,11 +307,13 @@ pub fn physical_only(req []u8) bool {
 	return req.len > 0 && req[0] in [u8(0x27), 0x29, 0x2F, 0x31]
 }
 
-// handle_functional answers a request that arrived on the functional address: a described server
-// ignores one that is physical only, which still keeps its session alive.
+// handle_functional answers a request that arrived on the functional address: a server ignores
+// one that is physical only, which still keeps a described server's session alive.
 pub fn (mut s Server) handle_functional(req []u8) []u8 {
-	if s.described && physical_only(req) {
-		s.received(s.now_ms()) // ignored, but it is a request: S3 first, then the stamp
+	if physical_only(req) {
+		if s.described {
+			s.received(s.now_ms()) // ignored, but it is a request: S3 first, then the stamp
+		}
 		return []u8{}
 	}
 	return s.handle(req)

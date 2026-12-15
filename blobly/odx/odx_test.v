@@ -739,6 +739,15 @@ fn test_a_routine_control_or_identifier_that_is_none_is_refused_never_zero() {
 	})!
 	assert !z.routines.any(it.name == 'Start_CheckDependencies')
 	assert z.notes.any(it.contains('Start_CheckDependencies: the constant at byte 2 is coded as A_BYTEFIELD; not read'))
+	// binary-coded decimal: other bytes than the value's
+	b := variant_with('routine_bcd', fn (s string) string {
+		return s.replace('<CODED-VALUE>65281</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">',
+			'<CODED-VALUE>65281</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32" BASE-TYPE-ENCODING="BCD-P">')
+	})!
+	assert !b.routines.any(it.name == 'Start_CheckDependencies')
+	assert b.notes.any(it.contains('Start_CheckDependencies: the constant at byte 2 is coded in BCD-P; not read'))
 }
 
 fn test_routine_answers_laid_out_differently_are_bytes_and_said() {

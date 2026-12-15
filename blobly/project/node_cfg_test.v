@@ -437,6 +437,10 @@ buses:
 	u := p.channels[0].nodes[0].uds or { panic('uds lost') }
 	assert u.routines.len == 0 && u.dids.len == 0 && u.memory.len == 0
 	assert u.malformed == ['dids (not a list)', 'routines (not a list)']
+	// and stays so through a Save
+	again := parse(p.to_yaml()) or { panic(err) }
+	v := again.channels[0].nodes[0].uds or { panic('uds lost on save') }
+	assert v.malformed == u.malformed && v.bad_lists == u.bad_lists
 }
 
 fn test_routines_round_trip() {
