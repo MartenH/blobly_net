@@ -13,6 +13,7 @@ import net
 
 fn C.ct_netif_list(buf &char, cap i32) i32
 fn C.ct_netif_join(fd i64, v6 i32, group voidptr, len i32, ifindex u32) i32
+fn C.ct_netif_bind_own(addr voidptr, len i32, v6 i32, group_v6 i32, target i32) i32
 fn C.ct_netif_strerror(code i32, buf &char, cap i32)
 
 // NetIface is one address of one interface: its index for an IPv4 and for an IPv6 join (the same
@@ -204,9 +205,55 @@ fn ip6_text(s string) ?string {
 	return addrs[0].str()
 }
 
-// join_group_on joins `group` on the socket `c`, on the interface `spec` names (join_index). An
-// IPv6 group may be bracketed; one with a `%zone` is refused, since the interface is `spec`'s.
-pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
+// listen_udp_own is listen_udp_shared for a socket that joins a group (of the family `group_v6`
+// says) on one interface (join_group_on): on Linux bound with the kernel's multicast-all off
+// (netif_shim.h's ct_netif_bind_own), so it hears a group only where it joined it, not even
+// before the join; elsewhere a socket hears only its own joins already. vlib binds inside its
+// private constructor, so the connection is made on an ephemeral port of the same family and the
+// socket bound here put in its descriptor's place, as udpshared_macos.v does.
+fn listen_udp_own(laddr string, group_v6 bool) !&net.UdpConn {
+	$if linux {
+		addrs := net.resolve_addrs_fuzzy(laddr, .udp)!
+		if addrs.len == 0 {
+			return error('udp: ${laddr} resolves to no address')
+		}
+		addr := addrs[0] // net.listen_udp binds the first too
+		v6 := addr.family() == .ip6
+		mut c := net.listen_udp(if v6 { '[::]:0' } else { '0.0.0.0:0' })!
+		r := C.ct_netif_bind_own(voidptr(&addr), i32(addr.len()), i32(if v6 { 1 } else { 0 }),
+			i32(if group_v6 { 1 } else { 0 }), i32(c.sock.handle))
+		if r < 0 {
+			c.close() or {}
+			return error('udp: listen ${laddr}: ${netif_error(r)}')
+		}
+		return c
+	} $else {
+		return listen_udp_shared(laddr)
+	}
+}
+
+// named_join_refusal: why `group` (a multicast literal, unbracketed) cannot be narrowed to one
+// interface — the all-hosts and all-nodes groups, which every host is a member of on every
+// interface, so a socket hears them wherever they arrive (Darwin delivers 224.0.0.1 past its
+// per-socket filter).
+fn named_join_refusal(group string) ?string {
+	all := if group.contains(':') {
+		ip6_text(group) or { return none } in [ip6_text('ff01::1') or { '' }, ip6_text('ff02::1') or {
+			''
+		}]
+	} else {
+		group == '224.0.0.1'
+	}
+	if all {
+		return '${group} is a group every host is in on every interface, so it cannot be joined on one alone'
+	}
+	return none
+}
+
+// join_group_on joins `group` on the socket `c`, on the interface `spec` names (join_index); `c`
+// comes from listen_udp_own, so that interface's group is all it hears. An IPv6 group may be
+// bracketed; one with a `%zone` is refused, since the interface is `spec`'s.
+fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
 	group := if group_in.starts_with('[') && group_in.ends_with(']') {
 		group_in[1..group_in.len - 1]
 	} else {
@@ -221,6 +268,9 @@ pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
 	}
 	if !is_multicast_addr(group) {
 		return error('${group_in} is not a multicast address')
+	}
+	if why := named_join_refusal(group) {
+		return error(why)
 	}
 	idx := join_index(local_netifaces()!, spec, v6)!
 	at := if v6 { '[${group}]:0' } else { '${group}:0' }

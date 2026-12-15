@@ -315,7 +315,7 @@ fn test_a_group_joined_on_loopback_hears_what_loopback_carries() ! {
 }
 
 // what a socket queued from another interface before its join is not read as the group's
-fn test_what_was_queued_before_a_named_join_is_dropped() ! {
+fn test_a_socket_for_a_named_join_hears_no_group_before_it_joins() ! {
 	$if !linux {
 		return
 	}
@@ -324,7 +324,7 @@ fn test_what_was_queued_before_a_named_join_is_dropped() ! {
 		return
 	}
 	group := loop_group(17)
-	mut c := listen_udp_shared('0.0.0.0:0')!
+	mut c := listen_udp_own('0.0.0.0:0', false)!
 	defer {
 		c.close() or {}
 	}
@@ -333,16 +333,38 @@ fn test_what_was_queued_before_a_named_join_is_dropped() ! {
 	defer {
 		lo.close() or {}
 	}
-	// not yet filtered: the host is a member on loopback, so this queues on `c` too
+	// the host is a member on loopback, so a socket with the kernel's multicast-all on queues this
 	send_to_group(group, port, 'early'.bytes())!
 	udp_read(mut lo, 1000) or {
 		assert false, 'nothing heard on ${group}:${port} joined on lo'
 		return
 	}
+	if d := udp_read(mut c, 300) {
+		assert false, 'a socket that joined nothing read the loopback group: ${d.data}'
+	}
 	join_group_on(mut c, group, other[0].name)!
 	if d := udp_read(mut c, 300) {
-		assert false, 'a group joined on ${other[0].name} read what loopback queued: ${d.data}'
+		assert false, 'a group joined on ${other[0].name} read what loopback carried: ${d.data}'
 	}
+}
+
+// the all-hosts and all-nodes groups are every host's on every interface: no interface narrows them
+fn test_a_group_every_host_is_in_is_refused_on_a_named_interface() {
+	for g in ['224.0.0.1', 'ff02::1', 'FF02:0:0:0:0:0:0:1', 'ff01::1'] {
+		why := named_join_refusal(g) or {
+			assert false, '${g} was not refused'
+			continue
+		}
+		assert why.contains('every host is in on every interface'), why
+	}
+	for g in ['224.0.0.2', '239.1.2.3', 'ff02::2', 'ff12::1'] {
+		assert named_join_refusal(g) == none, g
+	}
+	udp_bind('0.0.0.0:0', '224.0.0.1', 'lo') or {
+		assert err.msg().contains('every host is in on every interface'), err.msg()
+		return
+	}
+	assert false, 'a named join of 224.0.0.1 was taken'
 }
 
 // an IPv6 group is joined on an interface by name (its index) as an IPv4 one is

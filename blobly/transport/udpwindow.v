@@ -34,7 +34,13 @@ pub fn udp_bind(addr string, group string, iface string) !&net.UdpConn {
 	if iface != '' && group == '' {
 		return error('an interface to join a group on (${iface}) needs a multicast group to join')
 	}
-	mut c := listen_udp_shared(addr) or { return error('cannot listen on ${addr}: ${err}') }
+	mut c := if iface != '' {
+		listen_udp_own(addr, group.contains(':')) or {
+			return error('cannot listen on ${addr}: ${err}')
+		}
+	} else {
+		listen_udp_shared(addr) or { return error('cannot listen on ${addr}: ${err}') }
+	}
 	if group != '' {
 		if iface != '' {
 			join_group_on(mut c, group, iface) or {
