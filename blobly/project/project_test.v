@@ -1718,6 +1718,17 @@ fn test_someip_group_interface() {
 			group_iface: ''
 		}]
 	}) < 19
+	// on another kind of row it would be ignored and dropped on Save; with a NUL, read cut short
+	for row, why in {
+		'adapter: doip\n    address: "127.0.0.1:13400"\n    group_iface: eth1': 'a DoIP row joins none'
+		'adapter: someip\n    group: 239.1.2.3\n    group_iface: "lo\\u0000x"':   'holds a NUL byte'
+	} {
+		if _ := parse('project:\n  name: s\nchannels:\n  - name: R\n    ${row}\n') {
+			assert false, row
+		} else {
+			assert err.msg().contains(why), err.msg()
+		}
+	}
 	parse('project:\n  name: s\nchannels:\n  - name: ETH1\n    adapter: someip\n    group_iface: eth1\n') or {
 		assert err.msg().contains('joins no group'), err.msg()
 		return

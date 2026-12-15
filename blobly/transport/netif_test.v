@@ -59,6 +59,7 @@ fn test_an_interface_is_found_by_name_or_by_an_address_it_holds() {
 	assert join_index(f, 'fe80::1e36:cc8d:9811:d04d%eth1', true)! == 2
 	assert join_index(f, 'Ethernet 2', false)! == 7
 	assert join_index(f, '{4D36E972-E325-11CE-BFC1-08002BE10318}', false)! == 7
+	assert join_index(f, '{4d36e972-e325-11ce-bfc1-08002be10318}', false)! == 7, 'a GUID in any case'
 	assert join_index(f, 'wg0', true)! == 9, 'an interface with no address is joined by name'
 }
 

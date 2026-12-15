@@ -670,10 +670,21 @@ fn iface_scheme_is(iface string, scheme string) bool {
 	return t == scheme || t.starts_with('${scheme}:')
 }
 
-// group_iface_refusal is why a SOME/IP row's `group_iface` cannot stand: it names where a group
-// is joined, and the row joins none. The file's reader and the GUI's editor refuse by it.
+// group_iface_refusal is why a row's `group_iface` cannot stand: it names where a SOME/IP row
+// joins its group, so on another kind of row, or on one that joins no group, it would be ignored
+// and dropped on Save; and one holding a NUL would be read cut short. The file's reader and the
+// GUI's editor refuse by it.
 pub fn (ch Channel) group_iface_refusal() ?string {
-	if ch.group_iface != '' && ch.group == '' && ch.kind() == .someip {
+	if ch.group_iface == '' {
+		return none
+	}
+	if ch.group_iface.contains_u8(0) {
+		return 'group_iface holds a NUL byte'
+	}
+	if ch.kind() != .someip {
+		return 'group_iface ${ch.group_iface} names where a SOME/IP row joins its multicast group; a ${ch.kind().name()} row joins none'
+	}
+	if ch.group == '' {
 		return 'group_iface ${ch.group_iface} names where a multicast group is joined, but the row joins no group'
 	}
 	return none

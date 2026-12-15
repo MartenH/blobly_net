@@ -83,7 +83,7 @@ pub fn join_index(ifaces []NetIface, spec string, v6 bool) !u32 {
 	}
 	mut hit := []NetIface{}
 	for f in ifaces {
-		if f.name == spec || (f.alias != '' && f.alias == spec) || addr_names(ifaces, f, spec) {
+		if f.name == spec || alias_names(f, spec) || addr_names(ifaces, f, spec) {
 			mut same := false
 			for i, h in hit {
 				if h.name == f.name || (h.index4 != 0 && h.index4 == f.index4)
@@ -120,6 +120,11 @@ pub fn join_index(ifaces []NetIface, spec string, v6 bool) !u32 {
 		return error('interface "${hit[0].name}" has no ${fam} on this host')
 	}
 	return idx
+}
+
+// alias_names is whether `spec` is the interface's alias, Windows' adapter GUID, in any case.
+fn alias_names(f NetIface, spec string) bool {
+	return f.alias != '' && f.alias.to_lower() == spec.to_lower()
 }
 
 // addr_names is whether the address of the interface record `f` (as getnameinfo spells it) is
@@ -164,7 +169,7 @@ fn scope_index(ifaces []NetIface, zone string) ?u32 {
 		return u32(zone.u64())
 	}
 	for f in ifaces {
-		if f.name == zone || (f.alias != '' && f.alias == zone) {
+		if f.name == zone || alias_names(f, zone) {
 			return f.index6
 		}
 	}
