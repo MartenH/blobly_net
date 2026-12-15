@@ -9,6 +9,7 @@
 // (`out_of_order`), and a replay then loads the file whole (replay.stream_differs).
 module canlog
 
+import hash.fnv1a
 import os
 
 // lookahead_s is how far behind the latest time read a row is held before it is handed out:
@@ -26,6 +27,9 @@ pub const max_line = 1 << 16
 
 const read_chunk = 1 << 20
 
+// ident_span is how many bytes at each end of what a stream reads go into its `ident`.
+const ident_span = u64(1) << 16
+
 // Held is a row waiting in the heap, with its line's position for the loader's tie-break.
 struct Held {
 	row Row
@@ -37,8 +41,12 @@ struct Held {
 @[heap]
 pub struct LineStream {
 pub:
-	size u64 // the bytes it reads: the handle's size when opened, or the `upto` it was given
+	size  u64 // the bytes it reads: the handle's size when opened, or the `upto` it was given
+	ident u64 // those bytes' identity (ident_of): a file grown by appending keeps it, one replaced does not
 pub mut:
+	// asked at every chunk read; true ends the stream with `stopped`, so a reader given up is not
+	// left scanning lines that hold no row
+	stop           fn () bool = unsafe { nil }
 	err            string // the read that failed; the stream ends there
 	out_of_order   int    // rows handed out after a later one, or whose time is not a number
 	forced         int    // rows handed out because the heap was full, not because time had passed
@@ -98,11 +106,46 @@ fn open_line_stream_with(path string, chunk int, cap int, upto u64) !&LineStream
 		f.close()
 		return error('${path} is ${sz} bytes, shorter than the ${upto} it had when opened')
 	}
+	size := if upto == whole_file { u64(sz) } else { upto }
+	ident := ident_of(mut f, size) or {
+		f.close()
+		return err
+	}
+	f.seek(0, .start) or {
+		f.close()
+		return err
+	}
 	return &LineStream{
-		size: if upto == whole_file { u64(sz) } else { upto }
-		cap:  cap
-		f:    f
-		buf:  []u8{len: chunk}
+		size:  size
+		ident: ident
+		cap:   cap
+		f:     f
+		buf:   []u8{len: chunk}
+	}
+}
+
+// ident_of is the identity of the first `size` bytes of `f`: a 64-bit FNV-1a hash of their first
+// and last ident_span bytes, which appending to the file keeps and a file rotated or rewritten in
+// its place does not.
+fn ident_of(mut f os.File, size u64) !u64 {
+	head := if size < ident_span { size } else { ident_span }
+	tail := if size - head < ident_span { size - head } else { ident_span }
+	mut buf := []u8{len: int(head + tail)}
+	read_at(mut f, 0, mut buf, 0, int(head))!
+	read_at(mut f, size - tail, mut buf, int(head), int(tail))!
+	return fnv1a.sum64(buf)
+}
+
+// read_at fills `buf[at..at + n]` with the file's bytes from `pos`.
+fn read_at(mut f os.File, pos u64, mut buf []u8, at int, n int) ! {
+	mut got := 0
+	for got < n {
+		mut dst := unsafe { buf[at + got..at + n] } // the buffer itself, not a copy
+		k := f.read_from(pos + u64(got), mut dst)!
+		if k <= 0 {
+			return error('the file ends before byte ${pos + u64(n)}')
+		}
+		got += k
 	}
 }
 
@@ -136,6 +179,10 @@ pub fn (mut s LineStream) next(mut l Log) ?Row {
 // longer than `max_line` is not read but counted (`long_lines`).
 fn (mut s LineStream) read_row(mut l Log) {
 	for {
+		if s.pos >= s.n && !isnil(s.stop) && s.stop() {
+			s.err = 'stopped'
+			return
+		}
 		if s.pos >= s.n && !s.fill() {
 			s.eof = true
 			if s.long {
@@ -322,6 +369,7 @@ pub mut:
 	counts         []int    // frames per label
 	frames         u64
 	size           u64 // the bytes read: the file's size when the survey opened it
+	ident          u64 // their identity (LineStream.ident)
 	t0             f64 // the earliest and the latest time a row carried
 	end            f64
 	out_of_order   int
@@ -347,15 +395,17 @@ fn (mut n NoSink) row(_ &Log, _ Row) bool {
 // survey_file surveys a candump file.
 pub fn survey_file(path string) !Survey {
 	mut none_ := NoSink{}
-	return survey_file_into(path, mut none_)
+	return survey_file_into(path, mut none_, unsafe { nil })
 }
 
-// survey_file_into surveys a candump file, handing every row to `sink` as it is read.
-pub fn survey_file_into(path string, mut sink RowSink) !Survey {
+// survey_file_into surveys a candump file, handing every row to `sink` as it is read, and given
+// up (`stopped`) once `stop`, asked at every chunk read, answers true; nil asks nothing.
+pub fn survey_file_into(path string, mut sink RowSink, stop fn () bool) !Survey {
 	mut s := open_line_stream(path)!
 	defer {
 		s.close()
 	}
+	s.stop = stop
 	mut sv := Survey{}
 	mut log := Log{}
 	for {
@@ -382,6 +432,7 @@ pub fn survey_file_into(path string, mut sink RowSink) !Survey {
 	}
 	sv.labels = log.labels
 	sv.size = s.size
+	sv.ident = s.ident
 	sv.out_of_order = s.out_of_order
 	sv.forced = s.forced
 	sv.long_lines = s.long_lines

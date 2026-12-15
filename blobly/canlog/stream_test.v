@@ -206,3 +206,63 @@ fn test_a_missing_file_is_an_error() {
 		assert false
 	}
 }
+
+// A stream's identity covers the first and last bytes it reads: appending keeps it, a file
+// rewritten in its place at either end does not.
+fn test_a_streams_identity_survives_appending_and_not_a_rewrite() {
+	mut lines := []string{}
+	for k in 0 .. 5000 {
+		lines << '(${f64(k) * 0.01:.6f}) can0 100#${k % 256:02X}\n'
+	}
+	text := lines.join('')
+	path := stream_tmp('ident', text)
+	defer {
+		os.rm(path) or {}
+	}
+	mut a := open_line_stream(path) or { panic(err) }
+	a.close()
+	os.write_file(path, text + '(99.0) can0 100#FF\n') or { panic(err) }
+	mut b := open_line_stream_upto(path, u64(text.len)) or { panic(err) }
+	b.close()
+	assert b.ident == a.ident
+	for at in [10, text.len - 3] {
+		mut c := text.bytes()
+		c[at] = if c[at] == `0` { `1` } else { `0` }
+		os.write_file(path, c.bytestr() + '(99.0) can0 100#FF\n') or { panic(err) }
+		mut d := open_line_stream_upto(path, u64(text.len)) or { panic(err) }
+		d.close()
+		assert d.ident != a.ident, 'a byte changed at ${at}'
+	}
+}
+
+// A stream asked to stop ends at its next chunk read, not after the lines that hold no row.
+fn test_a_stopped_stream_ends_inside_a_tail_with_no_rows() {
+	text := '(1.0) can0 100#01\n' + 'not a frame\n'.repeat(100_000)
+	path := stream_tmp('stop', text)
+	defer {
+		os.rm(path) or {}
+	}
+	mut s := open_line_stream_with(path, 4096, readahead_rows, whole_file) or { panic(err) }
+	mut asked := 0
+	s.stop = fn [mut asked] () bool {
+		asked++
+		return asked > 2
+	}
+	mut l := Log{}
+	mut n := 0
+	for {
+		s.next(mut l) or { break }
+		n++
+	}
+	s.close()
+	assert s.err == 'stopped'
+	assert s.done < s.size
+	assert n <= 1
+	// asked nothing, the same file reads to its end
+	mut t := open_line_stream_with(path, 4096, readahead_rows, whole_file) or { panic(err) }
+	for {
+		t.next(mut l) or { break }
+	}
+	t.close()
+	assert t.err == '' && t.done == t.size
+}

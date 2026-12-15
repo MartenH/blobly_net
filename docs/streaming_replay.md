@@ -354,10 +354,14 @@ order with one time's rows in file order, is what `replay.load` loads.
   chosen by the identification block (`mf4.is_mdf_file`, which `replay.is_mdf` now asks), and
   refuses a file with any row the reader could not read where the loader reads it
   (`RowReader.unplaced`: out of order, or a line too long). Every pass of a `.log` reads the
-  bytes its survey read (`open_chunker_upto`, `canlog.open_line_stream_upto`) and its
-  modification time is not checked (`RowReader.mtime` 0): candump writes by appending, so a
-  capture still being recorded replays as it was when it was opened, and only a file now shorter
-  than that is refused. An `.mf4` keeps the size-and-mtime check.
+  bytes its survey read (`open_chunker_upto`, `canlog.open_line_stream_upto`), and its
+  modification time is not checked: candump writes by appending, so a capture still being
+  recorded replays as it was when it was opened. What is checked is the identity of those bytes
+  (`LineStream.ident`, a hash of their first and last 64 KiB, compared as `RowReader.ident`), so
+  a file cut short or rotated in its place since is refused; a rewrite that changes only bytes
+  between those two ends is not seen. An `.mf4` keeps the size-and-mtime check. A reader given
+  up (a seek, a close, a stopped open) ends at the stream's next chunk read
+  (`LineStream.stop`), not after a long run of lines that hold no row.
 - **The switch**: `BLOBLY_LOG_STREAM_MB`, a sibling of the MF4 threshold, 64 MiB by default, 0
   streams every `.log`; `replay.threshold_mb` picks the variable by the file's kind.
 - **Measured** (gcc -O2, a synthetic 96 MB log of 2 M frames on four buses, every fourth line

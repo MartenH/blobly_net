@@ -44,8 +44,8 @@ pub:
 	t0_s  f64
 	end_s f64
 	kept  int // rows a pass plays
-	size  u64 // the bytes read and the file's modification time at the census (0 for a candump
-	mtime i64 // file, RowReader.mtime): a pass over a file that no longer matches both is refused
+	size  u64 // the bytes read and the file's identity at the census (RowReader.ident): a pass
+	ident u64 // over a file that no longer matches both is refused
 pub mut:
 	err string // the first read error; a pass ends there
 mut:
@@ -75,8 +75,9 @@ pub fn open_chunker_upto(path string, specs []BusSpec, rows int, stop fn () bool
 	defer {
 		s.close()
 	}
+	s.set_stop(stop)
 	size := s.size()
-	mtime := s.mtime()
+	ident := s.ident()
 	mut p := new_planner(specs)
 	mut raw := canlog.Log{}
 	mut kept := 0
@@ -107,7 +108,7 @@ pub fn open_chunker_upto(path string, specs []BusSpec, rows int, stop fn () bool
 		end_s: p.end
 		kept:  kept
 		size:  size
-		mtime: mtime
+		ident: ident
 		ch:    chan Chunk{cap: chunk_ahead}
 		more:  chan bool{cap: 4}
 	}
@@ -141,7 +142,7 @@ struct ReadJob {
 	t0    f64
 	skip  f64
 	size  u64
-	mtime i64
+	ident u64
 }
 
 fn (c &Chunker) job(skip f64) ReadJob {
@@ -152,7 +153,7 @@ fn (c &Chunker) job(skip f64) ReadJob {
 		t0:    c.t0_s
 		skip:  skip
 		size:  c.size
-		mtime: c.mtime
+		ident: c.ident
 	}
 }
 
@@ -215,7 +216,10 @@ fn read_passes(job ReadJob, ch chan Chunk, more chan bool) {
 		if n >= 2 {
 			_ := <-more or { return }
 		}
-		mut r := open_pass(job, skip) or {
+		// a pass ends where a seek or close abandons this reader, between rows or inside a read
+		mut r := open_pass(job, skip, fn [ch] () bool {
+			return ch.closed
+		}) or {
 			offer(ch, Chunk{
 				end: true
 				err: err.msg()
@@ -259,13 +263,15 @@ mut:
 	eof     bool
 }
 
-// open_pass opens the file for one pass; a file changed since the census is refused.
-fn open_pass(job ReadJob, skip f64) !Pass {
+// open_pass opens the file for one pass, read until `stop` answers true; a file changed since
+// the census is refused.
+fn open_pass(job ReadJob, skip f64, stop fn () bool) !Pass {
 	mut rows := open_rows(job.path, job.size)!
-	if rows.size() != job.size || rows.mtime() != job.mtime {
+	if rows.size() != job.size || rows.ident() != job.ident {
 		rows.close()
 		return error('${job.path} changed since it was opened')
 	}
+	rows.set_stop(stop)
 	return Pass{
 		rows:    job.rows
 		t0:      job.t0

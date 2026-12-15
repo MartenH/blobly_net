@@ -12,10 +12,13 @@ mut:
 	failure() string // the read that ended the rows early; '' at a clean end
 	unplaced() int   // rows the reader could not read where the loader reads them
 	size() u64       // the bytes it reads
-	// the file's modification time at the open, which a later pass must match; 0 for a candump
-	// file, which is written by appending and read to a stated size, so a file still being
-	// recorded is not refused
-	mtime() i64
+	// the file's identity at the open, which a later pass must match: an MF4's modification time;
+	// a candump file's hash of the bytes it reads (canlog.LineStream.ident), which appending
+	// keeps, so a file still being recorded is not refused
+	ident() u64
+	// set_stop has the reader end (failure `stopped`) once `stop` answers true, asked as it reads;
+	// a candump file asks at every chunk, an MF4 stream asks nothing
+	set_stop(stop fn () bool)
 	close()
 }
 
@@ -42,9 +45,11 @@ fn (mut m Mf4Rows) size() u64 {
 	return m.src.size()
 }
 
-fn (mut m Mf4Rows) mtime() i64 {
-	return m.mtime
+fn (mut m Mf4Rows) ident() u64 {
+	return u64(m.mtime)
 }
+
+fn (mut m Mf4Rows) set_stop(_ fn () bool) {}
 
 fn (mut m Mf4Rows) close() {
 	m.src.close()
@@ -72,8 +77,12 @@ fn (mut l LogRows) size() u64 {
 	return l.s.size
 }
 
-fn (mut l LogRows) mtime() i64 {
-	return 0
+fn (mut l LogRows) ident() u64 {
+	return l.s.ident
+}
+
+fn (mut l LogRows) set_stop(stop fn () bool) {
+	l.s.stop = stop
 }
 
 fn (mut l LogRows) close() {

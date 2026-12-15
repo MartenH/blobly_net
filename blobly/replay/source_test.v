@@ -606,6 +606,43 @@ fn test_a_streamed_log_still_being_written_plays_as_surveyed() {
 	assert false, 'a file cut short since it was surveyed is not planned'
 }
 
+// A candump file replaced in its place since the survey, by one at least as long, is refused:
+// a rotated capture is not played as the one surveyed.
+fn test_a_streamed_log_replaced_since_its_survey_is_refused() {
+	path := os.join_path(os.temp_dir(), 'replay_rotated_${os.getpid()}.log')
+	write_log(path, 4000, big_pats(), 2, 0.01, 0.0)
+	defer {
+		os.rm(path) or {}
+	}
+	text := os.read_file(path) or { panic(err) }
+	str := open_recording_at(path, 0, unsafe { nil }) or { panic(err) }
+	os.write_file(path, text.replace_once(') can0 ', ') can1 ') + text) or { panic(err) }
+	str.prepare(specs_for(&str, [])) or {
+		assert err.msg().contains('changed since it was opened'), err.msg()
+		return
+	}
+	assert false, 'a file that is not the one surveyed is not planned'
+}
+
+// A candump survey asked to stop is given up inside lines that hold no row, not after them.
+fn test_a_log_survey_is_given_up_inside_a_tail_with_no_rows() {
+	path := os.join_path(os.temp_dir(), 'replay_tail_${os.getpid()}.log')
+	os.write_file(path, '(1.0) can0 100#01\n' + 'not a frame\n'.repeat(200_000)) or {
+		panic(err)
+	}
+	defer {
+		os.rm(path) or {}
+	}
+	yes := fn () bool {
+		return true
+	}
+	if _ := open_recording_at(path, 0, yes) {
+		assert false, 'a survey asked to stop is given up'
+	} else {
+		assert err.msg() == 'stopped'
+	}
+}
+
 fn test_a_streamed_release_is_bounded_where_every_frame_is_due_at_once() {
 	path := os.join_path(os.temp_dir(), 'replay_burst_${os.getpid()}.mf4')
 	mut pats := []Pat{}
