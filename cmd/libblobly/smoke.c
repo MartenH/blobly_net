@@ -265,6 +265,20 @@ static int signal_named(int row, int m, const char *name) {
 	return -1;
 }
 
+/* bb_bus_latest, and its clear, asked again while the reader is behind (BB_ERR_TIMEOUT, each ask
+   100 ms at most): a second at most, as Python's latest asks */
+static int latest_settled(int h, uint32_t id, int ext, bb_frame *f) {
+	int rc = BB_ERR_TIMEOUT;
+	for (int i = 0; i < 10 && rc == BB_ERR_TIMEOUT; i++) rc = bb_bus_latest_p(h, id, ext, f);
+	return rc;
+}
+
+static int latest_clear_settled(int h) {
+	int rc = BB_ERR_TIMEOUT;
+	for (int i = 0; i < 10 && rc == BB_ERR_TIMEOUT; i++) rc = bb_bus_latest_clear_p(h);
+	return rc;
+}
+
 /* the newest frame per id on a watched handle, current though nothing reads it */
 static int newest_steps(void) {
 	int a = bb_bus_open_p("inproc:SMOKE_NEWEST"), b = bb_bus_open_p("inproc:SMOKE_NEWEST");
@@ -272,7 +286,7 @@ static int newest_steps(void) {
 	if (a < 0 || b < 0) FAIL("newest open");
 	if (bb_bus_latest_p(a, 0x321, -1, &f) != BB_ERR_STATE) { fprintf(stderr, "FAIL latest on a handle not watched must refuse\n"); return 1; }
 	if (bb_bus_watch_p(a) != 0 || bb_bus_watch_p(a) != 0) FAIL("watch, twice");
-	if (bb_bus_latest_p(a, 0x321, -1, &f) != BB_NONE) { fprintf(stderr, "FAIL latest before the first frame: %s\n", bb_last_error_p()); return 1; }
+	if (latest_settled(a, 0x321, -1, &f) != BB_NONE) { fprintf(stderr, "FAIL latest before the first frame: %s\n", bb_last_error_p()); return 1; }
 	for (int i = 1; i <= 3; i++) {
 		memset(&f, 0, sizeof f);
 		f.id = 0x321; f.len = 1; f.data[0] = (uint8_t)i;
@@ -281,14 +295,14 @@ static int newest_steps(void) {
 	memset(&f, 0, sizeof f);
 	f.id = 0x322; f.len = 1; f.data[0] = 9;
 	if (bb_bus_send_p(a, &f) != 0) FAIL("newest own send");
-	if (bb_bus_latest_p(a, 0x321, 0, &f) != 0 || f.data[0] != 3 || f.ext || f.t_ns <= 0 || f.t_ns > bb_now_ns_p()) {
+	if (latest_settled(a, 0x321, 0, &f) != 0 || f.data[0] != 3 || f.ext || f.t_ns <= 0 || f.t_ns > bb_now_ns_p()) {
 		fprintf(stderr, "FAIL latest is the newest frame sent before the call: %s\n", bb_last_error_p()); return 1;
 	}
-	if (bb_bus_latest_p(a, 0x322, -1, &f) != BB_NONE) { fprintf(stderr, "FAIL what the handle sent is not kept\n"); return 1; }
-	if (bb_bus_latest_p(a, 0x321, 2, &f) != BB_ERR) { fprintf(stderr, "FAIL ext 2 must refuse\n"); return 1; }
+	if (latest_settled(a, 0x322, -1, &f) != BB_NONE) { fprintf(stderr, "FAIL what the handle sent is not kept\n"); return 1; }
+	if (latest_settled(a, 0x321, 2, &f) != BB_ERR) { fprintf(stderr, "FAIL ext 2 must refuse\n"); return 1; }
 	bb_frame q;
 	if (bb_bus_recv_p(a, 0, &q) != 0 || q.data[0] != 1) { fprintf(stderr, "FAIL latest reads nothing off the handle\n"); return 1; }
-	if (bb_bus_latest_clear_p(a) != 0 || bb_bus_latest_p(a, 0x321, -1, &f) != BB_NONE) FAIL("latest clear");
+	if (latest_clear_settled(a) != 0 || latest_settled(a, 0x321, -1, &f) != BB_NONE) FAIL("latest clear");
 	if (bb_bus_close_p(a) != 0 || bb_bus_close_p(b) != 0) FAIL("newest close");
 	printf("ok   newest frame: current without a read, own sends left out\n");
 	return 0;

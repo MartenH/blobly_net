@@ -114,6 +114,7 @@ fn test_a_closed_view_handle_says_why() {
 		time.sleep(time.millisecond)
 	}
 	assert v.failure() != ''
+	v.settle() or { panic('a reader that ended is not behind: ${err}') }
 	v.close()
 	v.close()
 }
@@ -127,7 +128,7 @@ fn test_a_settle_answers_as_of_the_call() {
 	}
 	for i in 0 .. 200 {
 		other.send(CanFrame{ id: 0x400, data: [u8(i)] })!
-		v.settle()
+		v.settle()!
 		f := v.get(0x400, false) or { panic('a frame sent before the settle was not kept') }
 		assert f.frame.data == [u8(i)]
 	}
@@ -135,9 +136,9 @@ fn test_a_settle_answers_as_of_the_call() {
 	// and the poll may wait one more)
 	quiet := $if windows { 60 * time.millisecond } $else { 25 * time.millisecond }
 	t0 := time.sys_mono_now()
-	v.settle()
+	v.settle()!
 	assert time.sys_mono_now() - t0 < u64(quiet)
-	new_newest('inproc:T').settle() // no reader: nothing to wait for
+	new_newest('inproc:T').settle()! // no reader: nothing to wait for
 }
 
 // settles asked from several threads at once are each answered by the reader, not by the bound
@@ -154,7 +155,7 @@ fn test_settles_from_several_threads_are_each_answered() {
 		for _ in 0 .. 4 {
 			ts << spawn fn (mut v NewestView) u64 {
 				t0 := time.sys_mono_now()
-				v.settle()
+				v.settle() or { panic(err) }
 				return time.sys_mono_now() - t0
 			}(mut v)
 		}
@@ -263,7 +264,7 @@ fn test_a_settle_looks_at_the_queue_after_a_receive_that_timed_out() {
 	}
 	for i in 0 .. 20 {
 		qb.send(CanFrame{ id: 0x40, data: [u8(i)] })!
-		v.settle()
+		v.settle()!
 		f := v.get(0x40, false) or { panic('a queued frame was not kept before the settle answered') }
 		assert f.frame.data == [u8(i)]
 	}
@@ -284,4 +285,117 @@ fn test_an_echo_is_also_the_frame_as_the_backend_clamps_it() {
 	sw.sending(twelve, 0)
 	sw.keep(CanFrame{ id: 0x010, data: twelve.data[..8].clone() }, 1, 1)
 	assert sw.get(0x010, false) != none, 'a software bus carries the frame as given'
+}
+
+// HeldBus holds every waiting receive until `gate` is closed: a reader that cannot run. `held`
+// counts the receives it holds.
+struct HeldBus {
+mut:
+	gate chan bool
+	mu   sync.Mutex
+	held int
+}
+
+fn (mut b HeldBus) holding() bool {
+	b.mu.lock()
+	defer {
+		b.mu.unlock()
+	}
+	return b.held > 0
+}
+
+fn (mut b HeldBus) send(_ CanFrame) ! {}
+
+fn (mut b HeldBus) recv(timeout_ms int) !CanFrame {
+	if timeout_ms > 0 {
+		b.mu.lock()
+		b.held++
+		b.mu.unlock()
+		_ := <-b.gate or { false }
+	}
+	return error('timeout')
+}
+
+fn (mut b HeldBus) close() {}
+
+fn (mut b HeldBus) health() BusHealth {
+	return .unknown
+}
+
+fn (mut b HeldBus) diagnostics() BusDiagnostics {
+	return BusDiagnostics{}
+}
+
+fn (mut b HeldBus) error_counters() ErrorCounters {
+	return ErrorCounters{}
+}
+
+fn (mut b HeldBus) reconcile_silence(_ bool) ! {}
+
+fn test_a_settle_the_reader_does_not_answer_says_so() {
+	mut hb := &HeldBus{
+		gate: chan bool{}
+	}
+	mut v := watch_newest(Bus(hb), 'inproc:T')
+	defer {
+		hb.gate.close() // a reader still held would hold `close` too
+		v.close()
+	}
+	v.keep(CanFrame{ id: 0x50, data: [u8(1)] }, 1, 1)
+	// the reader inside its receive before the settle is asked: a reader that has not got there
+	// yet answers by its zero looks, which HeldBus answers at once
+	held_by := time.sys_mono_now() + 2 * time.second
+	for !hb.holding() && time.sys_mono_now() < held_by {
+		time.sleep(time.millisecond)
+	}
+	assert hb.holding(), 'the reader never reached its receive'
+	t0 := time.sys_mono_now()
+	mut behind := false
+	v.settle() or {
+		assert err is NewestBehind, err.msg()
+		behind = true
+	}
+	assert behind, 'a reader held in its receive answered'
+	assert time.sys_mono_now() - t0 >= u64(newest_settle_ms) * u64(time.millisecond)
+	assert v.get(0x50, false) != none, 'a settle that ran out leaves the table as it was'
+	hb.gate.close()
+	v.settle() or { panic('the reader, let go, did not answer: ${err}') }
+}
+
+fn test_a_settle_ends_when_its_view_is_closed() {
+	mut hb := &HeldBus{
+		gate: chan bool{}
+	}
+	mut v := watch_newest(Bus(hb), 'inproc:T')
+	defer {
+		hb.gate.close()
+		v.close()
+	}
+	held_by := time.sys_mono_now() + 2 * time.second
+	for !hb.holding() && time.sys_mono_now() < held_by {
+		time.sleep(time.millisecond)
+	}
+	assert hb.holding(), 'the reader never reached its receive'
+	v.mu.lock()
+	asked := v.asked
+	v.mu.unlock()
+	settled := spawn fn (mut v NewestView) bool {
+		v.settle() or { return false }
+		return true
+	}(mut v)
+	for {
+		v.mu.lock()
+		now := v.asked
+		v.mu.unlock()
+		if now > asked {
+			break
+		}
+		time.sleep(50 * time.microsecond)
+	}
+	closed := spawn fn (mut v NewestView) {
+		v.close() // waits for the held reader
+	}(mut v)
+	assert settled.wait(), 'a settle on a view being closed said its reader was behind'
+	hb.gate.close()
+	closed.wait()
 }
