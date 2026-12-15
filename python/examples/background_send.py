@@ -41,6 +41,7 @@ def main(argv: list[str]) -> int:
     blobly.init()
     print(f"blobly {blobly.__version__}, engine {blobly.version()}")
     with blobly.Project(args.project) as net:
+        net.wait_ready(5000)  # start() returns before the simulated nodes have opened their bus
         can1 = net.channels.CAN1
         with can1.uds(keep_alive_ms=500) as diag, can1.messages.Request.send_cyclic(100, ReqCode=5) as req:
             diag.session(0x03)  # extended: the keep-alive holds it from here

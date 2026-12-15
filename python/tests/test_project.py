@@ -607,6 +607,7 @@ class TestRun:
 
     def test_two_channels_are_both_read(self):
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes send
             seen = {"CAN1": 0, "CAN2": 0}
 
             def count(name):
@@ -685,6 +686,7 @@ class TestDatabases:
 
     def test_a_message_sent_is_answered_and_decoded(self):
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             can1 = net.channels.CAN1
             msgs = can1.messages
             answers = []
@@ -817,6 +819,7 @@ class TestExpect:
 
     def test_a_signal_by_value_and_by_predicate(self):
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             can1 = net.channels.CAN1
             msgs = can1.messages
             msgs.Request.send(ReqCode=5)

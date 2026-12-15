@@ -260,6 +260,7 @@ class TestLifecycle:
     def test_stated_waits_hold_on_the_next_connection(self):
         net = blobly.Project(SIM_DEMO)
         with net:
+            net.wait_ready()  # the server up before a 150 ms wait for its answer
             d = net.channels.CAN1.uds(timeout_ms=150)
             d.margin_ms = 300
             d.session(0x01)  # lengthens the first wait to P2 + margin
@@ -271,12 +272,14 @@ class TestLifecycle:
     def test_a_stop_and_start_reopen_the_connection(self):
         net = blobly.Project(SIM_DEMO)
         with net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d = net.channels.CAN1.uds()
             assert d.read_did(0xF18C) == b"SN-0001"
         assert d.last is None, "the stop let the connection go"
         with pytest.raises(blobly.BloblyError):
             d.read_did(0xF18C)  # not started
         with net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             assert d.read_did(0xF18C) == b"SN-0001", "the client did not reopen"
             d.close()
 
@@ -290,6 +293,7 @@ class TestLifecycle:
     def test_a_stop_inside_key_fn_fails_the_key_rather_than_reconnect(self):
         net = blobly.Project(SIM_DEMO)
         with net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d = net.channels.CAN1.uds()
             d.session(0x01)
 
@@ -306,6 +310,7 @@ class TestLifecycle:
         import gc
         from blobly import uds
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             net.channels.CAN1.uds().read_did(0xF18C)  # never closed: collected
             gc.collect()
             assert uds._orphans, "the finalizer closed it on the spot"

@@ -256,6 +256,13 @@ fn run(mut o script.Outcome, mut w Watch, t0 u64) string {
 	env.lin_rows = fn [run_lins] () []&lin.Row {
 		return run_lins
 	}
+	// start() returns before the run's loops have opened their buses, and a request a script sends
+	// sooner is lost on an in-process bus: waited for before the scripts, whose --timeout runs
+	// from their start
+	note := headless.ready_note(hrun.wait_ready(5000))
+	if note != '' {
+		eprintln(note)
+	}
 	if timeout_s > 0 {
 		after_ms := i64(math.ceil(timeout_s * 1000))
 		env.set_deadline(after_ms)

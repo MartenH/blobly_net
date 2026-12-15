@@ -140,6 +140,7 @@ class TestFunctional:
 class TestReentry:
     def test_functional_from_a_key_fn_does_not_wait_on_a_busy_client(self):
         with blobly.Project(SIM_DEMO) as net:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             can1 = net.channels.CAN1
             a, b = can1.uds(tx=0x7E0, rx=0x7E8), can1.uds(tx=0x7E1, rx=0x7E9)
             a.session(0x01)

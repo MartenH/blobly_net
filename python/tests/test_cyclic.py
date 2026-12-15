@@ -166,6 +166,7 @@ def quick_s3(tmp_path):
 class TestKeepAlive:
     def test_without_it_the_session_lapses_at_s3(self, quick_s3):
         with blobly.Project(quick_s3()) as net, net.channels.edge.uds(0x7C0, 0x7C8) as d:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d.session(0x03)
             time.sleep(1.0)
             with pytest.raises(NegativeResponse) as e:
@@ -174,6 +175,7 @@ class TestKeepAlive:
 
     def test_it_holds_the_extended_session_through_a_pause_past_s3(self, quick_s3):
         with blobly.Project(quick_s3()) as net, net.channels.edge.uds(0x7C0, 0x7C8, keep_alive_ms=250) as d:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d.session(0x03)
             last = d.last
             time.sleep(1.5)
@@ -187,6 +189,7 @@ class TestKeepAlive:
 
     def test_nothing_is_sent_in_the_default_session(self, quick_s3):
         with blobly.Project(quick_s3()) as net, net.channels.edge.uds(0x7C0, 0x7C8) as d:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d.keep_alive(250)
             d.session(0x01)
             time.sleep(0.6)
@@ -194,6 +197,7 @@ class TestKeepAlive:
 
     def test_a_refusal_is_said_at_the_next_call(self, quick_s3):
         with blobly.Project(quick_s3(refuse_3e=True)) as net, net.channels.edge.uds(0x7C0, 0x7C8) as d:
+            net.wait_ready()  # start() returns before the simulated nodes listen
             d.keep_alive(250)
             d.session(0x03)
             time.sleep(0.6)
