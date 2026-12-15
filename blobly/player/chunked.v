@@ -1,16 +1,16 @@
 module player
 
 import blobly.canlog
-import blobly.mf4
-import os
 import time
 
-// Chunker plays an MF4 recording a chunk at a time instead of loading it whole, so memory no
-// longer grows with the file (a loaded recording costs about fifteen times its size).
+// Chunker plays a recording — an MF4 file or a candump `.log` — a chunk at a time instead of
+// loading it whole, so memory no longer grows with the file (a loaded recording costs about
+// ten to fifteen times its size).
 //
-// A reader thread reads the stream, decides each row with the same Planner build_multi_log uses,
-// and queues chunks of rows for the Player. Reading happens off the playback tick because one
-// read can take tens of milliseconds (a compressed block is inflated whole).
+// A reader thread reads the stream (open_rows), decides each row with the same Planner
+// build_multi_log uses, and queues chunks of rows for the Player. Reading happens off the
+// playback tick because one read can take tens of milliseconds (a compressed block is inflated
+// whole).
 //
 // The planner's state depends on every row before it (J1939 sessions span chunks), so a seek
 // starts a new reader that plans from the top of the file and skips rows before the target.
@@ -44,8 +44,8 @@ pub:
 	t0_s  f64
 	end_s f64
 	kept  int // rows a pass plays
-	size  u64 // the file's size and modification time at the census: a pass over a file that
-	mtime i64 // no longer matches both is refused
+	size  u64 // the bytes read and the file's identity at the census (RowReader.ident): a pass
+	ident u64 // over a file that no longer matches both is refused
 pub mut:
 	err string // the first read error; a pass ends there
 mut:
@@ -62,16 +62,22 @@ pub fn open_chunker(path string, specs []BusSpec, rows int) !&Chunker {
 // open_chunker_until is open_chunker, its pass given up (an error, `stopped`) once `stop`,
 // asked every few thousand rows, answers true; nil asks nothing.
 pub fn open_chunker_until(path string, specs []BusSpec, rows int, stop fn () bool) !&Chunker {
+	return open_chunker_upto(path, specs, rows, stop, canlog.whole_file)
+}
+
+// open_chunker_upto is open_chunker_until reading a candump file's first `upto` bytes, as many
+// as its survey read (an MF4 file is read whole).
+pub fn open_chunker_upto(path string, specs []BusSpec, rows int, stop fn () bool, upto u64) !&Chunker {
 	if rows <= 0 {
 		return error('chunk size must be positive, not ${rows}')
 	}
-	mut src := mf4.open_source(path)!
+	mut s := open_rows(path, upto)!
 	defer {
-		src.close()
+		s.close()
 	}
-	size := src.size()
-	mtime := os.file_last_mod_unix(path)
-	mut s := mf4.open_stream(mut src)!
+	s.set_stop(stop)
+	size := s.size()
+	ident := s.ident()
 	mut p := new_planner(specs)
 	mut raw := canlog.Log{}
 	mut kept := 0
@@ -87,11 +93,11 @@ pub fn open_chunker_until(path string, specs []BusSpec, rows int, stop fn () boo
 			kept++
 		}
 	}
-	if s.err != '' {
-		return error(s.err)
+	if s.failure() != '' {
+		return error(s.failure())
 	}
-	if s.out_of_order > 0 {
-		return error('${s.out_of_order} rows out of time order; not streamable')
+	if s.unplaced() > 0 {
+		return error('${s.unplaced()} rows not read where the loader reads them; not streamable')
 	}
 	mut c := &Chunker{
 		path:  path
@@ -102,7 +108,7 @@ pub fn open_chunker_until(path string, specs []BusSpec, rows int, stop fn () boo
 		end_s: p.end
 		kept:  kept
 		size:  size
-		mtime: mtime
+		ident: ident
 		ch:    chan Chunk{cap: chunk_ahead}
 		more:  chan bool{cap: 4}
 	}
@@ -136,7 +142,7 @@ struct ReadJob {
 	t0    f64
 	skip  f64
 	size  u64
-	mtime i64
+	ident u64
 }
 
 fn (c &Chunker) job(skip f64) ReadJob {
@@ -147,7 +153,7 @@ fn (c &Chunker) job(skip f64) ReadJob {
 		t0:    c.t0_s
 		skip:  skip
 		size:  c.size
-		mtime: c.mtime
+		ident: c.ident
 	}
 }
 
@@ -210,7 +216,10 @@ fn read_passes(job ReadJob, ch chan Chunk, more chan bool) {
 		if n >= 2 {
 			_ := <-more or { return }
 		}
-		mut r := open_pass(job, skip) or {
+		// a pass ends where a seek or close abandons this reader, between rows or inside a read
+		mut r := open_pass(job, skip, fn [ch] () bool {
+			return ch.closed
+		}) or {
 			offer(ch, Chunk{
 				end: true
 				err: err.msg()
@@ -222,13 +231,13 @@ fn read_passes(job ReadJob, ch chan Chunk, more chan bool) {
 		for {
 			ck := r.next(ch) or { break }
 			if !offer(ch, ck) {
-				r.src.close()
+				r.reader.close()
 				return
 			}
 		}
-		r.src.close()
+		r.reader.close()
 		// A read error ends this pass; the next pass replays the readable part again.
-		if !offer(ch, Chunk{ end: true, before: r.counted, err: r.stream.err }) {
+		if !offer(ch, Chunk{ end: true, before: r.counted, err: r.reader.failure() }) {
 			return
 		}
 		skip = 0
@@ -247,31 +256,27 @@ struct Pass {
 	t0   f64
 	skip f64 // rows earlier than this many seconds into the recording are planned, not played
 mut:
-	src     &mf4.FileSource // on the heap: `stream` reads through it
-	stream  mf4.Stream
+	reader  RowReader
 	raw     canlog.Log // the stream's labels, kept across chunks; the rows of the chunk being read
 	planner Planner
 	counted int // rows kept so far, played or skipped
 	eof     bool
 }
 
-// open_pass opens the file for one pass; a file changed since the census is refused.
-fn open_pass(job ReadJob, skip f64) !Pass {
-	mut src := mf4.open_file_source(job.path)!
-	if src.size() != job.size || os.file_last_mod_unix(job.path) != job.mtime {
-		src.close()
+// open_pass opens the file for one pass, read until `stop` answers true; a file changed since
+// the census is refused.
+fn open_pass(job ReadJob, skip f64, stop fn () bool) !Pass {
+	mut rows := open_rows(job.path, job.size)!
+	if rows.size() != job.size || rows.ident() != job.ident {
+		rows.close()
 		return error('${job.path} changed since it was opened')
 	}
-	s := mf4.open_stream(mut src) or {
-		src.close()
-		return err
-	}
+	rows.set_stop(stop)
 	return Pass{
 		rows:    job.rows
 		t0:      job.t0
 		skip:    skip
-		src:     src
-		stream:  s
+		reader:  rows
 		planner: new_planner(job.specs)
 	}
 }
@@ -295,7 +300,7 @@ fn (mut r Pass) next(ch chan Chunk) ?Chunk {
 		mut before := 0
 		// Read up to `rows` rows, planning each and selecting those at or after the skip point.
 		for r.raw.rows.len < r.rows {
-			row := r.stream.next(mut r.raw) or {
+			row := r.reader.next(mut r.raw) or {
 				r.eof = true
 				break
 			}

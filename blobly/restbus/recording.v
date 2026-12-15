@@ -269,7 +269,8 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	}
 	mut buses := []mf4.BusInfo{}
 	mut log := canlog.Log{}
-	mut streamed := replay.streams(replay.is_mdf(path), os.file_size(path), mb)
+	// a large candump .log is read from memory here: coverage streams an MF4 only
+	mut streamed := replay.is_mdf(path) && replay.streams(os.file_size(path), mb)
 	mut notes := []string{}
 	if streamed {
 		sv := mf4.survey_file_into(path, mut ids) or { return ids.gate.ended(err) }
