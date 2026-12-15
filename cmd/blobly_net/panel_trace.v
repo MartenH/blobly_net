@@ -515,7 +515,7 @@ fn (g GAgg) can() bool {
 	return !g.someip && !g.lin
 }
 
-// GSlot is a group's place in app.ggroups as the repaint `pass` found it.
+// GSlot is a group's place in app.ggroups as the view's repaint `pass` found it.
 struct GSlot {
 	pass u64
 	gi   int
@@ -711,14 +711,14 @@ const gcol_name = 3
 const gcol_data = 7
 
 fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string, mut view GView) {
-	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
-	// added to in place. gidx keeps its keys from repaint to repaint, each entry stamped with
+	// The groups are app.ggroups, cleared and refilled, each found by its key in view.idx and
+	// added to in place. idx keeps its keys from repaint to repaint, each entry stamped with
 	// the repaint that set it: a set on a key the map holds copies no string, where refilling a
 	// cleared map copied every group's key (~76 KB a repaint at 1638 groups). Emptied once it
-	// holds far more keys than there are groups.
-	app.gpass++
-	if app.gidx.len > 4 * app.ggroups.len + 1024 {
-		app.gidx.clear()
+	// holds far more keys than the view had groups.
+	view.pass++
+	if view.idx.len > 4 * view.ngroups + 1024 {
+		view.idx.clear()
 	}
 	app.ggroups.clear()
 	app.gchg.clear()
@@ -743,12 +743,12 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 			// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
 			// two rows, not one row with a count that quietly adds them together.
 			k := r.gkey()
-			slot := app.gidx[k] or { GSlot{} }
-			mut gi := if slot.pass == app.gpass { slot.gi } else { -1 }
+			slot := view.idx[k] or { GSlot{} }
+			mut gi := if slot.pass == view.pass { slot.gi } else { -1 }
 			if gi < 0 {
 				gi = app.ggroups.len
-				app.gidx[k] = GSlot{
-					pass: app.gpass
+				view.idx[k] = GSlot{
+					pass: view.pass
 					gi:   gi
 				}
 				app.ggroups << GAgg{
@@ -778,6 +778,7 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 			app.ggroups[gi].take(r, mut app.gchg[gi], app.snap_hmeta, app.snap_gchg, whole)
 		}
 	}
+	view.ngroups = app.ggroups.len
 	// of the whole capture, not of the rows shown: a filter must not change how old a change is
 	clock := app.trace_clock(app.snap_rows, app.snap_held)
 	// the groups' places, sorted, not the groups: V's sort is a merge sort through a scratch copy
@@ -1181,6 +1182,9 @@ mut:
 	open     map[string]bool
 	menu     string
 	menu_sig string
+	idx      map[string]GSlot // each group's place in app.ggroups, by key
+	pass     u64              // moves each repaint; an idx entry of an earlier one is no group yet
+	ngroups  int              // how many groups the last repaint found
 }
 
 // menu_line is the line of the view's open menu, while that line is still its own.

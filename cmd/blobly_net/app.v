@@ -85,11 +85,9 @@ mut:
 	bus_cols  []u32 // the colour each takes (tracecolor.assign)
 	// each row's project `enabled`, beside snap_chans: what the Buses tick shows (tickrule)
 	snap_model_en []bool
-	// The grouped Trace view's groups and each group's place among them by key, kept between
-	// frames so that a repaint clears and refills them rather than allocating them afresh
-	// (panel_trace.v). GUI thread only.
-	gidx    map[string]GSlot
-	gpass   u64 // moves each repaint; a gidx entry of an earlier one is no group yet
+	// The grouped Trace view's groups, kept between frames so that a repaint clears and refills
+	// them rather than allocating them afresh (panel_trace.v; each view's index of them by key
+	// is its GView.idx). GUI thread only.
 	ggroups []GAgg
 	gorder  []&GAgg // ggroups in the order drawn, rebuilt per repaint
 	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg
