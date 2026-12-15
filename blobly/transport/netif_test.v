@@ -314,6 +314,37 @@ fn test_a_group_joined_on_loopback_hears_what_loopback_carries() ! {
 	assert got.data == 'hi'.bytes()
 }
 
+// what a socket queued from another interface before its join is not read as the group's
+fn test_what_was_queued_before_a_named_join_is_dropped() ! {
+	$if !linux {
+		return
+	}
+	other := local_netifaces()!.filter(it.name != 'lo' && it.addr.count('.') == 3)
+	if other.len == 0 {
+		return
+	}
+	group := loop_group(17)
+	mut c := listen_udp_shared('0.0.0.0:0')!
+	defer {
+		c.close() or {}
+	}
+	port := bound_port(mut c)
+	mut lo := udp_bind('0.0.0.0:${port}', group, 'lo')!
+	defer {
+		lo.close() or {}
+	}
+	// not yet filtered: the host is a member on loopback, so this queues on `c` too
+	send_to_group(group, port, 'early'.bytes())!
+	udp_read(mut lo, 1000) or {
+		assert false, 'nothing heard on ${group}:${port} joined on lo'
+		return
+	}
+	join_group_on(mut c, group, other[0].name)!
+	if d := udp_read(mut c, 300) {
+		assert false, 'a group joined on ${other[0].name} read what loopback queued: ${d.data}'
+	}
+}
+
 // an IPv6 group is joined on an interface by name (its index) as an IPv4 one is
 fn test_an_ipv6_group_is_joined_on_loopback_by_name() {
 	$if !linux {

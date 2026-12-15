@@ -119,7 +119,9 @@ static int ct_netif_list(char *buf, int cap) {
 // ct_netif_join joins the multicast group `group` (a socket address of `len` bytes, as vlib's
 // net.Addr is) on interface `ifindex` with MCAST_JOIN_GROUP, the call Linux, macOS and Windows
 // all take for either family; on Linux the socket then hears the group on that interface only
-// (IP_MULTICAST_ALL / IPV6_MULTICAST_ALL off). Returns 0, or a negative error code (errno, or Windows' WSA code).
+// (IP_MULTICAST_ALL and IPV6_MULTICAST_ALL off, both, since a dual-stack socket hears either
+// family, and what it queued before is discarded). Returns 0, or a negative error code (errno, or
+// Windows' WSA code).
 static int ct_netif_join(long long fd, int v6, const void *group, int len, unsigned ifindex) {
 	struct group_req g;
 	memset(&g, 0, sizeof(g));
@@ -130,14 +132,24 @@ static int ct_netif_join(long long fd, int v6, const void *group, int len, unsig
 	if (setsockopt((SOCKET)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, MCAST_JOIN_GROUP, (const char *)&g,
 		(int)sizeof(g)) != 0) return -WSAGetLastError();
 #else
-	if (setsockopt((int)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, MCAST_JOIN_GROUP, &g,
-		(socklen_t)sizeof(g)) != 0) return -errno;
 #ifdef __linux__
 	// Linux delivers a group's datagrams from every interface any socket on the host joined it
-	// on unless the socket says otherwise: only this socket's own joins count once it is off.
+	// on unless the socket says otherwise: only this socket's own joins count once it is off. The
+	// group's family must take it; the other applies only to a dual-stack socket.
 	int off = 0;
 	if (setsockopt((int)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? CT_IPV6_MULTICAST_ALL
 		: CT_IP_MULTICAST_ALL, &off, (socklen_t)sizeof(off)) != 0) return -errno;
+	(void)setsockopt((int)fd, v6 ? IPPROTO_IP : IPPROTO_IPV6, v6 ? CT_IP_MULTICAST_ALL
+		: CT_IPV6_MULTICAST_ALL, &off, (socklen_t)sizeof(off));
+#endif
+	if (setsockopt((int)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, MCAST_JOIN_GROUP, &g,
+		(socklen_t)sizeof(g)) != 0) return -errno;
+#ifdef __linux__
+	// what the socket queued between its bind and the filter is from any interface: dropped
+	char drop[1];
+	for (int i = 0; i < 4096; i++) {
+		if (recv((int)fd, drop, sizeof(drop), MSG_DONTWAIT | MSG_TRUNC) < 0) break;
+	}
 #endif
 #endif
 	return 0;
