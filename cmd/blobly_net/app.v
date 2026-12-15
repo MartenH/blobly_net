@@ -88,7 +88,8 @@ mut:
 	// The grouped Trace view's groups and each group's place among them by key, kept between
 	// frames so that a repaint clears and refills them rather than allocating them afresh
 	// (panel_trace.v). GUI thread only.
-	gidx    map[string]int
+	gidx    map[string]GSlot
+	gpass   u64 // moves each repaint; a gidx entry of an earlier one is no group yet
 	ggroups []GAgg
 	gorder  []&GAgg // ggroups in the order drawn, rebuilt per repaint
 	gchg    []tracecolor.Changes // each group's change times, by GAgg.chg
@@ -151,6 +152,10 @@ mut:
 	// reentrant — taking it again inside the tap constructor deadlocked the GUI thread.
 	tx_map_mu sync.Mutex
 	gcount    map[string]u64 // persistent per-group frame totals (survive the ring trim)
+	gcount_gen u64 // moves when gcount is made afresh, so the GUI thread's copy is too
+	// The GUI thread's copy of gcount, brought up to date each frame (snap_gcount_locked).
+	snap_gcount     map[string]u64
+	snap_gcount_gen u64
 	// What each group kept of its rows that left the ring, so the grouped view still shows a
 	// group whose frames are all older than the ring's (trace_held.v). Cleared with the trace.
 	gheld    []cyclerule.Held[TraceRow]

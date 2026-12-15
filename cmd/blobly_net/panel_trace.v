@@ -515,6 +515,12 @@ fn (g GAgg) can() bool {
 	return !g.someip && !g.lin
 }
 
+// GSlot is a group's place in app.ggroups as the repaint `pass` found it.
+struct GSlot {
+	pass u64
+	gi   int
+}
+
 struct GAgg {
 mut:
 	origin string
@@ -706,10 +712,14 @@ const gcol_data = 7
 
 fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[string]u64, filt string, mut view GView) {
 	// The groups are app.ggroups, cleared and refilled, each found by its key in app.gidx and
-	// added to in place. map.clear() keeps the key and value storage but resets the hash index
-	// to its initial size, so a repaint regrows the index — measured at ~40 KB a repaint at 400
-	// groups, ~1 MB/s — where a fresh map per frame was ~1 MB a frame.
-	app.gidx.clear()
+	// added to in place. gidx keeps its keys from repaint to repaint, each entry stamped with
+	// the repaint that set it: a set on a key the map holds copies no string, where refilling a
+	// cleared map copied every group's key (~76 KB a repaint at 1638 groups). Emptied once it
+	// holds far more keys than there are groups.
+	app.gpass++
+	if app.gidx.len > 4 * app.ggroups.len + 1024 {
+		app.gidx.clear()
+	}
 	app.ggroups.clear()
 	app.gchg.clear()
 	// The run boundary is row IDENTITY, not a stamp: every row carries the measurement it
@@ -733,10 +743,14 @@ fn draw_trace_grouped(mut app App, held []TraceRow, rows []TraceRow, gcount map[
 			// Grouping by ORIGIN as well as id means our simulated 0x120 and a real ECU's 0x120 are
 			// two rows, not one row with a count that quietly adds them together.
 			k := r.gkey()
-			mut gi := app.gidx[k] or { -1 }
+			slot := app.gidx[k] or { GSlot{} }
+			mut gi := if slot.pass == app.gpass { slot.gi } else { -1 }
 			if gi < 0 {
 				gi = app.ggroups.len
-				app.gidx[k] = gi
+				app.gidx[k] = GSlot{
+					pass: app.gpass
+					gi:   gi
+				}
 				app.ggroups << GAgg{
 					key:    k // the map key, not a second gkey() call: the comparator leans on them being one string
 					origin: r.origin
