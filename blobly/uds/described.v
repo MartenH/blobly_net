@@ -23,8 +23,9 @@
 // names), so sysview fills a ServerSpec and this builds from it. What a simulated ECU cannot do it
 // refuses rather than acknowledges: 0x28 is serviceNotSupported (nothing here gates the simulated
 // traffic), and the programming handoff (0x10 02) is conditionsNotCorrect once its gates pass —
-// there is no bootloader to hand the ECU to. 0x2F and 0x23/0x3D are served for the IO DIDs and
-// memory ranges a project declares (io_memory.v), behind their table rows like any service.
+// there is no bootloader to hand the ECU to. 0x2F, 0x23/0x3D and 0x31 are served for the IO DIDs,
+// memory ranges and routine controls a project declares (io_memory.v), behind their table rows like
+// any service.
 module uds
 
 import time
@@ -300,17 +301,19 @@ fn (s &Server) now_ms() i64 {
 }
 
 // physical_only: a request a server ignores when it arrives functionally — SecurityAccess and
-// Authentication, whose seed and key (or challenge and proof) are one tester's exchange (comm/uds
-// handle_functional).
+// Authentication, whose seed and key (or challenge and proof) are one tester's exchange, and
+// InputOutputControl and RoutineControl, each an action on one ECU (comm/uds handle_functional).
 pub fn physical_only(req []u8) bool {
-	return req.len > 0 && (req[0] == 0x27 || req[0] == 0x29)
+	return req.len > 0 && req[0] in [u8(0x27), 0x29, 0x2F, 0x31]
 }
 
-// handle_functional answers a request that arrived on the functional address: a described server
-// ignores one that is physical only, which still keeps its session alive.
+// handle_functional answers a request that arrived on the functional address: a server ignores
+// one that is physical only, which still keeps a described server's session alive.
 pub fn (mut s Server) handle_functional(req []u8) []u8 {
-	if s.described && physical_only(req) {
-		s.received(s.now_ms()) // ignored, but it is a request: S3 first, then the stamp
+	if physical_only(req) {
+		if s.described {
+			s.received(s.now_ms()) // ignored, but it is a request: S3 first, then the stamp
+		}
 		return []u8{}
 	}
 	return s.handle(req)
@@ -387,6 +390,7 @@ fn (s &Server) supported(sid u8) bool {
 		0x29 { s.spec.security_mask() != 0 && s.spec.authenticates }
 		0x2F { s.io_start.len > 0 }
 		0x23, 0x3D { s.memory.len > 0 }
+		0x31 { s.routines.len > 0 }
 		else { false }
 	}
 }
@@ -482,6 +486,7 @@ fn (mut s Server) answer_described(req []u8) []u8 {
 		0x2F { s.io_control(req) }
 		0x23 { s.read_memory(req) }
 		0x3D { s.write_memory(req) }
+		0x31 { s.routine_control(req) }
 		else { neg(sid, 0x11) }
 	}
 }

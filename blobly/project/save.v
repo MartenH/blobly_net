@@ -234,6 +234,33 @@ pub fn (p Project) to_yaml() string {
 							b.writeln('            - { address: ${addr}, size: ${m.size} }')
 						}
 					}
+					if u.routines.len > 0 {
+						b.writeln('          routines:')
+						for r in u.routines {
+							mut kv := [if text := r.id_text {
+								'id: ${yaml_flow_scalar(text)}'
+							} else {
+								'id: "0x${r.id:X}"'
+							}]
+							for name, a in {
+								'start':   r.start
+								'stop':    r.stop
+								'results': r.results
+							} {
+								if bs := a {
+									kv << '${name}: "${bs.map('${it:02X}').join(' ')}"'
+								} else if text := r.bad[name] {
+									kv << '${name}: ${text}'
+								}
+							}
+							b.writeln('            - { ${kv.join(', ')} }')
+						}
+					}
+					for key in ['dids', 'dtcs', 'io', 'memory', 'routines'] {
+						if text := u.bad_lists[key] {
+							b.writeln('          ${key}: ${text}')
+						}
+					}
 				}
 				// Protection MUST be written back. A field the parser reads and the writer drops
 				// is worse than one that was never supported: the project loads protected, saves
@@ -400,8 +427,29 @@ fn protect_inline(pr ProtectCfg) string {
 	return '{ ${parts.join(', ')} }'
 }
 
+// yaml_flow_scalar: `s` as a double-quoted YAML scalar, a control character escaped, since one
+// written as it is (a newline) is folded into a space when read back
 fn yaml_flow_scalar(s string) string {
-	return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+	mut b := strings.new_builder(s.len + 2)
+	b.write_u8(`"`)
+	for c in s.bytes() {
+		match c {
+			`\\` { b.write_string('\\\\') }
+			`"` { b.write_string('\\"') }
+			`\n` { b.write_string('\\n') }
+			`\t` { b.write_string('\\t') }
+			`\r` { b.write_string('\\r') }
+			else {
+				if c < 0x20 || c == 0x7F {
+					b.write_string('\\u00${c:02X}')
+				} else {
+					b.write_u8(c)
+				}
+			}
+		}
+	}
+	b.write_u8(`"`)
+	return b.str()
 }
 
 fn yaml_scalar(s string) string {

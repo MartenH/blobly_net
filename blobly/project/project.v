@@ -28,7 +28,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 19
+pub const schema_version = 20
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -42,6 +42,17 @@ pub const schema_version = 19
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v20 — a simulated ECU's routines (a node's `uds:` `routines:`, #638), which an older build
+	// drops on its next structured save, and 0x31 goes unanswered
+	for c in p.channels {
+		for n in c.nodes {
+			if u := n.uds {
+				if u.routines.len > 0 {
+					return 20
+				}
+			}
+		}
+	}
 	// v19 — the interface a SOME/IP row joins its multicast group on (`group_iface`, #334), which
 	// an older build drops on its next structured save, and the group is joined on the default
 	// interface again with nothing said
@@ -361,6 +372,52 @@ pub mut:
 	// The length of the frames it answers a long message in (isotp.tx_dls; above 8 CAN-FD, v14),
 	// 0 = not stated: 8. Wide like `session`, so validation sees a value that is not one.
 	tx_dl u32
+	// routine controls it answers through 0x31 (v20)
+	routines []RoutineCfg
+	// a list key (dids, dtcs, io, memory, routines) written as something else, as written, so a
+	// Save keeps it malformed rather than dropping it
+	bad_lists map[string]string
+}
+
+// RoutineCfg is one routine a simulated ECU answers (0x31): the record after `71 <control> <id>`
+// each of its controls answers — start, stop, request results — a control not given answered
+// subFunctionNotSupported. `id` wide, like IoCfg's, so validation sees an out-of-range value.
+pub struct RoutineCfg {
+pub mut:
+	id      u32
+	start   ?[]u8
+	stop    ?[]u8
+	results ?[]u8
+	// a control's answer where it is not quoted whole hex bytes, by control name, as YAML text a
+	// Save writes back verbatim (`yaml_as_written`): the entry stays malformed, never bytes it was
+	// not
+	bad map[string]string
+	// the id as written where it is not a clean hex id (the entry is malformed; an empty or missing
+	// id is ''), written back as given, never the id `parse_id_wide` made of it
+	id_text ?string
+}
+
+// controls are the routine's controls given, each with its answer record: (1 start, 2 stop, 3
+// results).
+pub fn (r RoutineCfg) controls() []RoutineAnswer {
+	mut out := []RoutineAnswer{}
+	if a := r.start {
+		out << RoutineAnswer{1, a}
+	}
+	if a := r.stop {
+		out << RoutineAnswer{2, a}
+	}
+	if a := r.results {
+		out << RoutineAnswer{3, a}
+	}
+	return out
+}
+
+// RoutineAnswer is one control of a RoutineCfg and the record it answers.
+pub struct RoutineAnswer {
+pub:
+	control u8
+	answer  []u8
 }
 
 // IoCfg is one IO DID a simulated ECU controls (0x2F), zeros of `size` bytes at start. Both wide,
@@ -1702,7 +1759,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			tx_dl:     clamp_i64_u32(u.value('tx_dl').default_to(i64(0)).i64())
 		}
 		if ds := u.value_opt('dids') {
-			for d in ds.array() {
+			for d in uds_entries(ds, 'dids', mut ucfg) {
 				mut dc := DidCfg{
 					id:   clamp_u32(parse_id_wide(d.value('id').str()))
 					text: d.value('text').default_to('').string()
@@ -1717,7 +1774,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if ts := u.value_opt('dtcs') {
-			for t in ts.array() {
+			for t in uds_entries(ts, 'dtcs', mut ucfg) {
 				if !hex_id_is_clean(t.value('code').str()) {
 					ucfg.malformed << 'dtc ${t.value('code').str()}'
 				}
@@ -1728,7 +1785,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if xs := u.value_opt('io') {
-			for x in xs.array() {
+			for x in uds_entries(xs, 'io', mut ucfg) {
 				if !hex_id_is_clean(x.value('id').str()) {
 					ucfg.malformed << 'io ${x.value('id').str()}'
 				}
@@ -1739,7 +1796,7 @@ fn parse_node(n yaml.Any) !NodeCfg {
 			}
 		}
 		if ms := u.value_opt('memory') {
-			for m in ms.array() {
+			for m in uds_entries(ms, 'memory', mut ucfg) {
 				text := m.value('address').str()
 				address := parse_id_exact(text) or {
 					ucfg.malformed << 'memory ${text}'
@@ -1753,6 +1810,34 @@ fn parse_node(n yaml.Any) !NodeCfg {
 					address: address
 					size:    clamp_i64_u32(m.value('size').default_to(i64(0)).i64())
 				}
+			}
+		}
+		if rs := u.value_opt('routines') {
+			for x in uds_entries(rs, 'routines', mut ucfg) {
+				id_text := x.value('id').str()
+				mut rc := RoutineCfg{
+					id: clamp_u32(parse_id_wide(id_text))
+				}
+				if !hex_id_is_clean(id_text) {
+					ucfg.malformed << 'routine ${id_text}'
+					rc.id_text = id_text
+				}
+				for key in ['start', 'stop', 'results'] {
+					v := x.value_opt(key) or { continue }
+					// a quoted string of whole hex bytes only: YAML has made an unquoted 0100 a
+					// number, whose text is not the digits written
+					bs := answer_bytes(v) or {
+						ucfg.malformed << 'routine ${id_text} ${key} answer ${v.str()} (quoted hex bytes, as "01 00")'
+						rc.bad[key] = yaml_as_written(v)
+						continue
+					}
+					match key {
+						'start' { rc.start = bs }
+						'stop' { rc.stop = bs }
+						else { rc.results = bs }
+					}
+				}
+				ucfg.routines << rc
 			}
 		}
 		node.uds = ucfg
@@ -1926,6 +2011,45 @@ fn parse_gencfg(s yaml.Any, dflt_typ string) GenCfg {
 		modulo:    s.value('modulo').f64()
 		count:     s.value('count').f64()
 		base:      s.value('base').f64()
+	}
+}
+
+// answer_bytes reads a YAML string of whole hex bytes, spaced or not ("01 00 2A", "01002A", ""
+// for none); none for anything else — an odd digit, a character that is not hex, or a value YAML
+// read as something other than a string.
+fn answer_bytes(v yaml.Any) ?[]u8 {
+	if v !is string {
+		return none
+	}
+	t := v.str().replace(' ', '')
+	if t.len % 2 != 0 || !t.bytes().all(it.is_hex_digit()) {
+		return none
+	}
+	return parse_hex_bytes(t)
+}
+
+// yaml_as_written is a value as YAML text of its own kind: a string quoted, a number or bool bare,
+// a list or map in flow form — so a Save keeps a value that was not a string from reading back as
+// one.
+// uds_entries: the entries of a uds: block's list `key`, none where it is not a list, said in
+// `malformed` and kept as written (a mapping's values read as entries would carry keys nothing
+// checks)
+fn uds_entries(v yaml.Any, key string, mut u UdsCfg) []yaml.Any {
+	if v is []yaml.Any {
+		return v
+	}
+	if v !is yaml.Null {
+		u.malformed << '${key} (not a list)'
+		u.bad_lists[key] = yaml_as_written(v)
+	}
+	return []
+}
+
+fn yaml_as_written(v yaml.Any) string {
+	return match v {
+		string { yaml_flow_scalar(v) }
+		[]yaml.Any, map[string]yaml.Any { v.to_json() }
+		else { v.str() }
 	}
 }
 
@@ -2223,14 +2347,15 @@ fn clamp_u32(v u64) u32 {
 	return if v > u64(0xFFFFFFFF) { u32(0xFFFFFFFF) } else { u32(v) }
 }
 
-// hex_id_is_clean reports whether every character after the 0x prefix is a hex digit.
+// hex_id_is_clean reports whether every character after the 0x prefix is a hex digit, or, with no
+// prefix, every character a decimal digit (`12junk` and `12.5` are not 12).
 // parse_id_wide SKIPS anything else, so "0x7G1" quietly became 0x71 — a valid, unintended id.
 pub fn hex_id_is_clean(s string) bool {
 	t := s.trim_space().trim('"')
 	body := if t.starts_with('0x') || t.starts_with('0X') {
 		t[2..]
 	} else {
-		return t.u64() > 0 || t.trim_space() == '0'
+		return t.len > 0 && t.bytes().all(it >= `0` && it <= `9`)
 	}
 	if body.len == 0 {
 		return false

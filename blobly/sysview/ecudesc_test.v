@@ -1126,3 +1126,33 @@ fn test_a_refused_bench_key_verifies_no_proof() {
 		assert s.unlocked == 0
 	}
 }
+
+// an ecu.toml's [[routine]] tables are not read yet: said, so an empty listing is not taken for
+// none declared
+fn test_routine_tables_are_said_not_read() {
+	doc := toml.parse_text('[[routine]]
+id = 0x0203
+name = "SelfTest"
+
+[[routine]]
+id = 0x0204
+name = "SensorCalibration"
+') or { panic(err) }
+	d := parse_ecu_desc(doc, map[string][]Field{})
+	assert d.routines.len == 0
+	assert d.errs.any(it.starts_with('2 [[routine]] not read'))
+}
+
+// a services row for 0x31 is served for the routines a project declares, and Start says so rather
+// than that it is refused
+fn test_a_routine_services_row_is_said_as_served_for_what_is_declared() {
+	doc := toml.parse_text('
+[uds.services]
+"0x31" = { sessions = ["extended"] }
+"0x28" = {}
+') or { panic(err) }
+	_, notes := parse_ecu_desc(doc, map[string][]Field{}).server_spec(false)
+	assert notes.any(it.starts_with('[uds] services 0x31 is simulated only for the io:/memory:/routines:')), notes.str()
+	assert !notes.any(it.contains('0x31 is not simulated'))
+	assert notes.any(it.contains('0x28 is not simulated'))
+}

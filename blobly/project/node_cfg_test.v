@@ -416,3 +416,73 @@ channels:
 	assert twice.channels[0].verify[0].window_malformed
 	assert twice.version == 13
 }
+
+// a uds: list written as a mapping is not read as its values, whose keys nothing would check
+fn test_a_uds_list_that_is_not_a_list_is_malformed() {
+	y := 'project:
+  name: t
+buses:
+  - name: CAN1
+    interface: inproc:CAN1
+    simulation:
+      - name: BCM
+        uds:
+          rx: "0x7E1"
+          tx: "0x7E9"
+          routines: { SelfTest: { id: "0x203", start: "00", stpo: "" } }
+          dids: 5
+          memory:
+'
+	p := parse(y) or { panic(err) }
+	u := p.channels[0].nodes[0].uds or { panic('uds lost') }
+	assert u.routines.len == 0 && u.dids.len == 0 && u.memory.len == 0
+	assert u.malformed == ['dids (not a list)', 'routines (not a list)']
+	// and stays so through a Save
+	again := parse(p.to_yaml()) or { panic(err) }
+	v := again.channels[0].nodes[0].uds or { panic('uds lost on save') }
+	assert v.malformed == u.malformed && v.bad_lists == u.bad_lists
+}
+
+fn test_routines_round_trip() {
+	y := 'project:
+  name: t
+buses:
+  - name: CAN1
+    interface: inproc:CAN1
+    simulation:
+      - name: BCM
+        uds:
+          rx: "0x7E1"
+          tx: "0x7E9"
+          routines:
+            - { id: "0x203", start: "00", stop: "", results: "01 00 2A" }
+            - { id: "0xFF0G", results: "01" }
+            - { id: "0x204", start: 00, results: "1G" }
+            - { id: "0x205", start: 0100, stop: 1234, results: 0x0A }
+            - { id: "", start: "00" }
+            - { id: "12junk", results: "01" }
+            - { id: "12.5", results: "01" }
+            - { id: "0x206", start: "0\\n0", stop: "0\\u00010" }
+'
+	p := parse(y) or { panic(err) }
+	u := p.channels[0].nodes[0].uds or { panic('uds lost') }
+	assert u.routines.len == 8 && u.routines[0].id == 0x203
+	assert u.routines[0].controls() == [RoutineAnswer{1, [u8(0)]}, RoutineAnswer{2, []},
+		RoutineAnswer{3, [u8(1), 0, 0x2A]}]
+	assert u.routines[1].controls() == [RoutineAnswer{3, [u8(1)]}]
+	// an answer YAML read as a number is never its digits: an unquoted 00 is 0, 0100 is 64
+	hint := '(quoted hex bytes, as "01 00")'
+	assert u.malformed == ['routine 0xFF0G', 'routine 0x204 start answer 0 ${hint}',
+		'routine 0x204 results answer 1G ${hint}', 'routine 0x205 start answer 64 ${hint}',
+		'routine 0x205 stop answer 1234 ${hint}', 'routine 0x205 results answer 10 ${hint}',
+		'routine ', 'routine 12junk', 'routine 12.5', 'routine 0x206 start answer 0\n0 ${hint}',
+		'routine 0x206 stop answer 0\x01' + '0 ${hint}']
+	assert u.routines[2].controls() == [] && u.routines[3].controls() == []
+	assert version_for(p) == 20
+	again := parse(p.to_yaml()) or { panic(err) }
+	v := again.channels[0].nodes[0].uds or { panic('uds lost on save') }
+	assert v.routines[0].controls() == u.routines[0].controls(), 'routines lost on save'
+	// what is malformed stays malformed through a Save: the id as written, a number still a number
+	assert v.malformed == u.malformed, 'a malformed entry is written back as written'
+	assert again.version == 20
+}
