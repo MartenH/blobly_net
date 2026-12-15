@@ -101,9 +101,10 @@ host's default-route interface, so on a machine with more than one interface (a 
 a WSL or VPN one) a service offering on the other NIC is not heard until the row names it. An
 interface this host does not have fails the row at ▶ Start, naming the interfaces it has, and so
 does an address two interfaces hold. A named interface is the only one the row hears the group
-on, even where another program on the host joined it elsewhere. The all-hosts group `224.0.0.1`
-(and IPv6's `ff01::1` and `ff02::1`) fails the row at ▶ Start with a named interface: every
-host is in it on every interface, so no interface narrows it. Binding the specific address
+on, even where another program on the host joined it elsewhere. On Linux a row joining an
+IPv6 group on a named interface is bound to that interface, so unicast to its port arriving on
+another interface is not heard either. On macOS the all-hosts group `224.0.0.1` fails the row
+at ▶ Start with a named interface: macOS delivers it from every interface. Binding the specific address
 instead does not select a NIC and is refused: a socket bound to one address receives no multicast
 at all. The file is refused when it names `group_iface:` on a row that joins no group, or on a
 row that is not a SOME/IP one, where it would be ignored and dropped on the next Save.

@@ -119,21 +119,31 @@ static int ct_netif_list(char *buf, int cap) {
 #ifdef __linux__
 #include <unistd.h>
 
+#ifdef SO_BINDTOIFINDEX
+#define CT_SO_BINDTOIFINDEX SO_BINDTOIFINDEX
+#else
+#define CT_SO_BINDTOIFINDEX 62
+#endif
+
 // ct_netif_bind_own puts in descriptor `target`'s place (dup2) a UDP socket bound to `addr` (a
 // socket address of `len` bytes, as vlib's net.Addr is) that hears a group only where it joined it
 // itself: IP_MULTICAST_ALL and IPV6_MULTICAST_ALL off BEFORE the bind (Linux otherwise delivers a
 // group from every interface any socket on the host joined it on, and what queued before the
 // option went off would still be read). The group's family (`group_v6`) must take it; the other
-// applies only to a dual-stack socket. SO_REUSEADDR and an IPv6 socket's dual stack as vlib's
-// net.listen_udp sets them. Returns 0, or -errno; `target` is left as it was on failure.
-static int ct_netif_bind_own(const void *addr, int len, int v6, int group_v6, int target) {
+// applies only to a dual-stack socket. Linux's IPv6 filter matches a group by address and not by
+// interface, so a socket for an IPv6 group is also bound to interface `ifindex` (not 0) before the
+// bind. SO_REUSEADDR and an IPv6 socket's dual stack as vlib's net.listen_udp sets them. Returns 0,
+// or -errno; `target` is left as it was on failure.
+static int ct_netif_bind_own(const void *addr, int len, int v6, int group_v6, unsigned ifindex,
+	int target) {
 	int s = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
 	if (s < 0) return -errno;
-	int on = 1, off = 0;
+	int on = 1, off = 0, idx = (int)ifindex;
 	if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0
 		|| (v6 && setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) < 0)
 		|| setsockopt(s, group_v6 ? IPPROTO_IPV6 : IPPROTO_IP, group_v6 ? CT_IPV6_MULTICAST_ALL
-			: CT_IP_MULTICAST_ALL, &off, sizeof(off)) < 0) {
+			: CT_IP_MULTICAST_ALL, &off, sizeof(off)) < 0
+		|| (ifindex != 0 && setsockopt(s, SOL_SOCKET, CT_SO_BINDTOIFINDEX, &idx, sizeof(idx)) < 0)) {
 		int e = errno;
 		close(s);
 		return -e;

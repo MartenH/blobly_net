@@ -324,7 +324,7 @@ fn test_a_socket_for_a_named_join_hears_no_group_before_it_joins() ! {
 		return
 	}
 	group := loop_group(17)
-	mut c := listen_udp_own('0.0.0.0:0', false)!
+	mut c := listen_udp_own('0.0.0.0:0', named_join(group, other[0].name)!)!
 	defer {
 		c.close() or {}
 	}
@@ -342,29 +342,76 @@ fn test_a_socket_for_a_named_join_hears_no_group_before_it_joins() ! {
 	if d := udp_read(mut c, 300) {
 		assert false, 'a socket that joined nothing read the loopback group: ${d.data}'
 	}
-	join_group_on(mut c, group, other[0].name)!
+	join_on(mut c, named_join(group, other[0].name)!)!
 	if d := udp_read(mut c, 300) {
 		assert false, 'a group joined on ${other[0].name} read what loopback carried: ${d.data}'
 	}
 }
 
-// the all-hosts and all-nodes groups are every host's on every interface: no interface narrows them
-fn test_a_group_every_host_is_in_is_refused_on_a_named_interface() {
-	for g in ['224.0.0.1', 'ff02::1', 'FF02:0:0:0:0:0:0:1', 'ff01::1'] {
-		why := named_join_refusal(g) or {
-			assert false, '${g} was not refused'
-			continue
-		}
-		assert why.contains('every host is in on every interface'), why
-	}
-	for g in ['224.0.0.2', '239.1.2.3', 'ff02::2', 'ff12::1'] {
-		assert named_join_refusal(g) == none, g
-	}
-	udp_bind('0.0.0.0:0', '224.0.0.1', 'lo') or {
-		assert err.msg().contains('every host is in on every interface'), err.msg()
+// Linux's IPv6 filter matches a group by address alone, so a socket that joined an IPv6 group on
+// loopback hears none of what another interface carries only because it is bound to its interface
+// (IPv6 multicast cannot be sent out of loopback, which has no MULTICAST flag)
+fn test_an_ipv6_group_joined_on_loopback_hears_nothing_from_another_interface() ! {
+	$if !linux {
 		return
 	}
-	assert false, 'a named join of 224.0.0.1 was taken'
+	other := local_netifaces()!.filter(it.name != 'lo' && it.addr.contains(':'))
+	if other.len == 0 {
+		return
+	}
+	group := 'ff12::1:7704'
+	mut on := udp_bind('[::]:0', group, other[0].name) or {
+		if err.msg().contains('cannot listen') {
+			return // no IPv6 on this host
+		}
+		return err
+	}
+	defer {
+		on.close() or {}
+	}
+	port := bound_port(mut on)
+	mut c := udp_bind('[::]:${port}', group, 'lo')!
+	defer {
+		c.close() or {}
+	}
+	mut s := net.listen_udp('[::]:0')!
+	defer {
+		s.close() or {}
+	}
+	s.set_multicast_interface('${join_index(local_netifaces()!, other[0].name, true)!}')!
+	s.set_multicast_loop(true)!
+	s.write_to(net.resolve_addrs('[${group}]:${port}', .ip6, .udp)![0], 'v6'.bytes()) or {
+		return // this host cannot send IPv6 multicast out of ${other[0].name}
+	}
+	udp_read(mut on, 1000) or {
+		return // nor deliver it back to itself
+	}
+	if d := udp_read(mut c, 300) {
+		assert false, 'an IPv6 group joined on lo read what ${other[0].name} carried: ${d.data}'
+	}
+}
+
+// macOS delivers the all-hosts group past a socket's own memberships: no interface narrows it there
+fn test_the_all_hosts_group_is_refused_on_a_named_interface_on_macos() {
+	why := named_join_refusal('224.0.0.1', true) or {
+		assert false, '224.0.0.1 was not refused on macOS'
+		return
+	}
+	assert why.contains('the all-hosts group'), why
+	assert named_join_refusal('224.0.0.1', false) == none
+	assert named_join_refusal('224.0.0.2', true) == none
+}
+
+// a group of one family on a socket of the other is refused by name before a socket is made
+fn test_an_ipv6_group_on_an_ipv4_address_is_refused_by_name() {
+	$if !linux {
+		return
+	}
+	udp_bind('0.0.0.0:0', 'ff12::1:7703', 'lo') or {
+		assert err.msg().contains('is an IPv6 group, and 0.0.0.0:0 an IPv4 address'), err.msg()
+		return
+	}
+	assert false, 'an IPv6 group was joined on an IPv4 socket'
 }
 
 // an IPv6 group is joined on an interface by name (its index) as an IPv4 one is
