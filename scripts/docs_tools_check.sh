@@ -27,7 +27,7 @@ need() { grep -qF -- "$2" "$1" || say "$1 no longer has \`$2\`: is $3 still in t
 need .github/workflows/release.yml 'cp build/blobly_net dist/' blobly_net
 need .github/workflows/release.yml 'cp build/libblobly.so dist/' libblobly
 need .github/workflows/windows.yml 'cp build/blobly_net.exe dist/' blobly_net
-need .github/workflows/windows.yml 'cp build/blobly.dll dist/' libblobly
+need .github/workflows/windows.yml 'cp libblobly/wheel-native/*.dll dist/' libblobly
 
 is_bundled() { case " $bundled " in *" $1 "*) return 0 ;; esac; return 1; }
 
