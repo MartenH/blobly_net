@@ -132,8 +132,9 @@ static int ct_netif_list(char *buf, int cap) {
 // option went off would still be read). The group's family (`group_v6`) must take it; the other
 // applies only to a dual-stack socket. Linux's IPv6 filter matches a group by address and not by
 // interface, so a socket for an IPv6 group is also bound to interface `ifindex` (not 0) before the
-// bind. SO_REUSEADDR and an IPv6 socket's dual stack as vlib's net.listen_udp sets them. Returns 0,
-// or -errno; `target` is left as it was on failure.
+// bind. SO_REUSEADDR, an IPv6 socket's dual stack and blocking reads as vlib's net.listen_udp sets
+// them (no build here defines net_nonblocking_sockets). Returns 0, or -errno; `target` is left as
+// it was on failure.
 static int ct_netif_bind_own(const void *addr, int len, int v6, int group_v6, unsigned ifindex,
 	int target) {
 	int s = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
