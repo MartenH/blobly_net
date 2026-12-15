@@ -116,12 +116,55 @@ static int ct_netif_list(char *buf, int cap) {
 	return n;
 }
 
+#ifdef __linux__
+#include <unistd.h>
+
+#ifdef SO_BINDTOIFINDEX
+#define CT_SO_BINDTOIFINDEX SO_BINDTOIFINDEX
+#else
+#define CT_SO_BINDTOIFINDEX 62
+#endif
+
+// ct_netif_bind_own puts in descriptor `target`'s place (dup2) a UDP socket bound to `addr` (a
+// socket address of `len` bytes, as vlib's net.Addr is) that hears a group only where it joined it
+// itself: IP_MULTICAST_ALL and IPV6_MULTICAST_ALL off BEFORE the bind (Linux otherwise delivers a
+// group from every interface any socket on the host joined it on, and what queued before the
+// option went off would still be read). The group's family (`group_v6`) must take it; the other
+// applies only to a dual-stack socket. Linux's IPv6 filter matches a group by address and not by
+// interface, so a socket for an IPv6 group is also bound to interface `ifindex` (not 0) before the
+// bind. SO_REUSEADDR, an IPv6 socket's dual stack and blocking reads as vlib's net.listen_udp sets
+// them (no build here defines net_nonblocking_sockets). Returns 0, or -errno; `target` is left as
+// it was on failure.
+static int ct_netif_bind_own(const void *addr, int len, int v6, int group_v6, unsigned ifindex,
+	int target) {
+	int s = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+	if (s < 0) return -errno;
+	int on = 1, off = 0, idx = (int)ifindex;
+	if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0
+		|| (v6 && setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) < 0)
+		|| setsockopt(s, group_v6 ? IPPROTO_IPV6 : IPPROTO_IP, group_v6 ? CT_IPV6_MULTICAST_ALL
+			: CT_IP_MULTICAST_ALL, &off, sizeof(off)) < 0
+		|| (ifindex != 0 && setsockopt(s, SOL_SOCKET, CT_SO_BINDTOIFINDEX, &idx, sizeof(idx)) < 0)) {
+		int e = errno;
+		close(s);
+		return -e;
+	}
+	(void)setsockopt(s, group_v6 ? IPPROTO_IP : IPPROTO_IPV6, group_v6 ? CT_IP_MULTICAST_ALL
+		: CT_IPV6_MULTICAST_ALL, &off, sizeof(off));
+	if (bind(s, (const struct sockaddr *)addr, (socklen_t)len) < 0 || dup2(s, target) < 0) {
+		int e = errno;
+		close(s);
+		return -e;
+	}
+	close(s);
+	return 0;
+}
+#endif
+
 // ct_netif_join joins the multicast group `group` (a socket address of `len` bytes, as vlib's
 // net.Addr is) on interface `ifindex` with MCAST_JOIN_GROUP, the call Linux, macOS and Windows
-// all take for either family; on Linux the socket then hears the group on that interface only
-// (IP_MULTICAST_ALL and IPV6_MULTICAST_ALL off, both, since a dual-stack socket hears either
-// family, and what it queued before is discarded). Returns 0, or a negative error code (errno, or
-// Windows' WSA code).
+// all take for either family; on Linux the socket hears the group on that interface only when it
+// was bound by ct_netif_bind_own. Returns 0, or a negative error code (errno, or Windows' WSA code).
 static int ct_netif_join(long long fd, int v6, const void *group, int len, unsigned ifindex) {
 	struct group_req g;
 	memset(&g, 0, sizeof(g));
@@ -132,25 +175,8 @@ static int ct_netif_join(long long fd, int v6, const void *group, int len, unsig
 	if (setsockopt((SOCKET)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, MCAST_JOIN_GROUP, (const char *)&g,
 		(int)sizeof(g)) != 0) return -WSAGetLastError();
 #else
-#ifdef __linux__
-	// Linux delivers a group's datagrams from every interface any socket on the host joined it
-	// on unless the socket says otherwise: only this socket's own joins count once it is off. The
-	// group's family must take it; the other applies only to a dual-stack socket.
-	int off = 0;
-	if (setsockopt((int)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? CT_IPV6_MULTICAST_ALL
-		: CT_IP_MULTICAST_ALL, &off, (socklen_t)sizeof(off)) != 0) return -errno;
-	(void)setsockopt((int)fd, v6 ? IPPROTO_IP : IPPROTO_IPV6, v6 ? CT_IP_MULTICAST_ALL
-		: CT_IPV6_MULTICAST_ALL, &off, (socklen_t)sizeof(off));
-#endif
 	if (setsockopt((int)fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, MCAST_JOIN_GROUP, &g,
 		(socklen_t)sizeof(g)) != 0) return -errno;
-#ifdef __linux__
-	// what the socket queued between its bind and the filter is from any interface: dropped
-	char drop[1];
-	for (int i = 0; i < 4096; i++) {
-		if (recv((int)fd, drop, sizeof(drop), MSG_DONTWAIT | MSG_TRUNC) < 0) break;
-	}
-#endif
 #endif
 	return 0;
 }

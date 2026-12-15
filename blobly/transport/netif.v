@@ -13,6 +13,7 @@ import net
 
 fn C.ct_netif_list(buf &char, cap i32) i32
 fn C.ct_netif_join(fd i64, v6 i32, group voidptr, len i32, ifindex u32) i32
+fn C.ct_netif_bind_own(addr voidptr, len i32, v6 i32, group_v6 i32, ifindex u32, target i32) i32
 fn C.ct_netif_strerror(code i32, buf &char, cap i32)
 
 // NetIface is one address of one interface: its index for an IPv4 and for an IPv6 join (the same
@@ -204,9 +205,18 @@ fn ip6_text(s string) ?string {
 	return addrs[0].str()
 }
 
-// join_group_on joins `group` on the socket `c`, on the interface `spec` names (join_index). An
+// NamedJoin is a multicast group to join on one interface, checked and resolved before a socket
+// is made: the group unbracketed, its family, the interface's index and the group's address.
+struct NamedJoin {
+	group string
+	v6    bool
+	index u32
+	addr  net.Addr
+}
+
+// named_join checks `group_in` and resolves the interface `spec` names (join_index) for it. An
 // IPv6 group may be bracketed; one with a `%zone` is refused, since the interface is `spec`'s.
-pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
+fn named_join(group_in string, spec string) !NamedJoin {
 	group := if group_in.starts_with('[') && group_in.ends_with(']') {
 		group_in[1..group_in.len - 1]
 	} else {
@@ -222,6 +232,9 @@ pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
 	if !is_multicast_addr(group) {
 		return error('${group_in} is not a multicast address')
 	}
+	if why := named_join_refusal(group, $if macos { true } $else { false }) {
+		return error(why)
+	}
 	idx := join_index(local_netifaces()!, spec, v6)!
 	at := if v6 { '[${group}]:0' } else { '${group}:0' }
 	addrs := net.resolve_addrs(at, if v6 { net.AddrFamily.ip6 } else { net.AddrFamily.ip },
@@ -229,9 +242,61 @@ pub fn join_group_on(mut c net.UdpConn, group_in string, spec string) ! {
 	if addrs.len == 0 {
 		return error('${group} is not a multicast address')
 	}
-	ga := addrs[0]
-	r := C.ct_netif_join(i64(c.sock.handle), i32(if v6 { 1 } else { 0 }), voidptr(&ga),
-		i32(ga.len()), idx)
+	return NamedJoin{
+		group: group
+		v6:    v6
+		index: idx
+		addr:  addrs[0]
+	}
+}
+
+// named_join_refusal: why `group` (a multicast literal, unbracketed) cannot be narrowed to one
+// interface on this OS — on macOS (`macos`) the all-hosts group, which Darwin delivers past a
+// socket's own memberships.
+fn named_join_refusal(group string, macos bool) ?string {
+	if macos && group == '224.0.0.1' {
+		return '${group} is the all-hosts group, which macOS delivers from every interface, so it cannot be joined on one alone'
+	}
+	return none
+}
+
+// listen_udp_own is listen_udp_shared for a socket that joins `j` on its interface (join_on): on
+// Linux made in C (netif_shim.h's ct_netif_bind_own) with the kernel's multicast-all off before
+// the bind, so it hears a group only where it joined it, not even before the join, and for an
+// IPv6 group bound to that interface too, since Linux's IPv6 filter matches a group by address
+// alone (so unicast arriving on another interface is not heard either); elsewhere a socket hears
+// only its own joins already. vlib binds inside its private constructor, so the connection is made
+// on an ephemeral port of the same family and the socket bound here put in its descriptor's place,
+// as udpshared_macos.v does.
+fn listen_udp_own(laddr string, j NamedJoin) !&net.UdpConn {
+	addrs := net.resolve_addrs_fuzzy(laddr, .udp)!
+	if addrs.len == 0 {
+		return error('udp: ${laddr} resolves to no address')
+	}
+	addr := addrs[0] // net.listen_udp binds the first too
+	v6 := addr.family() == .ip6
+	if j.v6 && !v6 {
+		return error('${j.group} is an IPv6 group, and ${laddr} an IPv4 address: bind an IPv6 one ([::])')
+	}
+	$if linux {
+		mut c := net.listen_udp(if v6 { '[::]:0' } else { '0.0.0.0:0' })!
+		r := C.ct_netif_bind_own(voidptr(&addr), i32(addr.len()), i32(if v6 { 1 } else { 0 }),
+			i32(if j.v6 { 1 } else { 0 }), if j.v6 { j.index } else { u32(0) }, i32(c.sock.handle))
+		if r < 0 {
+			c.close() or {}
+			return error('udp: listen ${laddr}: ${netif_error(r)}')
+		}
+		return c
+	} $else {
+		return listen_udp_shared(laddr)
+	}
+}
+
+// join_on joins `j` on the socket `c`, which comes from listen_udp_own, so that interface's group
+// is all it hears.
+fn join_on(mut c net.UdpConn, j NamedJoin) ! {
+	r := C.ct_netif_join(i64(c.sock.handle), i32(if j.v6 { 1 } else { 0 }), voidptr(&j.addr),
+		i32(j.addr.len()), j.index)
 	if r < 0 {
 		return error(netif_error(r))
 	}
