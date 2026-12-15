@@ -721,6 +721,15 @@ fn test_a_routine_control_or_identifier_that_is_none_is_refused_never_zero() {
 	})!
 	assert !x.routines.any(it.name == 'Start_CheckDependencies')
 	assert x.notes.any(it.contains('Start_CheckDependencies: the constant at byte 2 is coded low byte first; not read'))
+	// at a bit position: shifted bytes, not the value's
+	y := variant_with('routine_bit_pos', fn (s string) string {
+		return s.replace('<BYTE-POSITION>2</BYTE-POSITION>
+                <CODED-VALUE>65281</CODED-VALUE>', '<BYTE-POSITION>2</BYTE-POSITION>
+                <BIT-POSITION>1</BIT-POSITION>
+                <CODED-VALUE>65281</CODED-VALUE>')
+	})!
+	assert !y.routines.any(it.name == 'Start_CheckDependencies')
+	assert y.notes.any(it.contains('Start_CheckDependencies: the constant at byte 2 is coded at bit position 1; not read'))
 }
 
 fn test_routine_answers_laid_out_differently_are_bytes_and_said() {

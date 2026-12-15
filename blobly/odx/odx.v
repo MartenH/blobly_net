@@ -968,9 +968,9 @@ fn const_at(params []flatxml.Node, at_byte int, bits int, mut r Resolve, sn stri
 		if width != bits {
 			return none
 		}
-		// an identifier is the bytes the request carries: low byte first is other bytes than read
-		if bits > 8 && !dct.attr_bool('IS-HIGHLOW-BYTE-ORDER', true) {
-			r.notes << 'service ${sn}: the constant at byte ${at_byte} is coded low byte first; not read'
+		// a header constant is the bytes the request carries: coded any other way, they differ
+		if why := const_coding_refusal(p, dct, bits) {
+			r.notes << 'service ${sn}: the constant at byte ${at_byte} is coded ${why}; not read'
 			return none
 		}
 		raw := p.child('CODED-VALUE').text()
@@ -983,6 +983,26 @@ fn const_at(params []flatxml.Node, at_byte int, bits int, mut r Resolve, sn stri
 			return none
 		}
 		return u64(v)
+	}
+	return none
+}
+
+// const_coding_refusal: how a header constant is coded other than as its value's bytes, high byte
+// first from the start of its byte, none when it is coded so.
+fn const_coding_refusal(p flatxml.Node, dct flatxml.Node, bits int) ?string {
+	bp := p.child('BIT-POSITION')
+	if bp.ok() && (int_of(bp.text()) or { -1 }) != 0 {
+		return 'at bit position ${bp.text().trim_space()}'
+	}
+	t := xsi_type(dct)
+	if t != 'STANDARD-LENGTH-TYPE' {
+		return if t == '' { 'with no xsi:type' } else { 'as a ${t}' }
+	}
+	if dct.child('BIT-MASK').ok() {
+		return 'with a BIT-MASK'
+	}
+	if bits > 8 && !dct.attr_bool('IS-HIGHLOW-BYTE-ORDER', true) {
+		return 'low byte first'
 	}
 	return none
 }
