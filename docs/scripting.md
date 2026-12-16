@@ -93,7 +93,10 @@ scripts/runtests.sh [--project <file.blobnet>] [--project-ports] [--strict] [--i
 - `--timeout <s>` — end the run this many seconds after its scripts start (exit 4); up to 1000000.
 - One or more `.lua` scripts, run in order. With none named, `scripts/runtests.sh` runs every
   file in `tests/`, one invocation per file — which is what CI does. Then `--report` names a
-  directory, which gets one `<suite>.json` per file, and `--timeout` bounds each file.
+  directory, which gets one `<suite>.json` per file, and `--timeout` bounds each file. The files
+  run side by side, one per core and at most 8 (`TEST_JOBS=1 scripts/runtests.sh` for one at a
+  time), each one's output printed as it ends; with `--project`, `--project-ports` or
+  `--interface` they run one at a time, since those can put every file on the same port or wire.
 
 Raw form (what the wrapper runs):
 

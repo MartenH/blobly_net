@@ -140,7 +140,7 @@ RELEASE=1 RUN=0 ./scripts/run_gui.sh        # the release flavour: gcc -O2 (~110
 v -enable-globals run cmd/<tool>/<file>.v   # any other target (V picks tcc: fast to build, slow to run;
                                            # add -cc gcc -cflags -O2 to measure anything)
 ./scripts/unit_tests.sh                    # unit tests — `v -enable-globals test blobly/` at one job per core, at most 8
-./scripts/runtests.sh                       # ALL headless Lua suites (in-process sim) — CI's command
+./scripts/runtests.sh                       # ALL headless Lua suites (in-process sim), at most 8 at once — CI's command
 ./scripts/runtests.sh tests/diag_basic.lua  # or name them: one invocation, one environment
 ```
 
