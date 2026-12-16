@@ -363,7 +363,7 @@ fn (d &Doc) lines() &LineIndex {
 		...d.line_index()
 	}
 	mut expected := unsafe { nil }
-	if C.atomic_compare_exchange_strong_ptr(slot, voidptr(&expected), isize(built)) {
+	if C.atomic_compare_exchange_strong_ptr(slot, voidptr(&expected), int(built)) {
 		return built
 	}
 	free_line_index(built)
@@ -410,7 +410,7 @@ pub fn (d &Doc) line_index() LineIndex {
 	mut starts := [u32(0)]
 	mut k := 0
 	for k < d.src_len {
-		q := unsafe { &u8(C.memchr(voidptr(d.src + k), `\n`, usize(d.src_len - k))) }
+		q := unsafe { &u8(C.memchr(voidptr(d.src + k), `\n`, uint(d.src_len - k))) }
 		if isnil(q) {
 			break
 		}

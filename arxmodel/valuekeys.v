@@ -29,9 +29,30 @@ pub mut:
 	// `definition sep label` given more than once under one parent: a set
 	multi map[string]bool
 mut:
-	// per depth of observe_node, the keys of one parent's children: kept between parents, so
-	// the walk makes no list or map per node
-	keys_at [][]string
+	// observe's scratch, kept between documents: one document's items, by parent
+	items []ParentKey
+	// per name id of the name table item_tab: 1 where the name is an item's of some role, 2
+	// where not, 0 until looked up; most elements are no item, and are passed over by it
+	item_tab  voidptr
+	item_name []u8
+}
+
+// may_be_item reports whether an element's name is that of some role's items: role_of needs
+// asking only then.
+fn (mut vk ValueKeys) may_be_item(n flatxml.Node) bool {
+	if voidptr(n.doc.tab) != vk.item_tab {
+		vk.item_tab = voidptr(n.doc.tab)
+		vk.item_name.clear()
+	}
+	t := int(vk.nm.tag(n.doc, n.i))
+	if t >= vk.item_name.len {
+		vk.item_name << []u8{len: t + 1 - vk.item_name.len}
+	}
+	if vk.item_name[t] == 0 {
+		name := n.doc.tab.name(u32(t))
+		vk.item_name[t] = if vk.roles.any(name in it.items) { u8(1) } else { 2 }
+	}
+	return vk.item_name[t] == 1
 }
 
 // role_of is the identity role an element is an item of, by its name and its parent's, each as
@@ -63,23 +84,55 @@ pub fn (mut vk ValueKeys) observe(models []&Model) {
 	}
 	for m in models {
 		for d in m.set.docs {
-			vk.observe_node(d.root_node(), 0)
+			vk.observe_doc(d)
 		}
 	}
 }
 
-fn (mut vk ValueKeys) observe_node(n flatxml.Node, depth int) {
-	for vk.keys_at.len <= depth {
-		vk.keys_at << []string{}
+// ParentKey is an item's parent (its node index) and its key.
+struct ParentKey {
+	p u32
+	k string
+}
+
+fn compare_parent_key(a &ParentKey, b &ParentKey) int {
+	if a.p != b.p {
+		return if a.p < b.p { -1 } else { 1 }
 	}
-	vk.keys_at[depth].clear()
-	for c in n.children() {
-		if r := vk.role_of(c) {
-			vk.keys_at[depth] << ident_of(c, r, vk.nm)
+	return if a.k < b.k {
+		-1
+	} else if a.k > b.k {
+		1
+	} else {
+		0
+	}
+}
+
+// observe_doc records the definitions one document gives more than once under one parent: its
+// elements in one pass over the document's arrays (not a walk, a call per element), the items
+// then sorted by parent and key.
+fn (mut vk ValueKeys) observe_doc(d &flatxml.Doc) {
+	vk.items.clear()
+	for i in 0 .. d.tag.len {
+		if !d.is_element(u32(i)) {
+			continue
 		}
-		vk.observe_node(c, depth + 1)
+		n := d.node(u32(i))
+		if vk.may_be_item(n) {
+			if r := vk.role_of(n) {
+				vk.items << ParentKey{d.parent[i], ident_of(n, r, vk.nm)}
+			}
+		}
 	}
-	note_repeats(mut vk.keys_at[depth], mut vk.multi)
+	if vk.items.len < 2 {
+		return
+	}
+	vk.items.sort_with_compare(compare_parent_key)
+	for j in 1 .. vk.items.len {
+		if vk.items[j].p == vk.items[j - 1].p && vk.items[j].k == vk.items[j - 1].k {
+			vk.multi[vk.items[j].k] = true
+		}
+	}
 }
 
 // note_repeats adds to multi each key keys holds more than once (sorting keys).
@@ -151,17 +204,15 @@ pub fn with_value_keys(rs flatxml.RuleSet, vk &ValueKeys) flatxml.RuleSet {
 	if vk.roles.len == 0 {
 		return rs
 	}
-	key_fn := fn [vk] (n flatxml.Node) ?string {
-		return vk.key(n)
-	}
 	mut rules := []flatxml.Rule{cap: rs.rules.len}
 	for r in rs.rules {
 		if vk.names_items_of(r) {
-			// the key function reads the same paths, and more
+			// vk reads the same paths, and more
 			rules << flatxml.Rule{
 				...r
 				key:    []
-				key_fn: key_fn
+				key_fn: none
+				keyer:  flatxml.Keyer(vk)
 			}
 		} else {
 			rules << r

@@ -37,9 +37,12 @@ pub fn (m &Merged) write(mut w io.Writer, opts MergedWriteOptions) ! {
 
 // write_file writes the merged view as one XML document to path, as `Doc.write_file` does.
 pub fn (m &Merged) write_file(path string, opts MergedWriteOptions) ! {
-	write_through_temp(path, fn [m, opts] (mut f FileOut) ! {
-		m.write(mut f, opts)!
-	})!
+	mut r := begin_replace(path)!
+	m.write(mut r.f, opts) or {
+		r.abandon()
+		return err
+	}
+	r.commit()!
 }
 
 // xml is the merged view as one XML document.

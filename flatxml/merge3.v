@@ -12,6 +12,8 @@ module flatxml
 // it is when ours changed something below it, and that is a conflict too: no change of either
 // side is dropped without one. A conflict is reported with the node's place in all three versions, and the result is
 // still made, holding ours: a caller for whom a conflict is an error refuses it when there is one.
+// A caller can take theirs at a conflict instead (`Merge3Options.take_theirs`): ours's change is
+// left out, as if ours had not made it, and what is left of ours is merged again.
 //
 // The same is a patch: the changes from A to B, made on C, are the merge of C (ours) and B
 // (theirs) on the base A.
@@ -50,22 +52,89 @@ pub mut:
 	edit      &MEdit = unsafe { nil }
 }
 
-// Refusals is where the conflicts found while applying go: a heap object, so a callback can add
-// to it.
-@[heap]
-struct Refusals {
-mut:
-	list []Conflict
+@[params]
+pub struct Merge3Options {
+pub:
+	into ?IntoFn // where a new element goes (see `ApplyOptions.into`)
+	// asked once of each conflict found: true takes theirs there. `conflicts` holds the rest; a
+	// merge made with less of ours can meet new ones, and those are asked too
+	take_theirs ?fn (c Conflict) bool
 }
 
 // merge3 merges ours and theirs, two changed versions of base, all read by the same rules: the
 // result is edits on the base's documents (`edit`), written as `MEdit` writes them.
-pub fn merge3(base &Merged, ours &Merged, theirs &Merged, opts ApplyOptions) !Merge3 {
-	d1 := diff(base, ours)
+pub fn merge3(base &Merged, ours &Merged, theirs &Merged, opts Merge3Options) !Merge3 {
+	mut d1 := diff(base, ours)
 	d2 := diff(base, theirs)
-	side := side_of(&d1)
-	mut keep, mut conflicts := combine(&d1, &d2, &side)
-	mut me := d1.apply(into: opts.into)!
+	mut m := merge3_of(base, &d1, &d2, opts.into)!
+	take := opts.take_theirs or { return m }
+	mut asked := map[u64]bool{}
+	for {
+		mut taken := []Conflict{}
+		for c in m.conflicts {
+			key := conflict_key(c)
+			if key !in asked {
+				asked[key] = take(c)
+			}
+			if asked[key] {
+				taken << c
+			}
+		}
+		if taken.len == 0 {
+			return m
+		}
+		d1.changes = without_ours(&d1, taken)
+		m = merge3_of(base, &d1, &d2, opts.into)!
+	}
+	return m
+}
+
+// conflict_key tells conflicts apart across the passes of a merge: which change of ours a conflict
+// meets can differ from one pass to the next, as the ones before it are left out.
+fn conflict_key(c Conflict) u64 {
+	return mix(mix(mix(u64(c.kind), u64(c.node.i)), text_hash(c.name)), u64(c.theirs.new.i))
+}
+
+// without_ours is d's changes less those the conflicts meet. A removal by theirs takes all that ours
+// changed in what goes; a change of ours moved into it is met in the next pass.
+fn without_ours(d &Diff, conflicts []Conflict) []Change {
+	mut places := map[u64]bool{}
+	mut gone := map[u32]bool{}
+	for c in conflicts {
+		places[change_key(c.ours)] = true
+		if c.kind == .removed && c.theirs.kind == .removed {
+			gone[c.node.i] = true
+		}
+	}
+	mut out := []Change{cap: d.changes.len}
+	outer: for c in d.changes {
+		if change_key(c) in places {
+			continue
+		}
+		if gone.len > 0 {
+			mut n := anchor_of(c)
+			for n.ok() {
+				if gone[n.i] {
+					continue outer
+				}
+				n = n.parent()
+			}
+		}
+		out << c
+	}
+	return out
+}
+
+// change_key tells the changes of one diff apart.
+fn change_key(c Change) u64 {
+	return mix(mix(mix(u64(c.kind), u64(c.old.i)), u64(c.new.i)), c.akey)
+}
+
+// merge3_of puts the changes of two diffs from base together.
+fn merge3_of(base &Merged, d1 &Diff, d2 &Diff, into ?IntoFn) !Merge3 {
+	side := side_of(d1)
+	mut keep, mut conflicts := combine(d1, d2, &side)
+	mut me := d1.apply(into: into)!
 	// theirs's changes below a node ours copied into another document would land on what it left
 	mut kept := []Change{cap: keep.len}
 	for c in keep {
@@ -83,32 +152,47 @@ pub fn merge3(base &Merged, ours &Merged, theirs &Merged, opts ApplyOptions) !Me
 		}
 		kept << c
 	}
-	// a node theirs would copy into another document stays where it is when ours changed below it
-	mut refused := &Refusals{}
-	across := fn [side, d1, mut refused] (c Change) bool {
-		if k := side.below[c.old.i] {
-			refused.list << Conflict{
-				kind:   .moved
-				node:   c.old
-				ours:   d1.changes[k]
-				theirs: c
-			}
-			return false
-		}
-		return true
+	mut stays := &Stays{
+		side: &side
+		ours: d1.changes
 	}
-	mut rest := d2
+	mut rest := *d2
 	rest.changes = kept
-	rest.apply_to(mut me, into: opts.into, across: across)!
-	conflicts << refused.list
+	rest.apply_with(mut me, into, none, stays)!
+	conflicts << stays.refused
 	return Merge3{
 		base:      base
-		ours:      d1
-		theirs:    d2
+		ours:      *d1
+		theirs:    *d2
 		conflicts: conflicts
-		taken:     kept.len - refused.list.len
+		taken:     kept.len - stays.refused.len
 		edit:      me
 	}
+}
+
+// Stays decides, while theirs is applied, whether a node theirs moves may be copied into another
+// document: not where ours changed something below it. Such a node stays where it is, and that is
+// a conflict.
+@[heap]
+struct Stays {
+	side &Side = unsafe { nil }
+	ours []Change // ours's changes
+mut:
+	refused []Conflict
+}
+
+// allows reports whether theirs's move c may copy its node into another document.
+fn (mut s Stays) allows(c Change) bool {
+	if k := s.side.below[c.old.i] {
+		s.refused << Conflict{
+			kind:   .moved
+			node:   c.old
+			ours:   s.ours[k]
+			theirs: c
+		}
+		return false
+	}
+	return true
 }
 
 // clean reports whether there is no conflict.
@@ -124,7 +208,8 @@ mut:
 	text    map[u32]int   // a base node whose text changed
 	attrs   map[u64]int   // (base node, attribute key)
 	added   map[u32][]int // a base node -> the changes adding under it
-	// a base node something but a removal changes, at it (itself, or a child it gains) or below
+	// a base node something but a removal changes, at it (itself, or a child it gains) or below;
+	// an attribute the rules ignore is no such change, so a removal of the node is not a conflict
 	touched map[u32]int
 	// a base node anything changes at or below, a removal too
 	below map[u32]int
@@ -152,7 +237,9 @@ fn side_of(d &Diff) Side {
 				} else {
 					s.attrs[mix(u64(c.old.i), c.akey)] = k
 				}
-				mark(mut s.touched, d.old, c.old.i, k)
+				if !d.ignores(c) {
+					mark(mut s.touched, d.old, c.old.i, k)
+				}
 				mark(mut s.below, d.old, c.old.i, k)
 			}
 			.added {
@@ -163,6 +250,31 @@ fn side_of(d &Diff) Side {
 		}
 	}
 	return s
+}
+
+// ignores reports whether c changes an attribute the rules let differ, as either side has it.
+fn (d &Diff) ignores(c Change) bool {
+	return c.kind == .attr && (ignored_in(d.old, c.old, c.akey, d.by_ns)
+		|| ignored_in(d.new, c.new, c.akey, d.by_ns))
+}
+
+// ignored_in reports whether node n of m has the attribute akey under a name the rules ignore:
+// spelled so, or by the identity a namespaced one has, as a merge compares them.
+fn ignored_in(m &Merged, n MNode, akey u64, by_ns bool) bool {
+	if m.rules.ignore.len == 0 {
+		return false
+	}
+	for j in 0 .. n.fragment_count() {
+		f := n.fragment(j)
+		lo, hi := f.doc.attr_range(f.i)
+		for x := lo; x < hi; x++ {
+			if attr_key(f.doc, x, by_ns) == akey
+				&& (f.doc.attr_tag[x] in m.rules.ignore || f.doc.attr_id(x) in m.rules.ignore) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mark notes change k at node n of m and every node above it, where none is noted yet.
@@ -237,8 +349,8 @@ fn combine(d1 &Diff, d2 &Diff, ours &Side) ([]Change, []Conflict) {
 		at := anchor_of(c)
 		// below a node ours removes: theirs changes something that is gone
 		if k := removed_above(ours, at) {
-			if c.kind == .removed {
-				continue // removed by ours already, or with a node above it
+			if c.kind == .removed || d2.ignores(c) {
+				continue // removed by ours already, or with a node above it, or nothing to lose
 			}
 			r := d1.changes[k]
 			if !said[r.old.i] {

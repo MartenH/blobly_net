@@ -10,7 +10,7 @@ import os
 // C's int is 32 bits; V3's int is 64, so C callbacks and returns are declared i32.
 fn C.open(path &char, flags i32, mode i32) i32
 fn C.close(fd i32) i32
-fn C.madvise(addr voidptr, len usize, advice i32) i32
+fn C.madvise(addr voidptr, len uint, advice i32) i32
 fn C.fchmod(fd i32, mode u32) i32
 fn C.fsync(fd i32) i32
 
@@ -20,18 +20,18 @@ fn map_bytes(path string, size int) !&u8 {
 	if fd < 0 {
 		return error('${path}: cannot open file')
 	}
-	p := unsafe { C.mmap(nil, usize(size), C.PROT_READ, C.MAP_PRIVATE, fd, 0) }
+	p := unsafe { C.mmap(nil, uint(size), C.PROT_READ, C.MAP_PRIVATE, fd, 0) }
 	C.close(fd)
 	if u64(p) == max_u64 { // MAP_FAILED
 		return error('${path}: cannot map file')
 	}
 	// One forward pass reads the whole file; ask the kernel to read ahead.
-	unsafe { C.madvise(p, usize(size), C.MADV_SEQUENTIAL) }
+	unsafe { C.madvise(p, uint(size), C.MADV_SEQUENTIAL) }
 	return unsafe { &u8(p) }
 }
 
 fn unmap_file(p &u8, len int) {
-	unsafe { C.munmap(voidptr(p), usize(len)) }
+	unsafe { C.munmap(voidptr(p), uint(len)) }
 }
 
 // sys_create creates path exclusively for writing, with keep's permission bits if given.
@@ -46,7 +46,7 @@ fn sys_create(path string, keep ?u32) i32 {
 }
 
 fn sys_write(fd i32, p voidptr, n int) int {
-	return int(C.write(fd, p, usize(n)))
+	return int(C.write(fd, p, uint(n)))
 }
 
 fn sys_close(fd i32) i32 {

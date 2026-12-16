@@ -45,6 +45,9 @@ repeated_choice_as_mixed = true
 # reported. Differs from [TPS_GST_00382] ("ignore").
 file_info_comment = "compare"
 
+# As in policy.toml.
+in_every_fragment = []
+
 [schema]
 # Which release governs a model whose files declare several: "newest_declared", the newest the
 # files declare, or the newest at hand when that one is not.

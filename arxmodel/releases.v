@@ -67,6 +67,17 @@ pub mut:
 	unranked []int  // schemas whose names give no release
 }
 
+// Ranked is a schema's index and its release.
+struct Ranked {
+	index int
+	rel   Release
+}
+
+fn compare_ranked(a &Ranked, b &Ranked) int {
+	c := a.rel.compare(b.rel)
+	return if c != 0 { c } else { a.index - b.index }
+}
+
 // choose_governing picks, for each namespace the documents declare, the schema that governs.
 // Releases rank only within a family; where a namespace has several, the family most documents
 // declare is ranked and the others are reported.
@@ -118,10 +129,9 @@ pub fn (mut sc Schemas) choose_governing() {
 				g.ranked << k
 			}
 		}
-		g.ranked.sort_with_compare(fn [rels] (a &int, b &int) int {
-			c := rels[*a].compare(rels[*b])
-			return if c != 0 { c } else { *a - *b }
-		})
+		mut ranked := g.ranked.map(Ranked{it, rels[it]})
+		ranked.sort_with_compare(compare_ranked)
+		g.ranked = ranked.map(it.index)
 		for k in g.ranked {
 			compiled := sc.uses[k].rules != unsafe { nil }
 			vs := if g.newest < 0 { 1 } else { rels[k].compare(rels[g.newest]) }
@@ -142,7 +152,7 @@ pub fn (mut sc Schemas) choose_governing() {
 			} else if compiled.len > 1 {
 				g.note = 'no release can be read from the names of the schemas compiled'
 			} else {
-				g.note = 'no schema compiled'
+				g.note = 'no schema compiled; one can be named to govern (--schema, or `schema` in a model file)'
 			}
 		} else if sc.uses[g.newest].rules == unsafe { nil } {
 			g.note = 'the newest declared, ${sc.uses[g.newest].name}, ${sc.uses[g.newest].error}; the newest at hand governs'

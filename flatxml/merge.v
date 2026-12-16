@@ -210,7 +210,9 @@ pub fn (s &DocSet) merge(rules RuleSet) !&Merged {
 		m.listed.free()
 		m.runs.free()
 		m.keyed_at.free()
-		m.keys.free()
+		// the keys are views into the documents: free the list, not the texts it points at
+		mut key_list := &array(&m.keys)
+		key_list.free()
 		m.group.free()
 		m.missing.free()
 		m.kid_sort.free()
@@ -460,28 +462,10 @@ fn (mut m Merged) aggregation(p u32, k int, e_ int) {
 	r := m.kids[k].rule
 	rule := &m.rules.rules[r]
 	mut e := e_
-	if rule.ordered && rule.kind != .single {
-		// every child from the first document they come from
-		first := m.kids[k].doc
-		mut kept := k
-		mut dropped := []Node{}
-		for j in k .. e {
-			if m.kids[j].doc == first {
-				put(m.kids, kept, m.kids[j])
-				kept++
-			} else {
-				dropped << m.kid_node(j)
-			}
-		}
-		if dropped.len > 0 {
-			m.problems << Problem{
-				kind: .ordered_split
-				node: p
-				what: m.set.tab.name(m.kids[k].tag)
-				at:   first_then(m.kid_node(k), dropped)
-			}
-			e = kept
-		}
+	// an ordered rule's children come from one document; where it merges by key, from several
+	// that give the same ones, which keyed tells by their keys
+	if rule.ordered && rule.kind != .single && !(rule.kind == .keyed && rule.merge) {
+		e = m.first_document(p, k, e)
 	}
 	match rule.kind {
 		.each {
@@ -509,6 +493,73 @@ fn (mut m Merged) aggregation(p u32, k int, e_ int) {
 			m.keyed(p, rule, r, k, e)
 		}
 	}
+}
+
+// first_document keeps, of kids[k .. e], the children of p under an ordered rule, those of the
+// first document they come from, and reports the others: the end of those kept.
+fn (mut m Merged) first_document(p u32, k int, e int) int {
+	first := m.kids[k].doc
+	mut kept := k
+	mut dropped := []Node{}
+	for j in k .. e {
+		if m.kids[j].doc == first {
+			put(m.kids, kept, m.kids[j])
+			kept++
+		} else {
+			dropped << m.kid_node(j)
+		}
+	}
+	if dropped.len == 0 {
+		return e
+	}
+	m.problems << Problem{
+		kind: .ordered_split
+		node: p
+		what: m.set.tab.name(m.kids[k].tag)
+		at:   first_then(m.kid_node(k), dropped)
+	}
+	return kept
+}
+
+// same_in_each reports whether every document that gives kids[k .. e], whose keys keyed has
+// read, gives the same children: as many, of the same names and keys, in the same order. A
+// child without a key is one of its own in each document, so there is none, unless the rule
+// makes those of one name the child of the empty key.
+fn (m &Merged) same_in_each(rule &CRule, k int, e int) bool {
+	if m.missing.len > 0 && rule.keyless != .empty {
+		return false
+	}
+	// the first document's children come first: a node's fragments are in the set's order
+	mut n := k + 1
+	for n < e && m.kids[n].doc == m.kids[k].doc {
+		n++
+	}
+	len := n - k
+	if (e - k) % len != 0 {
+		return false
+	}
+	fold := m.rules.fold
+	for j in n .. e {
+		// its counterpart in the first document; another document starts where that one's
+		// children are all met, and nowhere else
+		x := (j - k) % len
+		if (m.kids[j].doc != m.kids[j - 1].doc) != (x == 0) {
+			return false
+		}
+		if m.kids[j].tag != m.kids[k + x].tag || compare_keys(m.keys[j - k], m.keys[x], fold) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// keep_below cuts a list of kid indexes, in ascending order, to those below e.
+fn keep_below(mut list []int, e int) {
+	mut n := list.len
+	for n > 0 && list[n - 1] >= e {
+		n--
+	}
+	list.trim(n)
 }
 
 // group_names puts the kids listed in order[base ..] together by name, the names in the order
@@ -559,6 +610,15 @@ fn (mut m Merged) keyed(p u32, rule &CRule, r u32, k int, e int) {
 		}
 		m.keys << ''
 		m.missing << j
+	}
+	// an ordered rule that merges: the children of every document where each gives the same
+	// ones in the same order, which is then their order; else those of the first document
+	if rule.ordered && rule.merge && m.kids[e - 1].doc != m.kids[k].doc
+		&& !m.same_in_each(rule, k, e) {
+		kept := m.first_document(p, k, e)
+		m.keys.trim(kept - k)
+		keep_below(mut m.order, kept)
+		keep_below(mut m.missing, kept)
 	}
 	fold := m.rules.fold
 	keys := m.keys
@@ -919,9 +979,17 @@ fn lower(c u8) u8 {
 // compare_keys orders two keys by their bytes, or by their bytes in lower case.
 fn compare_keys(a string, b string, fold bool) int {
 	n := if a.len < b.len { a.len } else { b.len }
+	// as written: one memcmp, not a checked index per byte (keys share long prefixes)
+	if !fold {
+		c := if n == 0 { 0 } else { unsafe { C.memcmp(a.str, b.str, n) } }
+		if c != 0 {
+			return if c < 0 { -1 } else { 1 }
+		}
+		return a.len - b.len
+	}
 	for i in 0 .. n {
-		x := if fold { lower(a[i]) } else { a[i] }
-		y := if fold { lower(b[i]) } else { b[i] }
+		x := lower(unsafe { a.str[i] })
+		y := lower(unsafe { b.str[i] })
 		if x != y {
 			return if x < y { -1 } else { 1 }
 		}

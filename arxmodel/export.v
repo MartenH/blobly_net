@@ -32,9 +32,11 @@ pub fn export(c &Checked, m &Model, sc &Schemas, path string) ![]string {
 fn root_location(c &Checked, m &Model, sc &Schemas, d &flatxml.Doc, i u32, path string) ([]flatxml.EAttr, []string) {
 	ns := d.ns_uri(d.ns_of(i))
 	mut docs := []int{}
+	mut stated := false
 	for u in sc.uses {
 		if u.name == c.governing && u.ns == ns {
 			docs << u.docs
+			stated = stated || u.stated
 		}
 	}
 	if docs.len == 0 {
@@ -43,8 +45,12 @@ fn root_location(c &Checked, m &Model, sc &Schemas, d &flatxml.Doc, i u32, path 
 		]
 	}
 	docs.sort()
+	// a schema the caller named has no location in the files: its name is what it can be found by
 	gd := m.set.docs[docs[0]]
-	location, note := relocate(declared_schema(gd).location, gd.path, path)
+	mut location, mut note := c.governing, ''
+	if !stated {
+		location, note = relocate(declared_schema(gd).location, gd.path, path)
+	}
 	mut notes := if note == '' { []string{} } else { [note] }
 	pair := '${ns} ${location}'
 	if a := schema_location_attr(d, i) {
@@ -101,16 +107,16 @@ fn relocate(location string, from string, to string) (string, string) {
 	if to == '-' {
 		return location, 'xsi:schemaLocation names ${location} as ${from} does, relative to that file'
 	}
-	from_dir := os.real_path(os.dir(from))
-	to_dir := os.real_path(os.dir(os.abs_path(to)))
-	if from_dir == to_dir {
+	src_dir := os.real_path(os.dir(from))
+	dst_dir := os.real_path(os.dir(os.abs_path(to)))
+	if src_dir == dst_dir {
 		return location, ''
 	}
-	target := os.join_path(from_dir, location)
+	target := os.join_path(src_dir, location)
 	if !os.exists(target) {
-		return location, 'xsi:schemaLocation names ${location} as ${from} does: no such file beside it to locate from ${to_dir}'
+		return location, 'xsi:schemaLocation names ${location} as ${from} does: no such file beside it to locate from ${dst_dir}'
 	}
-	return relative_path(to_dir, os.real_path(target)), ''
+	return relative_path(dst_dir, os.real_path(target)), ''
 }
 
 // relative_path is the path of target from directory dir, both absolute.

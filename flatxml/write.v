@@ -51,34 +51,57 @@ pub fn (d &Doc) write_file(path string, opts WriteOptions) ! {
 
 // write_file_with writes d to path as plan says, as write_file describes.
 fn write_file_with(d &Doc, path string, plan Plan) ! {
-	write_through_temp(path, fn [d, plan] (mut f FileOut) ! {
-		mut e := emitter_to(d, mut f, plan)
-		e.walk(0)!
-		e.flush()!
-	})!
+	mut r := begin_replace(path)!
+	mut e := emitter_to(d, mut r.f, plan)
+	e.walk(0) or {
+		r.abandon()
+		return err
+	}
+	e.flush() or {
+		r.abandon()
+		return err
+	}
+	r.commit()!
 }
 
-// write_through_temp has emit write a file that replaces path once it is complete and on disk,
-// as write_file describes.
-fn write_through_temp(path string, emit fn (mut f FileOut) !) ! {
+// Replacement is a file being written that replaces path once it is complete and on disk, as
+// write_file describes: a temporary file in the same directory until then.
+struct Replacement {
+	target string // the file replaced: path, or the file a symbolic link at path points to
+	tmp    string
+mut:
+	f FileOut
+}
+
+// begin_replace creates the temporary file that is to replace path.
+fn begin_replace(path string) !Replacement {
 	target := if os.is_link(path) { os.real_path(path) } else { path }
 	keep := if st := os.stat(target) { ?u32(st.mode) } else { ?u32(none) }
 	tmp := '${target}.${os.getpid()}.tmp'
-	mut f := create_file(tmp, keep)!
-	emit(mut f) or {
-		f.close() or {}
-		os.rm(tmp) or {}
+	return Replacement{
+		target: target
+		tmp:    tmp
+		f:      create_file(tmp, keep)!
+	}
+}
+
+// abandon closes and removes the temporary file, leaving path as it was.
+fn (mut r Replacement) abandon() {
+	r.f.close() or {}
+	os.rm(r.tmp) or {}
+}
+
+// commit puts the temporary file on disk and in place of path.
+fn (mut r Replacement) commit() ! {
+	r.f.sync_and_close() or {
+		os.rm(r.tmp) or {}
 		return err
 	}
-	f.sync_and_close() or {
-		os.rm(tmp) or {}
+	replace_file(r.tmp, r.target) or {
+		os.rm(r.tmp) or {}
 		return err
 	}
-	replace_file(tmp, target) or {
-		os.rm(tmp) or {}
-		return err
-	}
-	sync_dir(os.dir(target))!
+	sync_dir(os.dir(r.target))!
 }
 
 // span is the bytes of node i in the source, `lo .. hi`: an element from its `<` to the end of
