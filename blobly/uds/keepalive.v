@@ -68,15 +68,15 @@ pub fn (c Client) on_heap() &Client {
 	}
 }
 
-// KeepAliveHost is how a keep-alive reaches its client: `acquire` takes the caller's lock and
+// KeepAliveReach is how a keep-alive reaches its client: `acquire` takes the caller's lock and
 // gives the client (none: nothing to keep alive now — a lost connection, a closing handle; the lock
-// is then not held), `release` lets the lock go, and `failed`, when set, is told of a keep-alive
-// that failed, the lock still held (a binding marks a lost connection).
-pub struct KeepAliveHost {
-pub:
-	acquire fn () ?&Client @[required]
-	release fn () @[required]
-	failed  fn (IError) = unsafe { nil }
+// is then not held), `release` lets the lock go, and `failed` is told of a keep-alive that failed,
+// the lock still held (a binding marks a lost connection).
+pub interface KeepAliveReach {
+mut:
+	acquire() ?&Client
+	release()
+	failed(err IError)
 }
 
 // KeepAliveStatus is a keep-alive as it is now: how many it sent, how many failed and the last
@@ -93,8 +93,8 @@ pub:
 @[heap]
 pub struct KeepAlive {
 	period_ms int
-	host      KeepAliveHost
 mut:
+	reach    KeepAliveReach
 	mu       sync.Mutex
 	asked    bool
 	out      bool
@@ -104,14 +104,14 @@ mut:
 	said     u64 // failures already taken by take_failure
 }
 
-// keep_alive starts a keep-alive every `period_ms` on the client `host` reaches.
-pub fn keep_alive(period_ms int, host KeepAliveHost) !&KeepAlive {
+// keep_alive_on starts a keep-alive every `period_ms` on the client `reach` reaches.
+pub fn keep_alive_on(period_ms int, reach KeepAliveReach) !&KeepAlive {
 	if period_ms < keepalive_min_ms || period_ms > keepalive_max_ms {
 		return error('a keep-alive period of ${period_ms} ms: give ${keepalive_min_ms} .. ${keepalive_max_ms}')
 	}
 	mut k := &KeepAlive{
 		period_ms: period_ms
-		host:      host
+		reach:     reach
 		out:       true
 	}
 	spawn k.run()
@@ -126,13 +126,13 @@ fn (mut k KeepAlive) run() {
 	}
 	for !k.is_asked() {
 		time.sleep(20 * time.millisecond)
-		mut c := k.host.acquire() or { continue }
+		mut c := k.reach.acquire() or { continue }
 		if k.is_asked() {
-			k.host.release()
+			k.reach.release()
 			return
 		}
 		if !keepalive_due(c.state.session, c.last_tx_ns, time.sys_mono_now(), k.period_ms) {
-			k.host.release()
+			k.reach.release()
 			continue
 		}
 		failure := c.keep_alive_once()
@@ -141,11 +141,11 @@ fn (mut k KeepAlive) run() {
 		// an exchange the client's own stop ended is no failure: its handle is closing
 		stopped := c.stopping()
 		if e := failure {
-			if !stopped && k.host.failed != unsafe { nil } {
-				k.host.failed(e)
+			if !stopped {
+				k.reach.failed(e)
 			}
 		}
-		k.host.release()
+		k.reach.release()
 		k.mu.lock()
 		if outcome == .ok {
 			k.sent++

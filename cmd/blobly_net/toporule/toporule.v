@@ -91,6 +91,25 @@ pub fn buses_of(n Node, n_buses int) []int {
 	return out
 }
 
+// Span is a multi-bus node with its first and last bus, the keys its column is chosen by.
+struct Span {
+	node  int
+	first int
+	last  int
+}
+
+// span_order puts multi-bus nodes by their first bus, then the longest first, then in the order
+// given.
+fn span_order(a &Span, b &Span) int {
+	if a.first != b.first {
+		return a.first - b.first
+	}
+	if a.last != b.last {
+		return b.last - a.last
+	}
+	return a.node - b.node
+}
+
 // layout places the buses and nodes.
 pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	mut label_w := f32(0)
@@ -152,23 +171,14 @@ pub fn layout(buses []Bus, nodes []Node, m Metrics) Layout {
 	}
 	// the multi-bus nodes by their first bus, the longest first; each in the first column whose
 	// last node's buses all lie above its own
-	mut multi := []int{}
+	mut spans := []Span{}
 	for i in 0 .. nodes.len {
 		if on[i].len > 1 {
-			multi << i
+			spans << Span{i, on[i][0], on[i].last()}
 		}
 	}
-	multi.sort_with_compare(fn [on] (a &int, b &int) int {
-		ta, tb := on[*a][0], on[*b][0]
-		if ta != tb {
-			return ta - tb
-		}
-		la, lb := on[*a].last(), on[*b].last()
-		if la != lb {
-			return lb - la
-		}
-		return *a - *b
-	})
+	spans.sort_with_compare(span_order)
+	multi := spans.map(it.node)
 	mut col_end := []int{} // per column: the last bus of its lowest node
 	mut col_w := []f32{}
 	for i in multi {

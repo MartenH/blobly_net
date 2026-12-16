@@ -182,9 +182,6 @@ fn test_a_connection_sender_holds_no_cyclic_generator_back() {
 	msg := db.message_named('Conn') or { panic('no Conn') }
 	mut s := r.start_cyclic(cyclic.Target{
 		iface: 'inproc:HWTP_CONN'
-		open:  fn () !transport.Bus {
-			return transport.open('inproc:HWTP_CONN')
-		}
 	}, cyclic.Spec{
 		by_message: true
 		message:    msg
@@ -225,9 +222,6 @@ fn test_a_sender_stopped_mid_connection_aborts_it() {
 	msg := db.message_named('Conn') or { panic('no Conn') }
 	mut s := r.start_cyclic(cyclic.Target{
 		iface: 'inproc:HWTP_ABORT'
-		open:  fn () !transport.Bus {
-			return transport.open('inproc:HWTP_ABORT')
-		}
 	}, cyclic.Spec{
 		by_message: true
 		message:    msg

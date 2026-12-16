@@ -490,22 +490,38 @@ fn layer_rank(tag string) int {
 // order puts the chain in inheritance precedence: by layer kind, then nearer before farther, then
 // in the order the PARENT-REFS name them; what a layer passes on travels with it.
 fn (mut r Resolve) order() {
-	ranks := r.chain.map(layer_rank(it.name()))
-	depths := r.depth.clone()
-	mut idx := []int{len: r.chain.len, init: index}
-	idx.sort_with_compare(fn [ranks, depths] (a &int, b &int) int {
-		if ranks[*a] != ranks[*b] {
-			return ranks[*a] - ranks[*b]
+	mut keys := []LayerKey{cap: r.chain.len}
+	for i, layer in r.chain {
+		keys << LayerKey{
+			rank:  layer_rank(layer.name())
+			depth: r.depth[i]
+			i:     i
 		}
-		if depths[*a] != depths[*b] {
-			return depths[*a] - depths[*b]
-		}
-		return *a - *b
-	})
-	r.chain = idx.map(r.chain[it])
-	r.depth = idx.map(r.depth[it])
-	r.comms = idx.map(r.comms[it])
-	r.dops = idx.map(r.dops[it])
+	}
+	keys.sort_with_compare(by_precedence)
+	r.chain = keys.map(r.chain[it.i])
+	r.depth = keys.map(r.depth[it.i])
+	r.comms = keys.map(r.comms[it.i])
+	r.dops = keys.map(r.dops[it.i])
+}
+
+// LayerKey is a layer's place in inheritance precedence: its kind's rank, its depth, its place in
+// the chain as walked.
+struct LayerKey {
+	rank  int
+	depth int
+	i     int
+}
+
+// by_precedence orders keys by layer kind, then nearer before farther, then as walked.
+fn by_precedence(a &LayerKey, b &LayerKey) int {
+	if a.rank != b.rank {
+		return a.rank - b.rank
+	}
+	if a.depth != b.depth {
+		return a.depth - b.depth
+	}
+	return a.i - b.i
 }
 
 // common is the names in both `a` and `b`.

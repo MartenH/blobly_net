@@ -52,9 +52,6 @@ fn test_hundreds_of_periodic_sources_share_one_loop_per_wire() {
 			senders << r.start_cyclic(cyclic.Target{
 				iface: iface
 				row:   'M${b}'
-				open:  fn [iface] () !transport.Bus {
-					return transport.open(iface)
-				}
 			}, cyclic.Spec{
 				id:        u32(0x500 + b * 16 + k)
 				data:      [u8(2)]

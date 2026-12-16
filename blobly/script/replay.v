@@ -109,13 +109,7 @@ fn l_replay_start(l lua.State) i32 {
 			?[]string(l.arg_str(5).split('\n').filter(it != ''))
 		}
 		bus:     if l.arg_is_nil(6) { '' } else { l.arg_str(6) }
-		give_up: if env.deadline != 0 {
-			fn [env] () bool {
-				return env.expired()
-			}
-		} else {
-			unsafe { nil }
-		}
+		give_up: env.at_deadline // the run's one deadline closure; nil without a deadline
 		open:    if isnil(env.reproducer) { env.opener } else { env.reproducer }
 	) or { return l.fail(err.msg()) }
 	env.replays << s
@@ -232,11 +226,7 @@ fn l_record_start(l lua.State) i32 {
 		iface: it.iface
 	})) or { return l.fail(err.msg()) }
 	mut rec := r
-	if env.deadline != 0 {
-		rec.give_up = fn [env] () bool {
-			return env.expired()
-		}
-	}
+	rec.give_up = env.at_deadline // the run's one deadline closure; nil without a deadline
 	env.records << rec
 	if env.expired() {
 		rec.stop() or {} // a start that outlasted the run's deadline records nothing past it

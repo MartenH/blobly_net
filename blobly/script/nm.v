@@ -94,11 +94,18 @@ fn (mut env Env) nm_of(name string) !&nm.Listener {
 // 'timeout' for nothing, look_was_spent for a look stopped at its bound), hand a frame read to its
 // readings (`frame`), say a read found nothing (`idle`), and whether the run's deadline has cut the
 // wait (`expired`). Apart from the bus so a test drives the loop on synthetic events.
-struct ReadOps {
-	recv    fn (int) !transport.CanFrame @[required]
-	frame   fn (transport.CanFrame)      @[required]
-	idle    fn ()                        @[required]
-	expired fn () bool                   @[required]
+interface ReadOps {
+mut:
+	recv(ms int) !transport.CanFrame
+	frame(f transport.CanFrame)
+	idle()
+	expired() bool
+}
+
+// Until is what a wait asks after every read: whether it is met.
+interface Until {
+mut:
+	met() bool
 }
 
 // read_loop reads until `deadline` (sys_mono_now) has passed or `done` holds. `done` is asked
@@ -107,10 +114,10 @@ struct ReadOps {
 // first ask and is a look (it waits for nothing), so a reading is brought up to now before it is
 // asked. A read waits at most `slice_ms`; a deadline already past is one look. Answers whether
 // `done` held; a wait the run's deadline cut is an error (timeout_note).
-fn read_loop(ops ReadOps, deadline u64, read_first bool, slice_ms int, done fn () bool) !bool {
+fn read_loop(mut ops ReadOps, deadline u64, read_first bool, slice_ms int, mut done Until) !bool {
 	mut first := true
 	for {
-		if !(first && read_first) && done() {
+		if !(first && read_first) && done.met() {
 			return true
 		}
 		now := time.sys_mono_now()
@@ -137,7 +144,7 @@ fn read_loop(ops ReadOps, deadline u64, read_first bool, slice_ms int, done fn (
 				if rest > 0 {
 					time.sleep(rest * time.nanosecond)
 				}
-				return done()
+				return done.met()
 			}
 			continue
 		}
@@ -146,29 +153,40 @@ fn read_loop(ops ReadOps, deadline u64, read_first bool, slice_ms int, done fn (
 	return false
 }
 
-// read_until is read_loop on channel `name`: every frame read goes to the channel's readings
-// (frame_read) and its E2E reader.
-fn (mut env Env) read_until(name string, deadline u64, read_first bool, slice_ms int, done fn () bool) !bool {
-	mut bus := env.bus_for(name)!
-	ep := unsafe { &env }
-	ops := ReadOps{
-		recv:    fn [mut bus] (ms int) !transport.CanFrame {
-			return bus.recv(ms)
-		}
-		frame:   fn [ep, name] (f transport.CanFrame) {
-			mut e := unsafe { ep }
-			e.frame_read(name, f, transport.received_now(f))
-			_ = e.e2e_verdict(name, f) or { E2eSeen{} } // its message's E2E reader sees every frame the script reads
-		}
-		idle:    fn [ep, name] () {
-			mut e := unsafe { ep }
-			e.read_idle(name)
-		}
-		expired: fn [ep] () bool {
-			return ep.expired()
-		}
+// ChanReads is read_loop's ReadOps on the script's handle on channel `name`: every frame read goes
+// to the channel's readings (frame_read) and its E2E reader.
+struct ChanReads {
+	name string
+mut:
+	env &Env
+	bus &transport.MeteredBus
+}
+
+fn (mut c ChanReads) recv(ms int) !transport.CanFrame {
+	return c.bus.recv(ms)
+}
+
+fn (mut c ChanReads) frame(f transport.CanFrame) {
+	c.env.frame_read(c.name, f, transport.received_now(f))
+	_ = c.env.e2e_verdict(c.name, f) or { E2eSeen{} } // its message's E2E reader sees every frame the script reads
+}
+
+fn (mut c ChanReads) idle() {
+	c.env.read_idle(c.name)
+}
+
+fn (mut c ChanReads) expired() bool {
+	return c.env.expired()
+}
+
+// read_until is read_loop on channel `name` (ChanReads).
+fn (mut env Env) read_until(name string, deadline u64, read_first bool, slice_ms int, mut done Until) !bool {
+	mut ops := ChanReads{
+		name: name
+		env:  unsafe { &env }
+		bus:  env.bus_for(name)!
 	}
-	return read_loop(ops, deadline, read_first, slice_ms, done) or {
+	return read_loop(mut ops, deadline, read_first, slice_ms, mut done) or {
 		if err.msg() == timeout_note {
 			return err
 		}
@@ -176,20 +194,61 @@ fn (mut env Env) read_until(name string, deadline u64, read_first bool, slice_ms
 	}
 }
 
-// nm_read reads channel `name` into `lis` until `deadline` or `done` holds for its reading, which
-// is asked after every read (read_loop); each read waits at most the cluster's timeout, so a node
-// going silent is read as soon as it can be. Answers whether it held.
-fn (mut env Env) nm_read(name string, lis &nm.Listener, deadline u64, done fn (nm.View) bool) !bool {
-	slice := if lis.trk.cfg.timeout_ms < 100 { lis.trk.cfg.timeout_ms } else { 100 }
-	return env.read_until(name, deadline, true, slice, nm_asks(lis, done))!
+// NmAsk is what a wait asks of an NM reading.
+interface NmAsk {
+mut:
+	holds(v nm.View) bool
 }
 
-// nm_asks is a wait's question of `lis`, for read_loop: `done` of its reading as it is now, at
+// NmAsks is a wait's question of `lis`, for read_loop: `ask` of its reading as it is now, at
 // every turn — nothing about the reading is cached, so nothing it changed goes unasked.
-fn nm_asks(lis &nm.Listener, done fn (nm.View) bool) fn () bool {
-	return fn [lis, done] () bool {
-		return done(lis.reading())
+struct NmAsks {
+	lis &nm.Listener
+mut:
+	ask NmAsk
+}
+
+fn (mut a NmAsks) met() bool {
+	return a.ask.holds(a.lis.reading())
+}
+
+// NmState is __nm_wait's question: the reading in `state` and, with `check`, kept awake by exactly
+// the names `want` (sorted), in any order.
+struct NmState {
+	state string
+	check bool
+	want  []string
+}
+
+fn (mut s NmState) holds(v nm.View) bool {
+	if v.state.str() != s.state {
+		return false
 	}
+	if !s.check {
+		return true
+	}
+	mut got := v.keepers.clone()
+	got.sort()
+	return got == s.want
+}
+
+// NmWindow is __nm_reading's question: none, the window is read to its end.
+struct NmWindow {}
+
+fn (mut w NmWindow) holds(_ nm.View) bool {
+	return false
+}
+
+// nm_read reads channel `name` into `lis` until `deadline` or `ask` holds for its reading, which
+// is asked after every read (read_loop); each read waits at most the cluster's timeout, so a node
+// going silent is read as soon as it can be. Answers whether it held.
+fn (mut env Env) nm_read(name string, lis &nm.Listener, deadline u64, ask NmAsk) !bool {
+	slice := if lis.trk.cfg.timeout_ms < 100 { lis.trk.cfg.timeout_ms } else { 100 }
+	mut done := NmAsks{
+		lis: unsafe { lis }
+		ask: ask
+	}
+	return env.read_until(name, deadline, true, slice, mut done)!
 }
 
 // __nm_listen(channel, lo, hi, ext, timeout_ms): read the channel as NM from now on, by its own
@@ -230,9 +289,7 @@ fn l_nm_reading(l lua.State) i32 {
 	deadline := time.sys_mono_now() + u64(if ms > 0 { ms } else { 0 }) * 1_000_000
 	lis := env.nm_of(name) or { return l.fail(err.msg()) }
 	if ms > 0 {
-		env.nm_read(name, lis, deadline, fn (v nm.View) bool {
-			return false
-		}) or {
+		env.nm_read(name, lis, deadline, NmWindow{}) or {
 			if err.msg() == timeout_note {
 				return timeout_at(l)
 			}
@@ -259,16 +316,10 @@ fn l_nm_wait(l lua.State) i32 {
 	}
 	want.sort()
 	lis := env.nm_of(name) or { return l.fail(err.msg()) }
-	matched := env.nm_read(name, lis, deadline, fn [state, check, want] (v nm.View) bool {
-		if v.state.str() != state {
-			return false
-		}
-		if !check {
-			return true
-		}
-		mut got := v.keepers.clone()
-		got.sort()
-		return got == want
+	matched := env.nm_read(name, lis, deadline, NmState{
+		state: state
+		check: check
+		want:  want
 	}) or {
 		if err.msg() == timeout_note {
 			return timeout_at(l)

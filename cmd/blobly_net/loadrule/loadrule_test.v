@@ -1,20 +1,20 @@
 module loadrule
 
-// 500 kbit/s, the formula transport.load_percent answers with in the app.
-fn at_500k(bits f64, ms i64) f32 {
-	return f32(100.0 * bits / (500000.0 * f64(ms) / 1000.0))
+// the formula transport.load_percent answers with in the app; the tests' wire runs at 500 kbit/s.
+fn percent(bits f64, ms i64, nominal int) f32 {
+	return f32(100.0 * bits / (f64(nominal) * f64(ms) / 1000.0))
 }
 
 // A RUNNING ROW CLOSES AN INTERVAL A SECOND, and not before. 135 000 bit-times in a second at
 // 500 kbit/s is 27 %.
 fn test_running_row_closes_a_second_into_the_history() {
 	mut w := Wire{}
-	assert !roll(mut w, .running, 1000, at_500k), 'first roll only opens the interval'
+	assert !roll(mut w, .running, 1000, 500000, percent), 'first roll only opens the interval'
 	assert w.at == 1000
 	w.bits = 135000
-	assert !roll(mut w, .running, 1500, at_500k), 'half a second is not an interval'
+	assert !roll(mut w, .running, 1500, 500000, percent), 'half a second is not an interval'
 	assert w.bits == 135000, 'and the bits are still in flight'
-	assert roll(mut w, .running, 2000, at_500k)
+	assert roll(mut w, .running, 2000, 500000, percent)
 	assert w.pct == f32(27.0)
 	assert w.hist == [f32(27.0)]
 	assert w.bits == 0
@@ -26,10 +26,10 @@ fn test_history_keeps_sixty_seconds() {
 	mut w := Wire{
 		at: 0
 	}
-	roll(mut w, .running, 1000, at_500k)
+	roll(mut w, .running, 1000, 500000, percent)
 	for i in 1 .. 62 {
 		w.bits = f64(i) * 5000.0
-		roll(mut w, .running, 1000.0 + f64(i) * 1000.0, at_500k)
+		roll(mut w, .running, 1000.0 + f64(i) * 1000.0, 500000, percent)
 	}
 	assert w.hist.len == keep
 	// the first closed second (5000 bits = 1 %) is gone, the second one (2 %) is the oldest
@@ -45,16 +45,16 @@ fn test_spawning_row_keeps_its_bits_and_rebases_the_interval() {
 		at: 1000
 	}
 	w.bits = 20000 // a tap's sends, accepted while the reader was on its way
-	assert !roll(mut w, .spawning, 2500, at_500k)
-	assert !roll(mut w, .spawning, 4000, at_500k)
+	assert !roll(mut w, .spawning, 2500, 500000, percent)
+	assert !roll(mut w, .spawning, 4000, 500000, percent)
 	assert w.hist.len == 0, 'nothing closed while spawning'
 	assert w.bits == 20000, 'the sends stay: they were on the wire'
 	assert w.at == 4000, 'rebased to the last spawning roll'
 	// the reader runs: one honest second later, the first sample covers THAT second plus the
 	// sends that were waiting — not a 4-second window
-	assert !roll(mut w, .running, 4500, at_500k)
+	assert !roll(mut w, .running, 4500, 500000, percent)
 	w.bits += 115000
-	assert roll(mut w, .running, 5000, at_500k)
+	assert roll(mut w, .running, 5000, 500000, percent)
 	assert w.pct == f32(27.0)
 }
 
@@ -67,13 +67,13 @@ fn test_unread_row_drops_interval_and_history() {
 		pct:  12
 		hist: [f32(10), 11, 12]
 	}
-	assert !roll(mut w, .unread, 2000, at_500k)
+	assert !roll(mut w, .unread, 2000, 500000, percent)
 	assert w.bits == 0
 	assert w.at == 2000
 	assert w.hist.len == 0
 	assert w.pct == 0
 	// and re-enabled, it starts clean rather than closing the unread stretch as a sample
-	assert !roll(mut w, .running, 2500, at_500k)
+	assert !roll(mut w, .running, 2500, 500000, percent)
 	assert w.hist.len == 0
 }
 
@@ -93,13 +93,13 @@ fn test_handoff_carries_the_partial_interval_into_the_next_sample() {
 	assert w.carry_bits == 121500
 	assert w.carry_ms == 900
 	// the successor spawns (rebasing) and runs; the carry survives the spawn
-	assert !roll(mut w, .spawning, 2400, at_500k)
+	assert !roll(mut w, .spawning, 2400, 500000, percent)
 	assert w.carry_ms == 900
 	// 900 ms carried: the interval closes once a second has been OBSERVED, which is 100 ms
 	// into the successor's own — not a second into it
-	assert !roll(mut w, .running, 2450, at_500k)
+	assert !roll(mut w, .running, 2450, 500000, percent)
 	w.bits = 13500 // 100 ms at 27 %
-	assert roll(mut w, .running, 2500, at_500k)
+	assert roll(mut w, .running, 2500, 500000, percent)
 	assert w.pct == f32(27.0)
 	assert w.hist == [f32(27.0)], 'one second observed: one column'
 	assert w.carry_ms == 0
@@ -116,7 +116,7 @@ fn test_a_sample_spanning_seconds_takes_a_column_per_second() {
 		carry_ms:   2000
 	}
 	w.bits = 135000 // and one more second at 27 %
-	assert roll(mut w, .running, 2000, at_500k)
+	assert roll(mut w, .running, 2000, 500000, percent)
 	assert w.pct == f32(27.0)
 	assert w.hist == [f32(27.0), 27, 27]
 }
@@ -135,7 +135,7 @@ fn test_handoff_carries_an_idle_stretch_as_observed_time() {
 	assert w.carry_ms == 500
 	// 500 ms carried idle: closes 500 ms into the successor's own interval
 	w.bits = 67500 // 13.5 % of a second; over the 1000 ms observed, 13.5 %
-	assert roll(mut w, .running, 2000, at_500k)
+	assert roll(mut w, .running, 2000, 500000, percent)
 	assert w.pct == f32(13.5)
 	assert w.hist == [f32(27.0), 13.5]
 }
@@ -147,7 +147,7 @@ fn test_unread_row_drops_the_carry() {
 		carry_bits: 500
 		carry_ms:   100
 	}
-	roll(mut w, .unread, 2000, at_500k)
+	roll(mut w, .unread, 2000, 500000, percent)
 	assert w.carry_bits == 0
 	assert w.carry_ms == 0
 }
@@ -160,7 +160,7 @@ fn test_a_sample_spanning_more_than_the_strip_is_the_strip() {
 		hist: [f32(5), 6, 7]
 	}
 	w.bits = 135000.0 * 3600.0 // an hour at 27 %
-	assert roll(mut w, .running, 1000.0 + 3600.0 * 1000.0, at_500k)
+	assert roll(mut w, .running, 1000.0 + 3600.0 * 1000.0, 500000, percent)
 	assert w.hist.len == keep
 	assert w.hist[0] == f32(27.0)
 	assert w.hist[keep - 1] == f32(27.0)
@@ -168,7 +168,7 @@ fn test_a_sample_spanning_more_than_the_strip_is_the_strip() {
 	w.hist = [f32(5), 6, 7]
 	w.at = 1000
 	w.bits = 135000.0 * 59.0
-	assert roll(mut w, .running, 1000.0 + 59.0 * 1000.0, at_500k)
+	assert roll(mut w, .running, 1000.0 + 59.0 * 1000.0, 500000, percent)
 	assert w.hist.len == keep
 	assert w.hist[0] == f32(7.0)
 	assert w.hist[1] == f32(27.0)

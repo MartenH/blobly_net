@@ -1116,13 +1116,12 @@ fn (mut app App) set_manifest(ci int, path string) {
 }
 
 // update_replay is the ONE mutation frame for a channel's Replay struct — the sequence IS
-// the invariant: commit the buffered edits (so the spread the callers build starts from what
-// the user typed, not a stale model), write, dirty, sync, rebuild PRESERVING senders. Codex
-// #133 r3 caught the one copy of this frame that said rebuild_from_proj and silently dropped
-// unsaved generator edits; one copy means one place for that class to exist. The mode guard
-// covers the non-modal picker: a Browse confirmed after the channel was switched away from
-// replay must not write a replay: block onto a monitor channel.
-fn (mut app App) update_replay(ci int, f fn (project.Replay) project.Replay) {
+// the invariant: commit the buffered edits (so the edit applies to what the user typed, not a
+// stale model), write, dirty, sync, rebuild PRESERVING senders, which keeps unsaved generator
+// edits; one copy means one place for that class to exist. The mode guard covers the non-modal
+// picker: a Browse confirmed after the channel was switched away from replay must not write a
+// replay: block onto a monitor channel.
+fn (mut app App) update_replay(ci int, e ReplayEdit) {
 	if ci < 0 || ci >= app.proj.channels.len {
 		return
 	}
@@ -1131,34 +1130,76 @@ fn (mut app App) update_replay(ci int, f fn (project.Replay) project.Replay) {
 	}
 	app.commit_cfg()
 	old := app.proj.channels[ci].replay or { project.Replay{} }
-	app.proj.channels[ci].replay = f(old)
+	app.proj.channels[ci].replay = e.applied(old)
 	app.dirty = true
 	app.sync_cfg_bufs()
 	app.rebuild_preserving_senders()
 }
 
-// The three Replay keys the GUI writes, each a one-field spread over update_replay — the
-// spread carries the keys only the .blobnet can express, the same reason commit_cfg's does.
-// All of it lands in app.proj with dirty set, so Save writes the .blobnet: these are project
-// edits, not runtime ones.
-fn (mut app App) set_replay_source(ci int, path string) {
-	rel := app.asset_ref(path)
-	app.update_replay(ci, fn [rel] (old project.Replay) project.Replay {
-		return project.Replay{
-			...old
-			source: rel
+// ReplayKey is which key of a row's replay: block a ReplayEdit writes.
+enum ReplayKey {
+	source
+	bus
+	withhold
+	exclude
+}
+
+// ReplayEdit is one Replay key the GUI writes and its new value: `text` for the source and the
+// bus, `ranges` for withhold, `names` for exclude.
+struct ReplayEdit {
+	key    ReplayKey
+	text   string
+	ranges []player.IdRange
+	names  []string
+}
+
+// applied is `old` with the edit's one key replaced — a spread, so the keys only the .blobnet
+// can express are carried, the same reason commit_cfg's is.
+fn (e ReplayEdit) applied(old project.Replay) project.Replay {
+	return match e.key {
+		.source {
+			project.Replay{
+				...old
+				source: e.text
+			}
 		}
+		.bus {
+			project.Replay{
+				...old
+				bus: e.text
+			}
+		}
+		.withhold {
+			project.Replay{
+				...old
+				withhold: e.ranges.clone()
+			}
+		}
+		.exclude {
+			project.Replay{
+				...old
+				exclude: e.names.clone()
+			}
+		}
+	}
+}
+
+// The Replay keys the GUI writes, each one ReplayEdit through update_replay. All of it lands in
+// app.proj with dirty set, so Save writes the .blobnet: these are project edits, not runtime
+// ones.
+fn (mut app App) set_replay_source(ci int, path string) {
+	app.update_replay(ci, ReplayEdit{
+		key:  .source
+		text: app.asset_ref(path)
 	})
 	// the census on display was taken through the OLD source — forget it
 	app.drop_replay_scan(ci)
 }
 
 fn (mut app App) set_replay_bus(ci int, bus string) {
-	app.update_replay(ci, fn [bus] (old project.Replay) project.Replay {
-		return project.Replay{
-			...old
-			bus: bus
-		}
+	app.update_replay(ci, ReplayEdit{
+		key:  .bus
+		text: bus
 	})
 }
 
@@ -1181,22 +1222,16 @@ fn withhold_of(text string) ![]player.IdRange {
 
 // set_replay_withhold puts `ranges` in row ci's `withhold:` and its field.
 fn (mut app App) set_replay_withhold(ci int, ranges []player.IdRange) {
-	ws := ranges.clone()
-	app.update_replay(ci, fn [ws] (old project.Replay) project.Replay {
-		return project.Replay{
-			...old
-			withhold: ws.clone()
-		}
+	app.update_replay(ci, ReplayEdit{
+		key:    .withhold
+		ranges: ranges.clone()
 	})
 }
 
 fn (mut app App) set_replay_exclude(ci int, exclude []string) {
-	ex := exclude.clone()
-	app.update_replay(ci, fn [ex] (old project.Replay) project.Replay {
-		return project.Replay{
-			...old
-			exclude: ex.clone()
-		}
+	app.update_replay(ci, ReplayEdit{
+		key:   .exclude
+		names: exclude.clone()
 	})
 }
 

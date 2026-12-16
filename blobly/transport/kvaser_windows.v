@@ -61,6 +61,8 @@ struct KvaserWires {
 mut:
 	mu  sync.Mutex
 	byw map[string][]int
+	// each wire's mode setter (kvaser_wire_setter), made once per wire
+	setters map[string]fn (bool) int
 }
 
 __global kvaser_wires = &KvaserWires{}
@@ -132,37 +134,64 @@ mut:
 // Under the lock, a concurrent transition sees this handle either not open at all or open AND
 // registered, and never the state between. Lock order is wire lock -> handle registry, which is
 // what close and the reconcile closure both use.
-fn kvaser_open_locked(iface string, do_open fn () int) int {
+fn kvaser_open_locked(iface string, o KvaserOpen) int {
 	mut wl := wire_silence_lock(wire_key(iface))
 	wl.@lock()
 	defer {
 		wl.unlock()
 	}
-	// `do_open`, not `open`: bare `open` is transport.open in this module, and V resolves the
-	// parameter and the function ambiguously rather than shadowing.
-	hnd := do_open()
+	hnd := if o.fd {
+		C.ct_kvaser_open_fd(o.ch, o.code, o.dcode, o.sil)
+	} else {
+		C.ct_kvaser_open(o.ch, o.code, o.sil)
+	}
 	if hnd >= 0 {
 		kvaser_register(iface, hnd)
 	}
 	return hnd
 }
 
+// KvaserOpen is what one channel open asks the driver: the channel, its arbitration code, its
+// data-phase code where it is opened for CAN-FD, and whether it opens silent.
+struct KvaserOpen {
+	ch    int
+	code  int
+	dcode int
+	sil   int
+	fd    bool
+}
+
 // kvaser_apply_wire_silence brings the WIRE's controller to `want` through every handle this
 // process holds on it. The one shape of mode change that actually works — see
 // ct_kvaser_set_silent_all for why "every handle" and not "the right handle".
 fn kvaser_apply_wire_silence(iface string, want bool) ! {
-	inner := iface
-	apply_silence(inner, want, fn [inner] (silent bool) int {
-		// Read inside the closure, so the list is the one that exists when the mode is actually
-		// being changed rather than when the bus was built.
-		hs := kvaser_handles(inner)
-		if hs.len == 0 {
-			return -100 // nothing open on this wire: nothing to reconcile, and nothing to claim
+	apply_silence(iface, want, kvaser_wire_setter(iface))!
+}
+
+// kvaser_wire_setter is the setter apply_silence calls for the wire `iface` is on: one closure per
+// wire for the life of the process, since V keeps every closure handed to a function, with what
+// it captures, and a reconcile runs on every receive.
+fn kvaser_wire_setter(iface string) fn (bool) int {
+	kvaser_wires.mu.lock()
+	defer {
+		kvaser_wires.mu.unlock()
+	}
+	k := wire_key(iface)
+	if k !in kvaser_wires.setters {
+		inner := iface
+		kvaser_wires.setters[k] = fn [inner] (silent bool) int {
+			// Read inside the closure, so the list is the one that exists when the mode is
+			// actually being changed rather than when the bus was built.
+			hs := kvaser_handles(inner)
+			if hs.len == 0 {
+				return -100 // nothing open on this wire: nothing to reconcile, and nothing to claim
+			}
+			// C's int: passed as an []int, V3's 64-bit elements reach C as every other handle 0
+			hs32 := hs.map(i32(it))
+			return C.ct_kvaser_set_silent_all(&hs32[0], hs32.len, if silent { 1 } else { 0 })
 		}
-		// C's int: passed as an []int, V3's 64-bit elements reach C as every other handle 0
-		hs32 := hs.map(i32(it))
-		return C.ct_kvaser_set_silent_all(&hs32[0], hs32.len, if silent { 1 } else { 0 })
-	})!
+	}
+	return kvaser_wires.setters[k]
 }
 
 pub fn open_kvaser(spec string, iface string) !&KvaserBus {
@@ -197,9 +226,10 @@ pub fn open_kvaser(spec string, iface string) !&KvaserBus {
 		kvaser_apply_wire_silence(iface, silent) or {}
 	}
 	if !s.fd {
-		ch, code, sil := s.channel, arb_code, if silent { 1 } else { 0 }
-		hnd := kvaser_open_locked(iface, fn [ch, code, sil] () int {
-			return C.ct_kvaser_open(ch, code, sil)
+		hnd := kvaser_open_locked(iface, KvaserOpen{
+			ch:   s.channel
+			code: arb_code
+			sil:  if silent { 1 } else { 0 }
 		})
 		if hnd < 0 {
 			return error('Kvaser: could not open channel ${s.channel} — ${kvaser_open_refusal(hnd,
@@ -243,9 +273,12 @@ pub fn open_kvaser(spec string, iface string) !&KvaserBus {
 		return error('Kvaser: this canlib32.dll has no CAN-FD API (canSetBusParamsFd missing) — update the Kvaser drivers')
 	}
 	data_code := kvaser_fd_data_code(s.data_bitrate)!
-	ch, code, dcode, sil := s.channel, arb_code, data_code, if silent { 1 } else { 0 }
-	hnd := kvaser_open_locked(iface, fn [ch, code, dcode, sil] () int {
-		return C.ct_kvaser_open_fd(ch, code, dcode, sil)
+	hnd := kvaser_open_locked(iface, KvaserOpen{
+		ch:    s.channel
+		code:  arb_code
+		dcode: data_code
+		sil:   if silent { 1 } else { 0 }
+		fd:    true
 	})
 	if hnd < 0 {
 		return error('Kvaser: could not open channel ${s.channel} for CAN-FD at ${s.bitrate}/${s.data_bitrate} — ${kvaser_open_refusal(hnd,

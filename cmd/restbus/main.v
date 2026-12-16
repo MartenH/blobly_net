@@ -312,9 +312,7 @@ fn pump(mut p player.Player, mut buses map[string]transport.Bus, attempts int) (
 			// The waiting for a full vendor queue is transport.send_waiting_for_room, which
 			// also decides that only "still busy" is worth another go — this loop used to
 			// catch every retry error and report a disconnected adapter as back-pressure.
-			transport.send_waiting_for_room(mut bus, e.frame, attempts, fn () bool {
-				return false
-			}) or {
+			transport.send_waiting_for_room(mut bus, e.frame, attempts, transport.no_cancel) or {
 				failed++
 				if first_err == '' {
 					// One example beats a bare count on a bench. Named by bus only when there

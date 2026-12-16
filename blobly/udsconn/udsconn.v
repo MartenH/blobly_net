@@ -222,15 +222,12 @@ pub const doip_open_ms = 7000
 // ECU address, within doip_open_ms. The error is doip's own; the caller says what it was opening
 // for.
 pub fn open_doip(car Carrier) !&doip.DoipClient {
-	deadline := time.ticks() + doip_open_ms
-	mut c := doip.open_doip_stoppable(car.host, car.port, car.tester, car.ecu, fn [deadline] () bool {
-		return time.ticks() >= deadline
-	}) or {
+	// the deadline is the open's; the connection's waits are its own
+	return doip.open_doip_within(car.host, car.port, car.tester, car.ecu, unsafe { nil },
+		time.ticks() + doip_open_ms) or {
 		if err.msg() == doip.stopped_note {
 			return error('DoIP: no connection with routing activated within ${doip_open_ms} ms')
 		}
 		return err
 	}
-	c.stop_requested = unsafe { nil } // the deadline was the open's; the connection's waits are its own
-	return c
 }

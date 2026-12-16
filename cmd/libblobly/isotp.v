@@ -65,22 +65,25 @@ pub fn bb_isotp_open(r i32, tx i64, rx i64, out &C.bb_uds_target) i32 {
 	return i32(h)
 }
 
-// with_isotp runs `call` on the open handle `h`, counted in use.
-fn with_isotp(h i32, call fn (mut hd IsotpHandle) i32) i32 {
+// isotp_enter is the open handle `h` for one call, counted in use until its `leave`. A handle
+// closed is refused: the thread's error set, and the call's answer the error's code.
+fn isotp_enter(h i32) !&IsotpHandle {
 	bb_mu.lock()
 	mut hd := bb_isotp[int(h)] or {
 		bb_mu.unlock()
-		return fail(bb_err_handle, 'no open ISO-TP handle ${h}')
+		return call_refused(fail(bb_err_handle, 'no open ISO-TP handle ${h}'))
 	}
 	stdatomic.add_i64(&hd.users, 1)
 	bb_mu.unlock()
-	defer {
-		stdatomic.add_i64(&hd.users, -1)
-	}
 	if stdatomic.load_i64(&hd.halt.closing) != 0 {
-		return fail(bb_err_handle, 'the ISO-TP handle was closed')
+		hd.leave()
+		return call_refused(fail(bb_err_handle, 'the ISO-TP handle was closed'))
 	}
-	return call(mut hd)
+	return hd
+}
+
+fn (mut hd IsotpHandle) leave() {
+	stdatomic.add_i64(&hd.users, -1)
 }
 
 // isotp_failed is bb.h's code for the way a send (`sending`) or receive on `hd` failed
@@ -124,40 +127,48 @@ pub fn bb_isotp_check_settings(padding i32, block_size i32, stmin_ms f64, tx_dl 
 @[export: 'bb_isotp_set_settings']
 pub fn bb_isotp_set_settings(h i32, padding i32, block_size i32, stmin_ms f64, tx_dl i32, format i32) i32 {
 	s := settings_in(padding, block_size, stmin_ms, tx_dl, format) or { return fail(bb_err, err.msg()) }
-	return with_isotp(h, fn [s] (mut hd IsotpHandle) i32 {
-		hd.ch.state(s) or { return fail(bb_err, err.msg()) }
-		return ok()
-	})
+	mut hd := isotp_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.ch.state(s) or { return fail(bb_err, err.msg()) }
+	return ok()
 }
 
 @[export: 'bb_isotp_send']
 pub fn bb_isotp_send(h i32, data &u8, n i32) i32 {
-	return with_isotp(h, fn [data, n] (mut hd IsotpHandle) i32 {
-		msg := bytes_in('isotp send', data, n) or { return fail(bb_err, err.msg()) }
-		hd.ch.send(msg) or { return isotp_failed(hd, err, true) }
-		return ok()
-	})
+	mut hd := isotp_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	msg := bytes_in('isotp send', data, n) or { return fail(bb_err, err.msg()) }
+	hd.ch.send(msg) or { return isotp_failed(hd, err, true) }
+	return ok()
 }
 
 @[export: 'bb_isotp_recv']
 pub fn bb_isotp_recv(h i32, timeout_ms i32, buf &u8, cap i32) i32 {
-	return with_isotp(h, fn [timeout_ms, buf, cap] (mut hd IsotpHandle) i32 {
-		if timeout_ms < 0 {
-			return fail(bb_err, 'isotp recv: a wait of ${timeout_ms} ms; 0 looks, more waits')
-		}
-		out_buf(buf, cap) or { return fail(bb_err, 'isotp recv: ${err}') }
-		hd.data = []u8{}
-		msg := hd.ch.recv(int(timeout_ms)) or { return isotp_failed(hd, err, false) }
-		hd.data = msg
-		return put_bytes(msg, buf, cap)
-	})
+	mut hd := isotp_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	if timeout_ms < 0 {
+		return fail(bb_err, 'isotp recv: a wait of ${timeout_ms} ms; 0 looks, more waits')
+	}
+	out_buf(buf, cap) or { return fail(bb_err, 'isotp recv: ${err}') }
+	hd.data = []u8{}
+	msg := hd.ch.recv(int(timeout_ms)) or { return isotp_failed(hd, err, false) }
+	hd.data = msg
+	return put_bytes(msg, buf, cap)
 }
 
 @[export: 'bb_isotp_data']
 pub fn bb_isotp_data(h i32, buf &u8, cap i32) i32 {
-	return with_isotp(h, fn [buf, cap] (mut hd IsotpHandle) i32 {
-		return put_bytes(hd.data, buf, cap)
-	})
+	mut hd := isotp_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	return put_bytes(hd.data, buf, cap)
 }
 
 // bb_isotp_close: out of the table at once; closed once the call inside it has left, which its

@@ -298,27 +298,21 @@ fn parse_recording_unchecked(mut src ByteSource) !Recording {
 		}
 		dg = if dgl.len > 0 { dgl[0] } else { u64(0) }
 	}
-	// Sorted as PAIRS so the tie-break survives: sorting the rows alone would leave `order`
-	// pointing at the wrong entries, which is worse than not having it. The INDEX is sorted
-	// (the comparator reads two f64s out of a pointer-free block) and the rows are permuted IN
-	// PLACE, so the recording is never held twice — a second block was a second 98 MB the
-	// collector could find on the worker's stack for the rest of the run.
-	rows := log.rows
-	mut idx := []int{len: rows.len, init: index}
-	idx.sort_with_compare(fn [rows, order] (a &int, b &int) int {
-		ta := rows[*a].t_s
-		tb := rows[*b].t_s
-		if ta != tb {
-			return if ta < tb { -1 } else { 1 }
+	// Sorted as KEYS so the tie-break survives: sorting the rows alone would leave `order`
+	// pointing at the wrong entries, which is worse than not having it. Each key carries its
+	// row's time, ordinal and index, so the comparator captures nothing, and the rows are
+	// permuted IN PLACE, so the recording is never held twice — a second block was a second
+	// 98 MB the collector could find on the worker's stack for the rest of the run.
+	mut keys := []RowKey{cap: log.rows.len}
+	for i in 0 .. log.rows.len {
+		keys << RowKey{
+			t:   log.rows[i].t_s
+			ord: order[i]
+			i:   i
 		}
-		oa := order[*a]
-		ob := order[*b]
-		if oa != ob {
-			return if oa < ob { -1 } else { 1 }
-		}
-		return 0
-	})
-	permute_rows(mut log.rows, idx)
+	}
+	keys.sort_with_compare(by_time_then_record)
+	permute_rows(mut log.rows, keys)
 	return Recording{
 		log:   log
 		buses: fold_buses(bus_names, bus_counts)
@@ -510,19 +504,38 @@ fn parse_cg(mut src ByteSource, cg u64, recs []u8, unfin bool, vlsd_streams map[
 	}
 }
 
-// permute_rows applies a sorted index in place: position j receives rows[idx[j]], cycle by
+// RowKey is a row's place in the recording's order: its time, its record ordinal, its index.
+struct RowKey {
+	t   f64
+	ord int
+	i   int
+}
+
+// by_time_then_record orders keys by time, then record ordinal; the sort is stable, so keys
+// equal in both keep their file order.
+fn by_time_then_record(a &RowKey, b &RowKey) int {
+	if a.t != b.t {
+		return if a.t < b.t { -1 } else { 1 }
+	}
+	if a.ord != b.ord {
+		return if a.ord < b.ord { -1 } else { 1 }
+	}
+	return 0
+}
+
+// permute_rows applies sorted keys in place: position j receives rows[keys[j].i], cycle by
 // cycle with one row of scratch, so the block is never duplicated.
-fn permute_rows(mut rows []canlog.Row, idx []int) {
+fn permute_rows(mut rows []canlog.Row, keys []RowKey) {
 	mut done := []bool{len: rows.len}
 	for i in 0 .. rows.len {
-		if done[i] || idx[i] == i {
+		if done[i] || keys[i].i == i {
 			done[i] = true
 			continue
 		}
 		tmp := rows[i]
 		mut j := i
 		for {
-			k := idx[j]
+			k := keys[j].i
 			done[j] = true
 			if k == i {
 				rows[j] = tmp

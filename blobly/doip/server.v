@@ -1,9 +1,9 @@
 // server.v — DoipServer, a DoIP entity (simulated ECU / gateway) over TCP+UDP.
 // It is protocol-AGNOSTIC: it speaks DoIP framing + routing activation + the diag
-// message ack, and hands each diagnostic message's UDS user-data to a `handler`
-// callback, sending whatever the handler returns back as a 0x8001 response. The
-// caller wires uds.Server.handle as the handler, so doip imports neither uds nor
-// isotp and stays a leaf transport module. UDP answers discovery (0x0001 → 0x0004).
+// message ack, and hands each diagnostic message's UDS user-data to its `Host`,
+// sending whatever the host returns back as a 0x8001 response. The caller's host
+// serves a uds.Server (sim.DoipHost), so doip imports neither uds nor isotp and
+// stays a leaf transport module. UDP answers discovery (0x0001 → 0x0004).
 //
 // Threading is left to the caller (like isotp/sim): listen(), then drive
 // accept_and_serve()/serve_udp_once() in loops/threads. GUI-free.
@@ -45,7 +45,7 @@ pub:
 	functional_withheld ResponseFilter = withhold_nothing
 }
 
-// ResponseFilter says whether a handler's answer is withheld (true) instead of sent.
+// ResponseFilter says whether a host's answer is withheld (true) instead of sent.
 pub type ResponseFilter = fn (resp []u8) bool
 
 fn withhold_nothing(_ []u8) bool {
@@ -72,17 +72,40 @@ pub fn server_cfg(logical_address u16, vin string, eid []u8) ServerCfg {
 // DiagHandler maps a UDS request PDU to a UDS response PDU (empty = no reply).
 pub type DiagHandler = fn (req []u8) []u8
 
-pub struct DoipServer {
-	cfg     ServerCfg
-	handler DiagHandler @[required]
+// Host is what an entity serves behind, called on its serving thread: each diagnostic request,
+// physically or functionally addressed (sim.DoipHost hands a functional one to
+// uds.Server.handle_functional, which ignores what is physical only), answered with the UDS
+// response (empty = no reply); and the end of each tester connection, however it ends — what the
+// entity's server keeps for one connection (a seed or 0x29 challenge, an unlock, the session it
+// opened) ends with it, as blobly_emb's comm/diag remote_dropped ends it. `entity` is the entity
+// calling, so a host bound to several in turn can tell them apart.
+pub interface Host {
 mut:
-	// what a FUNCTIONAL request is handed to: `handler` unless set_functional_handler says
-	// otherwise — sim hands it uds.Server.handle_functional, which ignores what is physical only
-	functional_handler DiagHandler = unsafe { nil }
-	// called on the serving thread when a tester's connection ends, however it ends (nil = none):
-	// what the entity's server keeps for one connection — a seed or 0x29 challenge, an unlock, the
-	// session it opened — ends with it, as blobly_emb's comm/diag remote_dropped ends it
-	close_handler fn () = unsafe { nil }
+	handle(req []u8) []u8
+	handle_functional(req []u8) []u8
+	connection_ended(entity &DoipServer)
+}
+
+// Handled is the Host of new_server: one DiagHandler answering either addressing, and nothing
+// kept for a connection.
+struct Handled {
+	handler DiagHandler @[required]
+}
+
+fn (mut h Handled) handle(req []u8) []u8 {
+	return h.handler(req)
+}
+
+fn (mut h Handled) handle_functional(req []u8) []u8 {
+	return h.handler(req)
+}
+
+fn (mut h Handled) connection_ended(_ &DoipServer) {}
+
+pub struct DoipServer {
+	cfg ServerCfg
+mut:
+	host Host @[required]
 	// The ANNOUNCED VIN, which has to be able to follow the SERVED one: a UDS write to DID
 	// 0xF190 changes what the entity reports over TCP, and a fixed announcement would go on
 	// advertising the VIN it had at startup. Guarded because the write arrives on the TCP
@@ -121,28 +144,23 @@ pub fn (mut s DoipServer) announced_vin() string {
 	return v
 }
 
-// new_server builds an entity with the given identity + UDS handler. Returns a
-// heap pointer so it can be shared with serving threads (spawn needs a reference).
+// new_server builds an entity with the given identity, answering every request with `handler`.
 pub fn new_server(cfg ServerCfg, handler DiagHandler) &DoipServer {
+	mut h := &Handled{
+		handler: handler
+	}
+	return new_hosted(cfg, mut h)
+}
+
+// new_hosted builds an entity with the given identity, serving behind `host`. Returns a heap
+// pointer so it can be shared with serving threads (spawn needs a reference).
+pub fn new_hosted(cfg ServerCfg, mut host Host) &DoipServer {
 	// the announced VIN starts as the configured one and only moves if set_vin is called
 	return &DoipServer{
-		cfg:                cfg
-		handler:            handler
-		functional_handler: handler
-		vin:                cfg.vin
+		cfg:  cfg
+		host: host
+		vin:  cfg.vin
 	}
-}
-
-// set_functional_handler hands FUNCTIONAL requests to `h` instead of the physical handler. Set
-// before listen: the serving thread reads it.
-pub fn (mut s DoipServer) set_functional_handler(h DiagHandler) {
-	s.functional_handler = h
-}
-
-// set_close_handler: `h` is called on the serving thread each time a tester's connection ends. Set
-// before listen: the serving thread reads it.
-pub fn (mut s DoipServer) set_close_handler(h fn ()) {
-	s.close_handler = h
 }
 
 // is_stopping reports whether close() has been called. Serve loops driven as
@@ -223,7 +241,7 @@ pub fn addr_family(host string) net.AddrFamily {
 // NOTE: one connection is served to completion before the next is accepted, so a
 // stale peer can delay others (see docs/ethernet_architecture.md "Known
 // limitations"). Intentional for the single-tester virtual-first scope; a
-// thread-per-connection model would need handler synchronisation (uds.Server is
+// thread-per-connection model would need host synchronisation (uds.Server is
 // not thread-safe).
 pub fn (mut s DoipServer) accept_and_serve(timeout_ms int) ! {
 	if s.stopping {
@@ -247,9 +265,7 @@ pub fn (mut s DoipServer) accept_and_serve(timeout_ms int) ! {
 	s.active_mu.unlock()
 	s.serve_connection(mut conn)
 	s.release_active()
-	if s.close_handler != unsafe { nil } {
-		s.close_handler()
-	}
+	s.host.connection_ended(s)
 }
 
 // release_active closes the connection being served, if close() has not already.
@@ -263,7 +279,7 @@ fn (mut s DoipServer) release_active() {
 }
 
 // serve_connection handles one client: routing activation, then diagnostic
-// messages (ack + handler reply) until the peer closes the connection. Per
+// messages (ack + the host's reply) until the peer closes the connection. Per
 // ISO 13400, diagnostics are only dispatched after a successful routing
 // activation on this connection.
 fn (mut s DoipServer) serve_connection(mut conn net.TcpConn) {
@@ -310,7 +326,7 @@ fn (mut s DoipServer) serve_connection(mut conn net.TcpConn) {
 					// not at all where the functional rule withholds the answer
 					conn.write(diagnostic_message_ack(fa, dm.source,
 						diag_ack_ok)) or { return }
-					resp := s.functional_handler(dm.data)
+					resp := s.host.handle_functional(dm.data)
 					if resp.len > 0 && !s.cfg.functional_withheld(resp) {
 						conn.write(diagnostic_message(s.cfg.logical_address, dm.source, resp)) or {
 							return
@@ -328,7 +344,7 @@ fn (mut s DoipServer) serve_connection(mut conn net.TcpConn) {
 				conn.write(diagnostic_message_ack(s.cfg.logical_address, dm.source, diag_ack_ok)) or {
 					return
 				}
-				resp := s.handler(dm.data)
+				resp := s.host.handle(dm.data)
 				if resp.len > 0 {
 					conn.write(diagnostic_message(s.cfg.logical_address, dm.source, resp)) or {
 						return

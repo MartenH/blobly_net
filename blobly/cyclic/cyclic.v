@@ -243,9 +243,8 @@ pub fn start(bus transport.Bus, spec Spec, life Life) !&Sender {
 	mut w := make_wire('', unsafe { nil }, true, life)
 	s.join(mut w)!
 	spawn fn [mut w, bus] () {
-		w.run(fn [bus] (_ string) !transport.Bus {
-			return bus
-		}) or {}
+		mut b := bus
+		w.run_on(mut b)
 	}()
 	return s
 }
@@ -534,14 +533,16 @@ pub fn stop_all(mut senders []&Sender) int {
 	return left
 }
 
-// Target is where a script's sender goes: the address it is sent on (with its bitrate) and the
-// row it is sent as ('' none: transport.row_framed), and how a sender with a bus of its own opens
-// it, framed as that row.
+// Target is where a script's sender goes: the address it is sent on (with its bitrate), the row it
+// is sent as ('' none: transport.row_framed), and how a sender with a bus of its own (Free) opens
+// it — `open(iface, name)`, `name` the channel's — before it is framed as that row. A run's wire
+// opens its own handle, so a run's target leaves `open` unset; Free requires it.
 pub struct Target {
 pub:
 	iface string
 	row   string
-	open  fn () !transport.Bus @[required]
+	name  string
+	open  fn (iface string, name string) !transport.Bus = unsafe { nil }
 }
 
 // Host is who a script's sender belongs to: a run, whose wire to the target sends it and whose
@@ -557,5 +558,9 @@ pub struct Free {}
 
 pub fn (mut f Free) start_cyclic(to Target, spec Spec) !&Sender {
 	spec.check()!
-	return start(to.open()!, spec, Life{})
+	if isnil(to.open) {
+		return error('${to.iface}: no opener for a bus of its own')
+	}
+	return start(transport.row_framed(to.open(to.iface, to.name)!, to.iface, to.row), spec,
+		Life{})
 }

@@ -90,10 +90,23 @@ mut:
 	n map[string]int
 }
 
-fn rows_of(rs []Row) fn (int) Row {
-	return fn [rs] (k int) Row {
-		return rs[k]
-	}
+// Fake answers bind's questions from a list of rows and two predicates.
+struct Fake {
+	rows    []Row
+	is_conf fn (string) bool @[required]
+	is_def  fn (string) bool @[required]
+}
+
+fn (f Fake) row(k int) Row {
+	return f.rows[k]
+}
+
+fn (f Fake) configured(wire string) bool {
+	return f.is_conf(wire)
+}
+
+fn (f Fake) defines(wire string) bool {
+	return f.is_def(wire)
 }
 
 // The migration for an unbound watch or selection: the OLDEST row's wire among wires whose
@@ -140,30 +153,26 @@ fn test_an_unbound_watch_binds_to_the_oldest_wire_that_defines_its_message() {
 		asked.n[w]++
 		return w != 'can2'
 	}
-	assert u.bind(rs.len, rows_of(rs), every, defines) == 'can1'
+	assert u.bind(rs.len, Fake{rs, every, defines}) == 'can1'
 	assert asked.n == {
 		'can2': 1
 		'can1': 1
 	}, 'each wire asked once, and only until one answers'
 	bound := Ident{
 		...u
-		wire: u.bind(rs.len, rows_of(rs), every, fn (w string) bool {
+		wire: u.bind(rs.len, Fake{rs, every, fn (w string) bool {
 			return w != 'can2'
-		})
+		}})
 	}
 	assert bound.covers(rs[4])
 	assert !bound.covers(rs[5])
 	// nothing to bind to yet: stays unbound
-	assert u.bind(1, rows_of(rs), every, fn (w string) bool {
+	assert u.bind(1, Fake{rs, every, fn (w string) bool {
 		return w != 'can2'
-	}) == ''
-	assert u.bind(0, rows_of(rs), every, fn (w string) bool {
-		return true
-	}) == ''
+	}}) == ''
+	assert u.bind(0, Fake{rs, every, every}) == ''
 	// a bound watch keeps its wire, whatever the rows say
-	assert on('can0', 'EngineSpeed').bind(rs.len, rows_of(rs), every, fn (w string) bool {
-		return true
-	}) == 'can0'
+	assert on('can0', 'EngineSpeed').bind(rs.len, Fake{rs, every, every}) == 'can0'
 }
 
 fn test_nothing_matches_a_row_that_is_not_can() {
@@ -297,13 +306,13 @@ fn test_a_rebinding_watch_skips_a_live_wire_nothing_configures() {
 	all := fn (w string) bool {
 		return true // the fallback: every database defines it
 	}
-	assert u.bind(rs.len, rows_of(rs), configured, all) == rec_prefix + 'mf4:bus0'
-	assert u.bind(1, rows_of(rs), configured, all) == '', 'the dead wire alone binds nothing'
-	assert u.bind(rs.len, rows_of(rs), fn (w string) bool {
+	assert u.bind(rs.len, Fake{rs, configured, all}) == rec_prefix + 'mf4:bus0'
+	assert u.bind(1, Fake{rs, configured, all}) == '', 'the dead wire alone binds nothing'
+	assert u.bind(rs.len, Fake{rs, fn (w string) bool {
 		return w == 'can1'
 	}, fn (w string) bool {
 		return !w.starts_with(rec_prefix)
-	}) == 'can1'
+	}}) == 'can1'
 }
 
 // A selection picked from the database list waits unbound; the DBC editor moving its message to

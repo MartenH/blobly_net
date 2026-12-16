@@ -461,22 +461,19 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 				norm[k & mask] = v
 			}
 			mut keys := norm.keys()
+			mut parts := []string{}
 			if s.is_signed {
-				keys.sort_with_compare(fn [mask, sign_bit] (a &u64, b &u64) int {
-					ia := sext(*a, mask, sign_bit)
-					ib := sext(*b, mask, sign_bit)
-					if ia == ib {
-						return 0
-					}
-					return if ia < ib { -1 } else { 1 }
-				})
+				// by the value a key means; sign-extended, it keeps the key in its low bits
+				mut vals := keys.map(sext(it, mask, sign_bit))
+				vals.sort()
+				for v in vals {
+					parts << '${v} "${dbc_str(norm[u64(v) & mask])}"'
+				}
 			} else {
 				keys.sort()
-			}
-			mut parts := []string{}
-			for k in keys {
-				kv := if s.is_signed { '${sext(k, mask, sign_bit)}' } else { '${k}' }
-				parts << '${kv} "${dbc_str(norm[k])}"'
+				for k in keys {
+					parts << '${k} "${dbc_str(norm[k])}"'
+				}
 			}
 			b << 'VAL_ ${raw_dbc_id(m)} ${s.name} ${parts.join(' ')} ;'
 		}

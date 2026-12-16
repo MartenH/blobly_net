@@ -52,17 +52,37 @@ pub fn track_of(text string, span_s f64) (Track, int) {
 		}
 	}
 	// a log is in time order as a rule; one that is not is ordered by time, then by line
-	mut order := []int{len: frames.len, init: index}
-	order.sort_with_compare(fn [frames] (a &int, b &int) int {
-		if frames[*a].at_ms != frames[*b].at_ms {
-			return if frames[*a].at_ms < frames[*b].at_ms { -1 } else { 1 }
-		}
-		return *a - *b
-	})
 	return Track{
 		span_ms: span_s * 1000.0
-		frames:  order.map(frames[it])
+		frames:  in_time_order(frames)
 	}, past
+}
+
+// in_time_order is `frames` by time, those of one time in the order they are given.
+pub fn in_time_order(frames []TrackFrame) []TrackFrame {
+	mut keys := []FrameKey{cap: frames.len}
+	for i, f in frames {
+		keys << FrameKey{
+			at_ms: f.at_ms
+			i:     i
+		}
+	}
+	keys.sort_with_compare(by_time_then_place)
+	return keys.map(frames[it.i])
+}
+
+// FrameKey is a frame's place in time order: its time and its place among the frames given.
+struct FrameKey {
+	at_ms f64
+	i     int
+}
+
+// by_time_then_place orders keys by time, then by their place among the frames given.
+fn by_time_then_place(a &FrameKey, b &FrameKey) int {
+	if a.at_ms != b.at_ms {
+		return if a.at_ms < b.at_ms { -1 } else { 1 }
+	}
+	return a.i - b.i
 }
 
 // to_log is the track as candump text, a line per frame at its time in the span, under the

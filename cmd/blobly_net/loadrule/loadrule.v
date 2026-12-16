@@ -41,13 +41,14 @@ pub const keep = 60
 // interval_ms is how long an interval runs before it closes.
 pub const interval_ms = 1000.0
 
-// Percent turns an interval's bits and its length into a load percentage — the caller's
-// transport.load_percent, passed in so this module imports nothing from blobly/ (the CI test
-// copy is outside the repository, scripts/test_cmd_rules.sh) and the formula lives in one place.
-pub type Percent = fn (bits f64, ms i64) f32
+// Percent turns an interval's bits, its length and the wire's nominal rate into a load
+// percentage — the caller's transport.load_percent, passed in so this module imports nothing
+// from blobly/ (the CI test copy is outside the repository, scripts/test_cmd_rules.sh) and the
+// formula lives in one place.
+pub type Percent = fn (bits f64, ms i64, nominal int) f32
 
-// roll advances `w` to `now` for a row in state `owner`, and reports whether an interval
-// closed.
+// roll advances `w` to `now` for a row in state `owner` on a wire of `nominal` bit/s, and reports
+// whether an interval closed.
 //
 //   unread    — a wire nobody reads has no load to report: interval AND history go, so a gap
 //               nobody observed cannot come back as an idle trough when the row is re-enabled.
@@ -63,7 +64,7 @@ pub type Percent = fn (bits f64, ms i64) f32
 //               accumulated across handoffs) is written once per second it covered, its
 //               average standing for each, so sixty columns are about sixty seconds and a
 //               handoff neither compresses nor stretches them (codex #263 r12).
-pub fn roll(mut w Wire, owner Owner, now f64, pct Percent) bool {
+pub fn roll(mut w Wire, owner Owner, now f64, nominal int, pct Percent) bool {
 	match owner {
 		.unread {
 			w.bits = 0
@@ -91,7 +92,7 @@ pub fn roll(mut w Wire, owner Owner, now f64, pct Percent) bool {
 				return false
 			}
 			// plus whatever a handoff left unclosed, over the time it covered
-			w.pct = pct(w.bits + w.carry_bits, i64(observed))
+			w.pct = pct(w.bits + w.carry_bits, i64(observed), nominal)
 			w.carry_bits = 0
 			w.carry_ms = 0
 			mut columns := int(observed / interval_ms)

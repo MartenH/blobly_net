@@ -18,6 +18,7 @@ import blobly.doip
 import blobly.someip
 import blobly.j1939
 import blobly.nm
+import blobly.lin
 import vgui
 
 // doip_watch owns one entity's socket for the life of a run: it binds while the channel and
@@ -203,7 +204,7 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 	mut carry := sim.Carry{}
 	mut local_gen := u64(0) // rebuild when a.sim_gen changes (ECU enable/disable)
 	mut built := false
-	send := sim.sends_on(mut bus)
+	send, mut held := sim.sends_on(mut bus)
 	t0 := time.sys_mono_now()
 	for a.running {
 		// A CHANNEL THAT HAS LEFT THE RUN takes its simulation with it. rx_loop disables a
@@ -270,6 +271,7 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 		}
 	}
 	engine.end_connections(send)
+	held.let_go()
 	bus.close()
 }
 
@@ -360,6 +362,15 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 	mut open := false
 	mut reported := false
 	mut open_err_said := false
+	// made once for the loop and given to every channel and functional join it opens
+	// a run worker: a Stop abandons an answer still being segmented (#347)
+	stop := fn [a, gen] () bool {
+		return !a.running || a.run_gen != gen
+	}
+	mut join_iface := ''
+	mut join_open := fn () !transport.Bus {
+		return error('no functional id')
+	}
 	defer {
 		if open {
 			report_func_leaves(app, gen, pch.name, link.close())
@@ -415,17 +426,19 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 				continue
 			}
 			ch.settings = settings // sim.UdsNode.isotp_settings, checked against the row
-			// a run worker: a Stop abandons an answer still being segmented (#347)
-			ch.stop_requested = fn [a, gen] () bool {
-				return !a.running || a.run_gen != gen
-			}
+			ch.stop_requested = stop
 			if fid != 0 {
 				// receive-only, one per wire whatever the number of nodes: the answers go out on
 				// the physical channel's tap, attributed there; this only hears the broadcasts
+				// the opener is made again only when the row's interface reads otherwise
 				biface := a.bitrate_iface(iface)
-				fsub := uds.functional_join(biface, fid, fext, fn [biface] () !transport.Bus {
-					return transport.open(biface)!
-				}) or {
+				if biface != join_iface {
+					join_iface = biface
+					join_open = fn [join_iface] () !transport.Bus {
+						return transport.open(join_iface)!
+					}
+				}
+				fsub := uds.functional_join(join_iface, fid, fext, join_open) or {
 					if !open_err_said {
 						open_err_said = true
 						notify_gen(app, gen,
@@ -620,6 +633,21 @@ fn (a &App) row_is_mine_locked(ci int, iface string, gen u64) bool {
 	return a.run_gen == gen && ci < a.chans.len && a.chans[ci].iface == iface
 }
 
+// RxOpening is rx_loop's open of its wire (transport.Opening): stopped once the run `gen` is over.
+struct RxOpening {
+	app   &App
+	iface string
+	gen   u64
+}
+
+fn (o &RxOpening) open() !transport.Bus {
+	return o.app.open_transport(o.iface)
+}
+
+fn (o &RxOpening) stopped() bool {
+	return !o.app.running || o.app.run_gen != o.gen
+}
+
 fn rx_loop(app &App, ci int, iface string, gen u64) {
 	// THE CENSUS SLOT WAS RESERVED BY THE SPAWNING THREAD; this side only releases it, and from
 	// the first line, so the open-failure return below is covered like every other exit. It used
@@ -631,10 +659,10 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 	// STOPPABLE: an open can wait seconds — a CANsub's, or a CAN bridge's for the bridge it started
 	// to dial in — and it belongs to this run, so the run's Stop ends the wait. A late open closes
 	// its bus when it lands.
-	mut bus := transport.open_stoppable(fn [app, iface] () !transport.Bus {
-		return app.open_transport(iface)
-	}, fn [app, gen] () bool {
-		return !app.running || app.run_gen != gen
+	mut bus := transport.open_stoppable(&RxOpening{
+		app:   unsafe { app }
+		iface: iface
+		gen:   gen
 	}) or {
 		if err.msg() == transport.open_stopped_note {
 			return // the run ended while this wire was opening: nothing to report about the wire
@@ -1541,6 +1569,57 @@ fn flash_worker(app &App, iface string, path string, base u32, req_id u32, rsp_i
 	}
 }
 
+// ScriptHooks is what a script started from the app reaches it through. Each captures only the
+// app, which lives as long as the process, so they are made once (script_hooks, from main) and
+// given to every script's Env.
+struct ScriptHooks {
+	on_output   fn (string)        = unsafe { nil }
+	run_active  fn () bool         = unsafe { nil }
+	run_started fn () bool         = unsafe { nil }
+	lin_rows    fn () []&lin.Row   = unsafe { nil }
+	opener      script.BusOpener   = unsafe { nil }
+	reproducer  script.BusOpener   = unsafe { nil }
+}
+
+fn script_hooks(app &App) ScriptHooks {
+	return ScriptHooks{
+		// EVERY line the script emits — log(), print(), each test's ok/FAIL — into the panel
+		// (#270); the engine's default sink is stdout
+		on_output:   fn [app] (s string) {
+			mut a := unsafe { app }
+			a.script_push(s)
+		}
+		run_active:  fn [app] () bool {
+			mut a := unsafe { app }
+			return a.run_holds_wires()
+		}
+		run_started: fn [app] () bool {
+			mut a := unsafe { app }
+			a.mu.lock()
+			r := a.running
+			a.mu.unlock()
+			return r
+		}
+		// the run's LIN buses, by name; a script started while stopped reaches addresses only
+		lin_rows:    fn [app] () []&lin.Row {
+			mut a := unsafe { app }
+			return a.lin_rows_now()
+		}
+		// A script IS the tester: on the default opener its frames would come back labelled as
+		// the device under test's. open_tap_on, not open_tap: the script picked a CHANNEL, and
+		// two channels can share one interface.
+		opener:      fn [app] (iface string, chan_name string) !transport.Bus {
+			mut a := unsafe { app }
+			return a.open_tap_on(iface, org_tx, chan_name)
+		}
+		// a script's replay reproduces a recording, as Start's does: framed as recorded, filed TX-S
+		reproducer:  fn [app] (iface string, chan_name string) !transport.Bus {
+			mut a := unsafe { app }
+			return a.open_tap_full(iface, org_tx_sim, chan_name, 0, true, true)
+		}
+	}
+}
+
 // script_worker runs the script at `path`; `ss` is the system model its uds.node reaches nodes by
 // (App.script_system, read on the GUI thread): the run's, else a file loaded here.
 fn script_worker(app &App, path string, ss ScriptSys) {
@@ -1668,26 +1747,11 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 		a.script_done()
 		return
 	}
-	// EVERY line the script emits — log(), print(), each test's ok/FAIL — into the panel. The
-	// engine's default sink is stdout, and left unset it stayed that way: the lines went to the
-	// console the app was started from and the panel showed only the summary pushed below (#270).
-	env.on_output = fn [a] (s string) {
-		mut ap := unsafe { a }
-		ap.script_push(s)
-	}
-	env.run_active = fn [a] () bool {
-		mut ap := unsafe { a }
-		return ap.run_holds_wires()
-	}
-	env.run_started = fn [a] () bool {
-		mut ap := unsafe { a }
-		ap.mu.lock()
-		r := ap.running
-		ap.mu.unlock()
-		return r
-	}
-	// the run's LIN buses, by name; a script started while stopped reaches addresses only
-	env.lin_rows = a.lin_rows_fn()
+	hooks := a.script_hooks
+	env.on_output = hooks.on_output
+	env.run_active = hooks.run_active
+	env.run_started = hooks.run_started
+	env.lin_rows = hooks.lin_rows
 	env.sys = ss.sys
 	if ss.path != '' {
 		if loaded := sysview.load(ss.path) {
@@ -1701,18 +1765,8 @@ fn script_worker(app &App, path string, ss ScriptSys) {
 	for note in odx_notes {
 		a.script_push(note)
 	}
-	// A script IS the tester. Left on the default opener it would be the one emitter the trace
-	// could not account for, and its frames would come back labelled as the device under test's.
-	env.opener = fn [a] (iface string, chan_name string) !transport.Bus {
-		// open_tap_on, not open_tap: the script picked a CHANNEL, and two channels can share one
-		// interface — resolving it back from the interface would attribute the second's traffic
-		// to the first.
-		return a.open_tap_on(iface, org_tx, chan_name)
-	}
-	// a script's replay reproduces a recording, as Start's does: framed as recorded, filed TX-S
-	env.reproducer = fn [a] (iface string, chan_name string) !transport.Bus {
-		return a.open_tap_full(iface, org_tx_sim, chan_name, 0, true, true)
-	}
+	env.opener = hooks.opener
+	env.reproducer = hooks.reproducer
 	env.run_file(path) or { a.script_push('error: ${err}') }
 	a.script_push('${env.passed()}/${env.total()} passed, ${env.failed()} failed')
 	// What the script's own wires counted (#213): a suite run from here while the measurement

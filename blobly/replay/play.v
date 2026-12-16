@@ -322,9 +322,6 @@ fn (mut s Session) run(j Job) {
 	if j.paused {
 		p.pause(0)
 	}
-	cancel := fn [mut s] () bool {
-		return s.is_stopping()
-	}
 	mut batch := []canlog.LogEntry{cap: 256}
 	mut sent := u64(0)
 	mut failed := u64(0)
@@ -357,7 +354,7 @@ fn (mut s Session) run(j Job) {
 				break
 			}
 			mut b := buses[e.iface] or { continue }
-			transport.send_waiting_for_room(mut b, e.frame, 500, cancel) or {
+			transport.send_waiting_for_room(mut b, e.frame, 500, s) or {
 				failed++
 				if first_err == '' {
 					first_err = '${e.iface}: ${err.msg()}'
@@ -415,6 +412,12 @@ fn (mut s Session) is_stopping() bool {
 	v := s.stopping
 	s.mu.unlock()
 	return v || (!isnil(s.give_up) && s.give_up())
+}
+
+// cancelled is is_stopping, as a send waiting out a full queue asks it (transport.Cancel).
+fn (s &Session) cancelled() bool {
+	mut m := unsafe { s }
+	return m.is_stopping()
 }
 
 // ask queues `c` and waits until the worker has applied it and published the status it leads to,

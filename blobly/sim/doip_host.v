@@ -7,18 +7,19 @@ module sim
 import blobly.uds
 import blobly.doip
 
-// DoipHost is a hosted entity's mutable serving state.
-//
-// `entity` is filled in AFTER doip.new_server(), which needs the handler that needs this — the
-// two are circular by construction, so the link is made once both exist rather than captured.
+// DoipHost is a hosted entity's mutable serving state: the doip.Host its entities serve behind.
+// `entity` is the entity bound last (entity_for), whose announcement a VIN write moves.
 pub struct DoipHost {
 pub mut:
 	server uds.Server
 	entity &doip.DoipServer = unsafe { nil }
-mut:
-	// how many entities were bound to this host (bind_close): a close handler acts for the entity
-	// bound last only
-	bound u64
+}
+
+// entity_for is a new entity of identity `cfg` serving behind this host, which answers for it from
+// then on (connection_ended).
+pub fn (mut h DoipHost) entity_for(cfg doip.ServerCfg) &doip.DoipServer {
+	h.entity = doip.new_hosted(cfg, mut h)
+	return h.entity
 }
 
 // handle serves one physically addressed request (serve).
@@ -62,35 +63,14 @@ fn (mut h DoipHost) answer(req []u8, functional bool) []u8 {
 	return if functional { h.server.handle_functional(req) } else { h.server.handle(req) }
 }
 
-// dropped: the entity's tester connection ended — what the server kept for it (a seed or 0x29
-// challenge, an unlock, the session it opened) ends with it, as on the board (comm/diag
-// remote_dropped). The next connection authenticates for itself.
-pub fn (mut h DoipHost) dropped() {
-	h.server.connection_dropped()
-}
-
-// bind_close tells the host when the entity's tester connection ends (dropped) — for the entity
-// bound LAST: a host bound to a new entity (the GUI's watcher re-binds one host when its node is
-// ticked off and on, and does not join the old entity's serving thread) ignores a late close from
-// the one before, which would otherwise reset the new connection's session, challenge and unlock.
-pub fn (mut h DoipHost) bind_close(mut s doip.DoipServer) {
-	s.set_close_handler(h.closer())
-}
-
-// closer: the close handler of the entity being bound now (bind_close)
-fn (mut h DoipHost) closer() fn () {
-	h.bound++
-	gen := h.bound
-	return fn [mut h, gen] () {
-		if gen == h.bound {
-			h.dropped()
-		}
+// connection_ended: an entity's tester connection ended — what the server kept for it (a seed or
+// 0x29 challenge, an unlock, the session it opened) ends with it, as on the board (comm/diag
+// remote_dropped), for the entity bound LAST: a host bound to a new entity (the GUI's watcher
+// re-binds one host when its node is ticked off and on, and does not join the old entity's serving
+// thread) ignores a late close from the one before, which would otherwise reset the new
+// connection's session, challenge and unlock. The next connection authenticates for itself.
+pub fn (mut h DoipHost) connection_ended(entity &doip.DoipServer) {
+	if voidptr(entity) == voidptr(h.entity) {
+		h.server.connection_dropped()
 	}
-}
-
-// bind_functional hands an entity's functional requests to its host.
-pub fn (mut h DoipHost) bind_functional(mut s doip.DoipServer) {
-	s.set_functional_handler(fn [mut h] (req []u8) []u8 {
-		return h.handle_functional(req)
-	})
 }

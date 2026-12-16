@@ -1598,16 +1598,9 @@ fn (mut app App) forget_locked(pi int, pch project.Channel) {
 	app.diag_plan = app.diag_plan.filter(it.key != mine)
 }
 
-// doip_bind opens one entity and links it to its handler. The handler must exist before
-// new_server() and the server before the handler can reach it, so the link is made after.
+// doip_bind opens one entity serving behind `hst` (sim.DoipHost.entity_for).
 fn (mut app App) doip_bind(cfg doip.ServerCfg, host string, port int, mut hst sim.DoipHost) !&doip.DoipServer {
-	handler := fn [mut hst] (req []u8) []u8 {
-		return hst.handle(req)
-	}
-	mut s := doip.new_server(cfg, handler)
-	hst.entity = s
-	hst.bind_functional(mut s)
-	hst.bind_close(mut s)
+	mut s := hst.entity_for(cfg)
 	// The REAL error. Flattening it to "someone else owns it" sent people looking for a port
 	// conflict when the host was not a local address, the family was unavailable, or the
 	// address was malformed — none of which clear by waiting.

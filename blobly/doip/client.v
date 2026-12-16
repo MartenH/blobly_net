@@ -68,6 +68,8 @@ pub mut:
 mut:
 	conn   &net.TcpConn = unsafe { nil }
 	source u16
+	// while the client opens, the open's deadline (time.ticks; 0 none), asked as its stop is
+	until i64
 }
 
 // Announcement is one heard announcement AND where it came from.
@@ -254,23 +256,36 @@ pub const stop_poll_ms = 20
 // open_doip_stoppable is open_doip whose TCP connect and routing activation both end when `stop`
 // answers true; the client keeps `stop` for its recvs. The connect gives up after connect_ms.
 pub fn open_doip_stoppable(host string, port int, source u16, target u16, stop fn () bool) !&DoipClient {
+	return open_doip_within(host, port, source, target, stop, 0)
+}
+
+// open_doip_within is open_doip_stoppable whose TCP connect and routing activation also end, as at
+// a stop, once time.ticks() reaches `until` (0: never); the client keeps `stop` and not `until`.
+pub fn open_doip_within(host string, port int, source u16, target u16, stop fn () bool, until i64) !&DoipClient {
 	addr := join_host_port(host, port) // brackets an IPv6 literal for dial_tcp
 	t0 := time.sys_mono_now()
-	conn := dial_doip(addr, time.now().add(connect_ms * time.millisecond), stop)!
+	conn := dial_doip(addr, connect_by(until), stop) or {
+		if past(until) {
+			return error(stopped_note)
+		}
+		return err
+	}
 	t1 := time.sys_mono_now()
 	mut c := &DoipClient{
 		stop_requested: stop
-		iface:      addr
-		tx_id:      source
-		rx_id:      target
-		conn:       conn
-		source:     source
-		connect_us: i64(t1 - t0) / 1000
+		iface:          addr
+		tx_id:          source
+		rx_id:          target
+		conn:           conn
+		source:         source
+		connect_us:     i64(t1 - t0) / 1000
+		until:          until
 	}
 	c.activate_routing() or {
 		c.close()
 		return err // a RoutingDenied stays one: the caller says what to do about its code
 	}
+	c.until = 0
 	c.activate_us = i64(time.sys_mono_now() - t1) / 1000
 	return c
 }
@@ -279,6 +294,17 @@ pub fn open_doip_stoppable(host string, port int, source u16, target u16, stop f
 // where the blocking net.dial_tcp waited out the OS's connect timeout (about two minutes on
 // Linux). Three SYN retransmissions fit within it.
 pub const connect_ms = 5000
+
+// connect_by is when an open's TCP connect is given up: connect_ms from now, or the open's
+// deadline `until` (time.ticks; 0 none) where that comes first.
+fn connect_by(until i64) time.Time {
+	by := time.now().add(connect_ms * time.millisecond)
+	if until == 0 {
+		return by
+	}
+	open_by := time.now().add(time.Duration(until - time.ticks()) * time.millisecond)
+	return if open_by < by { open_by } else { by }
+}
 
 // dial_doip connects to `addr` by `deadline`, or within transport.dial_stop_poll_ms of `stop`
 // answering true (nil: never asked) — a non-blocking connect, so nothing is left running when it
@@ -292,12 +318,23 @@ fn dial_doip(addr string, deadline time.Time, stop fn () bool) !&net.TcpConn {
 	}
 }
 
+// past is whether time.ticks() has reached `until` (0: never).
+fn past(until i64) bool {
+	return until != 0 && time.ticks() >= until
+}
+
+// stopping is whether the client's waits end now: its stop answers true, or the open's deadline has
+// passed.
+fn (c &DoipClient) stopping() bool {
+	return transport.stop_asked(c.stop_requested) || past(c.until)
+}
+
 // await_readable waits up to `ms` for the connection to have something to read, in slices that
 // ask the client's stop: true when it has, false when `ms` ran out.
 fn (mut c DoipClient) await_readable(ms int) !bool {
 	deadline := time.ticks() + i64(ms)
 	for {
-		if transport.stop_asked(c.stop_requested) {
+		if c.stopping() {
 			return error(stopped_note)
 		}
 		left := deadline - time.ticks()
@@ -323,11 +360,11 @@ fn (mut c DoipClient) activate_routing() ! {
 	mut msg := Message{}
 	for {
 		left := int(deadline - time.ticks())
-		if left <= 0
-			|| (c.stop_requested != unsafe { nil } && !c.await_readable(left)!) {
+		if left <= 0 || ((c.stop_requested != unsafe { nil } || c.until != 0)
+			&& !c.await_readable(left)!) {
 			return error('DoIP: no routing activation response within ${ra_timeout_ms} ms')
 		}
-		msg = read_message_stoppable(mut c.conn, left, c.stop_requested)!
+		msg = c.read_opening(left)!
 		if !c.serve_control(msg)! {
 			break
 		}
@@ -347,6 +384,31 @@ fn (mut c DoipClient) activate_routing() ! {
 }
 
 const ra_timeout_ms = 2000
+
+// read_opening reads one message of the routing activation within `left` ms, ended by the client's
+// stop and by the open's deadline as by a stop.
+fn (mut c DoipClient) read_opening(left int) !Message {
+	if c.until == 0 {
+		return read_message_stoppable(mut c.conn, left, c.stop_requested)
+	}
+	rest := int(c.until - time.ticks())
+	if rest <= 0 {
+		return error(stopped_note)
+	}
+	// a stop is given, so the message is read in slices with no more than `rest` in all
+	stop := if c.stop_requested != unsafe { nil } { c.stop_requested } else { never }
+	return read_message_stoppable(mut c.conn, if rest < left { rest } else { left }, stop) or {
+		if past(c.until) {
+			return error(stopped_note)
+		}
+		return err
+	}
+}
+
+// never is a stop never asked for: a sliced wait that its deadline alone ends.
+fn never() bool {
+	return false
+}
 
 // write_timeout_ms bounds how long a write waits for the entity to take anything.
 const write_timeout_ms = 2000
@@ -383,7 +445,7 @@ fn (mut c DoipClient) write(msg []u8) ! {
 	for sent < msg.len {
 		deadline := time.ticks() + write_timeout_ms
 		for {
-			if transport.stop_asked(c.stop_requested) {
+			if c.stopping() {
 				return error(stopped_note)
 			}
 			if transport.writable_within(c.conn.sock.handle, stop_poll_ms) {

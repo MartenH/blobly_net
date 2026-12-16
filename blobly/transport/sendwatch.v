@@ -7,11 +7,12 @@ import sync.stdatomic
 // door every bus `open` hands out sends through: `before` as the frame goes to the driver,
 // answering a token, then `after` with that token and what the driver did with it. Told before,
 // so a reader of the wire cannot see the frame come back ahead of the note (a recorder:
-// blobly/replay). Both are called on the sending thread; a watch must not send.
-pub struct SendWatch {
-pub:
-	before fn (f CanFrame) u64 @[required]
-	after  fn (token u64, out Sent) @[required]
+// blobly/replay). Both are called on the sending thread; a watch must not send. The registry holds
+// a watch from watch_sends until unwatch_sends (and a send in flight until its `after`), and
+// nothing longer.
+pub interface SendWatch {
+	before(f CanFrame) u64
+	after(token u64, out Sent)
 }
 
 // Sent is what became of a watched send.

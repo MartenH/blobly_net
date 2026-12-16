@@ -161,3 +161,46 @@ fn test_a_handle_reads_its_controller_again_while_it_disagrees() {
 	assert !controller_reread_due(.unknown, true, true, 5, 4 + s)
 	assert controller_reread_due(.unknown, true, true, 5, 5 + s)
 }
+
+// the fault names the interface on its host and the bridge it is behind, for each pair: it guards
+// the key controller_explain caches an explanation under, nothing more
+fn test_a_fault_names_its_own_interface_and_bridge() {
+	forget_silence_claims()
+	defer {
+		forget_silence_claims()
+	}
+	for pair in [['can0', ''], ['can0', 'pi'], ['can1', 'pi'], ['can1', '']] {
+		iface := 'inproc:canlink-${pair[0]}-${pair[1]}'
+		apply_controller_mode(iface, pair[0], pair[1], .normal, true)!
+		f := wire_silence_fault(iface) or { panic('no fault recorded') }
+		assert f.why.contains('controller of ${pair[0]} '), f.why
+		assert f.why.contains('bridge "pi"') == (pair[1] == 'pi'), f.why
+	}
+}
+
+// holding a controller against its mark keeps nothing: V keeps what a closure handed to a function
+// captures for as long as the process runs, and a controller that disagrees is held again once a
+// second
+fn test_holding_a_controller_again_keeps_nothing() {
+	$if !gcboehm ? {
+		println('controller holds: skipped, no Boehm heap in this build')
+		return
+	}
+	iface := 'inproc:canlink-again'
+	forget_silence_claims()
+	defer {
+		forget_silence_claims()
+	}
+	for _ in 0 .. 1000 {
+		apply_controller_mode(iface, 'can0', '', .normal, true)!
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 20000 {
+		apply_controller_mode(iface, 'can0', '', .normal, true)!
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20000 holds of a controller: the heap in use grew ${grown / 1024} KiB')
+	assert grown < 1024 * 1024, '20000 holds kept ${grown / 1024} KiB'
+}

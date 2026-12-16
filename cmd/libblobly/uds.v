@@ -24,13 +24,33 @@ const bb_err_lost = i32(C.BB_ERR_LOST)
 const bb_err_cancelled = i32(C.BB_ERR_CANCELLED)
 const bb_answered = i32(C.BB_ANSWERED)
 
-// UdsReach is how the closures a UDS handle's client and keep-alive keep reach the handle: V keeps
-// what a closure captures for as long as the process runs, so they capture this, never the handle,
-// and the close empties it — the closed handle, its connection and its queue are let go (Halt).
+// UdsReach is how the client's on_exchange and the keep-alive (HandleReach) reach a UDS handle: V
+// keeps what a closure captures for as long as the process runs, and a keep-alive may outlive the
+// close, so they hold this, never the handle, and the close empties it — the closed handle, its
+// connection and its queue are let go (Halt).
 @[heap]
 struct UdsReach {
 mut:
 	hd &UdsHandle = unsafe { nil }
+}
+
+// UdsStop is what a UDS handle's stop asks (`stopped`): its own halt and, while a functional request
+// has the handle among its targets, every target's (`peers`). `peers` is written by the call that
+// holds the handle's lock; whatever asks the stop holds that lock too.
+@[heap]
+struct UdsStop {
+	halt &Halt
+mut:
+	peers []&Halt
+}
+
+fn (st &UdsStop) stopped() bool {
+	return halted(st.halt) || st.peers.any(halted(it))
+}
+
+// halted: a close of the handle, or a cancel of its call in progress, has begun.
+fn halted(h &Halt) bool {
+	return stdatomic.load_i64(&h.closing) != 0 || stdatomic.load_i64(&h.cancel) != 0
 }
 
 // UdsHandle is one UDS client the host opened. Used outside bb_mu, counted (`users`), closed only
@@ -51,8 +71,9 @@ mut:
 	calling  bool
 	flashing bool
 	fmu      &sync.Mutex = sync.new_mutex()
-	// asks `halt`: the client's and its channel's stop_requested, put back after a functional
-	// request has them ask every target's
+	// what the handle's stop asks, and the stop: the client's and its channel's stop_requested,
+	// made once at the open
+	stops    &UdsStop   = unsafe { nil }
 	stop     fn () bool = unsafe { nil }
 	last     uds.Exchange // the last exchange the client put through (on_exchange)
 	has_last bool
@@ -163,10 +184,13 @@ fn uds_open(r i32, tx &i64, rx &i64, out &C.bb_uds_target, dflt udsconn.Ask) i32
 		car:      car
 		target:   car.ecu
 	}
-	halt := hd.halt
-	stop := fn [halt] () bool {
-		return stdatomic.load_i64(&halt.closing) != 0 || stdatomic.load_i64(&halt.cancel) != 0
+	st := &UdsStop{
+		halt: hd.halt
 	}
+	stop := fn [st] () bool {
+		return st.stopped()
+	}
+	hd.stops = st
 	hd.stop = stop
 	hd.conn.cli.stop_requested = stop
 	if mut hd.conn.ch is isotp.SoftChannel {
@@ -243,12 +267,14 @@ fn (mut hd UdsHandle) seed_heard(req []u8, answer []u8) {
 // Nothing on a CAN handle.
 @[export: 'bb_uds_replaces']
 pub fn bb_uds_replaces(u i32) i32 {
-	return with_uds(u, fn (mut hd UdsHandle) !i32 {
-		if mut hd.conn.ch is DoipLink {
-			hd.conn.ch.inherits = true
-		}
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	if mut hd.conn.ch is DoipLink {
+		hd.conn.ch.inherits = true
+	}
+	return ok()
 }
 
 // bb_uds_close: out of the table at once; closed once the call inside it has left, which its
@@ -325,11 +351,9 @@ fn (mut hd UdsHandle) reconnect() ! {
 	}
 	hd.has_last = false // the exchange of the call that lost it is not this call's
 	stop := hd.stop
-	deadline := time.ticks() + udsconn.doip_open_ms
 	car := hd.car
-	mut c := doip.open_doip_stoppable(car.host, car.port, car.tester, car.ecu, fn [stop, deadline] () bool {
-		return stop() || time.ticks() >= deadline
-	}) or {
+	mut c := doip.open_doip_within(car.host, car.port, car.tester, car.ecu, stop, time.ticks() +
+		udsconn.doip_open_ms) or {
 		if err.msg() == doip.stopped_note && !stop() {
 			return uds.CarrierFailed{
 				text: 'doip reconnect failed on ${hd.row_name} (${car.host}:${car.port}): no connection with routing activated within ${udsconn.doip_open_ms} ms'
@@ -401,44 +425,61 @@ fn uds_enter(u i32) ?&UdsHandle {
 	return none
 }
 
-// with_uds runs `call` on the open handle `u`, counted in use; a call that failed is answered by
-// its kind (uds_failed).
-fn with_uds(u i32, call fn (mut hd UdsHandle) !i32) i32 {
-	mut hd := uds_enter(u) or { return fail(bb_err_handle, 'no open UDS handle ${u}') }
-	defer {
-		stdatomic.add_i64(&hd.users, -1)
-	}
+// uds_begin takes the open handle `u` for one call, until its `end`: counted in use, cancellable
+// (bb_uds_cancel), its lock held; a call that asks the ECU (`asks`) drops what earlier calls answered,
+// which are not its own whether or not it succeeds. A handle closed, or a call cancelled before it
+// began, is refused: the thread's error set, and the call's answer the error's code.
+fn uds_begin(u i32, asks bool) !&UdsHandle {
+	mut hd := uds_enter(u) or { return call_refused(fail(bb_err_handle, 'no open UDS handle ${u}')) }
 	if stdatomic.load_i64(&hd.halt.closing) != 0 {
-		return fail(bb_err_handle, 'the UDS handle was closed')
+		stdatomic.add_i64(&hd.users, -1)
+		return call_refused(fail(bb_err_handle, 'the UDS handle was closed'))
 	}
 	// cancellable from here: the idle service a cancel ends may hold the lock inside a message
 	hd.begin_call()
-	defer {
-		hd.end_call()
-	}
 	hd.mu.lock()
-	defer {
-		hd.mu.unlock()
-	}
 	// a close or a cancel while this call waited for the idle service ends it before it starts
 	if stdatomic.load_i64(&hd.halt.closing) != 0 {
-		return fail(bb_err_handle, 'the UDS handle was closed')
+		rc := fail(bb_err_handle, 'the UDS handle was closed')
+		hd.end()
+		return call_refused(rc)
 	}
 	if hd.cancelled() {
 		hd.mark_lost() // the idle service's read it cut may have left the stream mid-message
+		rc := cancelled_call()
+		hd.end()
+		return call_refused(rc)
+	}
+	if asks {
+		hd.forget()
+	}
+	return hd
+}
+
+// call_refused carries the answer `rc` of a call refused before it began (uds_begin, lin_enter,
+// isotp_enter): the thread's error is already set.
+fn call_refused(rc i32) IError {
+	return error_with_code('', int(rc))
+}
+
+// end lets go of a handle uds_begin took.
+fn (mut hd UdsHandle) end() {
+	hd.mu.unlock()
+	hd.end_call()
+	stdatomic.add_i64(&hd.users, -1)
+}
+
+// failed answers a call on the handle that failed, by its kind (uds_failed); the handle still held.
+fn (mut hd UdsHandle) failed(err IError) i32 {
+	kind := uds.failure_of(err)
+	if kind == .lost {
+		hd.mark_lost()
+	}
+	if kind == .abandoned && hd.cancelled() {
+		hd.mark_lost() // a DoIP read it cut may have left the stream mid-message
 		return cancelled_call()
 	}
-	return call(mut hd) or {
-		kind := uds.failure_of(err)
-		if kind == .lost {
-			hd.mark_lost()
-		}
-		if kind == .abandoned && hd.cancelled() {
-			hd.mark_lost() // a DoIP read it cut may have left the stream mid-message
-			return cancelled_call()
-		}
-		uds_failed(err)
-	}
+	return uds_failed(err)
 }
 
 // begin_call marks a call in progress, which bb_uds_cancel may cancel; a cancel asked before it is
@@ -480,15 +521,6 @@ pub fn bb_uds_cancel(u i32) i32 {
 	}
 	hd.fmu.unlock()
 	return ok()
-}
-
-// exchange is with_uds for a call that asks the ECU: the bytes an earlier call answered are not
-// this one's, whether or not it succeeds; a lost DoIP connection is opened again first.
-fn exchange(u i32, call fn (mut hd UdsHandle) !i32) i32 {
-	return with_uds(u, fn [call] (mut hd UdsHandle) !i32 {
-		hd.forget()
-		return call(mut hd)
-	})
 }
 
 // cli is the handle's client for a call that asks the ECU, its arguments checked: a lost DoIP
@@ -649,141 +681,205 @@ pub fn bb_uds_last(u i32, out &C.bb_uds_exchange, req &u8, req_cap i32, ans &u8,
 	if isnil(out) {
 		return fail(bb_err, 'last: nowhere to put it')
 	}
-	return with_uds(u, fn [out, req, req_cap, ans, ans_cap] (mut hd UdsHandle) !i32 {
-		if !hd.has_last {
-			ok()
-			return bb_none
-		}
-		x := hd.last
-		if put_bytes(x.req, req, req_cap) < 0 || put_bytes(x.resp, ans, ans_cap) < 0 {
-			return bb_err
-		}
-		unsafe {
-			out.sent = u8(x.timing.sent)
-			out.negative = u8(x.negative)
-			out.nrc = if x.negative && x.resp.len == 3 { x.resp[2] } else { u8(0) }
-			out.pending = i32(x.timing.pending)
-			out.rtt_us = x.timing.rtt_us
-			out.pending_us = x.timing.pending_us
-			out.request_len = i32(x.req.len)
-			out.answer_len = i32(x.resp.len)
-		}
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	if !hd.has_last {
+		ok()
+		return bb_none
+	}
+	x := hd.last
+	if put_bytes(x.req, req, req_cap) < 0 || put_bytes(x.resp, ans, ans_cap) < 0 {
+		return bb_err
+	}
+	unsafe {
+		out.sent = u8(x.timing.sent)
+		out.negative = u8(x.negative)
+		out.nrc = if x.negative && x.resp.len == 3 { x.resp[2] } else { u8(0) }
+		out.pending = i32(x.timing.pending)
+		out.rtt_us = x.timing.rtt_us
+		out.pending_us = x.timing.pending_us
+		out.request_len = i32(x.req.len)
+		out.answer_len = i32(x.resp.len)
+	}
+	return ok()
 }
 
 // bb_uds_data: the bytes the handle's last call answered, again.
 @[export: 'bb_uds_data']
 pub fn bb_uds_data(u i32, buf &u8, cap i32) i32 {
-	return with_uds(u, fn [buf, cap] (mut hd UdsHandle) !i32 {
-		return put_bytes(hd.data, buf, cap)
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return put_bytes(hd.data, buf, cap)
 }
 
 @[export: 'bb_uds_raw']
 pub fn bb_uds_raw(u i32, req &u8, n i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [req, n, buf, cap] (mut hd UdsHandle) !i32 {
-		r := bytes_in('raw', req, n)!
-		out_buf(buf, cap)!
-		hd.refuse_before_reopen(r, false)!
-		mut cl := hd.cli()!
-		answer := cl.raw(r)!
-		return hd.answer(answer, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_raw(mut hd, req, n, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_raw(mut hd UdsHandle, req &u8, n i32, buf &u8, cap i32) !i32 {
+	r := bytes_in('raw', req, n)!
+	out_buf(buf, cap)!
+	hd.refuse_before_reopen(r, false)!
+	mut cl := hd.cli()!
+	answer := cl.raw(r)!
+	return hd.answer(answer, buf, cap)
 }
 
 @[export: 'bb_uds_raw_suppressed']
 pub fn bb_uds_raw_suppressed(u i32, req &u8, n i32) i32 {
-	return exchange(u, fn [req, n] (mut hd UdsHandle) !i32 {
-		r := bytes_in('raw_suppressed', req, n)!
-		hd.refuse_before_reopen(r, true)!
-		mut cl := hd.cli()!
-		answered := cl.raw_suppressed(r)!
-		ok()
-		return if answered { bb_answered } else { bb_ok }
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_raw_suppressed(mut hd, req, n) or { hd.failed(err) }
+}
+
+fn uds_raw_suppressed(mut hd UdsHandle, req &u8, n i32) !i32 {
+	r := bytes_in('raw_suppressed', req, n)!
+	hd.refuse_before_reopen(r, true)!
+	mut cl := hd.cli()!
+	answered := cl.raw_suppressed(r)!
+	ok()
+	return if answered { bb_answered } else { bb_ok }
 }
 
 @[export: 'bb_uds_session']
 pub fn bb_uds_session(u i32, sub i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [sub, buf, cap] (mut hd UdsHandle) !i32 {
-		s := sub_arg('session', sub)!
-		out_buf(buf, cap)!
-		mut cl := hd.cli()!
-		return hd.answer(cl.diagnostic_session(s)!, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_session(mut hd, sub, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_session(mut hd UdsHandle, sub i32, buf &u8, cap i32) !i32 {
+	s := sub_arg('session', sub)!
+	out_buf(buf, cap)!
+	mut cl := hd.cli()!
+	return hd.answer(cl.diagnostic_session(s)!, buf, cap)
 }
 
 @[export: 'bb_uds_tester_present']
 pub fn bb_uds_tester_present(u i32) i32 {
-	return exchange(u, fn (mut hd UdsHandle) !i32 {
-		mut cl := hd.cli()!
-		cl.tester_present()!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_tester_present(mut hd) or { hd.failed(err) }
+}
+
+fn uds_tester_present(mut hd UdsHandle) !i32 {
+	mut cl := hd.cli()!
+	cl.tester_present()!
+	return ok()
 }
 
 @[export: 'bb_uds_read_did']
 pub fn bb_uds_read_did(u i32, did i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [did, buf, cap] (mut hd UdsHandle) !i32 {
-		id := did_arg(did)!
-		out_buf(buf, cap)!
-		mut cl := hd.cli()!
-		return hd.answer(cl.read_data_by_identifier(id)!, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_read_did(mut hd, did, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_read_did(mut hd UdsHandle, did i32, buf &u8, cap i32) !i32 {
+	id := did_arg(did)!
+	out_buf(buf, cap)!
+	mut cl := hd.cli()!
+	return hd.answer(cl.read_data_by_identifier(id)!, buf, cap)
 }
 
 @[export: 'bb_uds_write_did']
 pub fn bb_uds_write_did(u i32, did i32, data &u8, n i32) i32 {
-	return exchange(u, fn [did, data, n] (mut hd UdsHandle) !i32 {
-		id := did_arg(did)!
-		value := bytes_in('write_did', data, n)!
-		mut cl := hd.cli()!
-		cl.write_data_by_identifier(id, value)!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_write_did(mut hd, did, data, n) or { hd.failed(err) }
+}
+
+fn uds_write_did(mut hd UdsHandle, did i32, data &u8, n i32) !i32 {
+	id := did_arg(did)!
+	value := bytes_in('write_did', data, n)!
+	mut cl := hd.cli()!
+	cl.write_data_by_identifier(id, value)!
+	return ok()
 }
 
 @[export: 'bb_uds_reset']
 pub fn bb_uds_reset(u i32, kind i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [kind, buf, cap] (mut hd UdsHandle) !i32 {
-		k := sub_arg('reset kind', kind)!
-		out_buf(buf, cap)!
-		mut cl := hd.cli()!
-		return hd.answer(cl.ecu_reset(k)!, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_reset(mut hd, kind, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_reset(mut hd UdsHandle, kind i32, buf &u8, cap i32) !i32 {
+	k := sub_arg('reset kind', kind)!
+	out_buf(buf, cap)!
+	mut cl := hd.cli()!
+	return hd.answer(cl.ecu_reset(k)!, buf, cap)
 }
 
 @[export: 'bb_uds_comm_control']
 pub fn bb_uds_comm_control(u i32, control i32, comm_type i32) i32 {
-	return exchange(u, fn [control, comm_type] (mut hd UdsHandle) !i32 {
-		c := sub_arg('control', control)!
-		t := byte_arg('communication type', comm_type)!
-		mut cl := hd.cli()!
-		cl.communication_control(c, t)!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_comm_control(mut hd, control, comm_type) or { hd.failed(err) }
+}
+
+fn uds_comm_control(mut hd UdsHandle, control i32, comm_type i32) !i32 {
+	c := sub_arg('control', control)!
+	t := byte_arg('communication type', comm_type)!
+	mut cl := hd.cli()!
+	cl.communication_control(c, t)!
+	return ok()
 }
 
 @[export: 'bb_uds_dtc_setting']
 pub fn bb_uds_dtc_setting(u i32, on i32) i32 {
-	return exchange(u, fn [on] (mut hd UdsHandle) !i32 {
-		mut cl := hd.cli()!
-		cl.control_dtc_setting(on != 0)!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_dtc_setting(mut hd, on) or { hd.failed(err) }
+}
+
+fn uds_dtc_setting(mut hd UdsHandle, on i32) !i32 {
+	mut cl := hd.cli()!
+	cl.control_dtc_setting(on != 0)!
+	return ok()
 }
 
 @[export: 'bb_uds_clear_dtcs']
 pub fn bb_uds_clear_dtcs(u i32, group i32) i32 {
-	return exchange(u, fn [group] (mut hd UdsHandle) !i32 {
-		if group < 0 || group > 0xFFFFFF {
-			return error('DTC group ${group} is not a 24-bit value')
-		}
-		mut cl := hd.cli()!
-		cl.clear_dtc(u32(group))!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_clear_dtcs(mut hd, group) or { hd.failed(err) }
+}
+
+fn uds_clear_dtcs(mut hd UdsHandle, group i32) !i32 {
+	if group < 0 || group > 0xFFFFFF {
+		return error('DTC group ${group} is not a 24-bit value')
+	}
+	mut cl := hd.cli()!
+	cl.clear_dtc(u32(group))!
+	return ok()
 }
 
 // The four below check their arguments by the engine's request rule before the call that may
@@ -791,78 +887,114 @@ pub fn bb_uds_clear_dtcs(u i32, group i32) i32 {
 
 @[export: 'bb_uds_routine']
 pub fn bb_uds_routine(u i32, rid i32, option &u8, n i32, control i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [rid, option, n, control, buf, cap] (mut hd UdsHandle) !i32 {
-		id := u16_arg('routine identifier', rid)!
-		opt := bytes_in('routine', option, n)!
-		ctl := byte_arg('routine control', control)!
-		out_buf(buf, cap)!
-		uds.routine_request(id, opt, ctl)!
-		mut cl := hd.cli()!
-		return hd.answer(cl.routine(id, opt, ctl)!, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_routine(mut hd, rid, option, n, control, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_routine(mut hd UdsHandle, rid i32, option &u8, n i32, control i32, buf &u8, cap i32) !i32 {
+	id := u16_arg('routine identifier', rid)!
+	opt := bytes_in('routine', option, n)!
+	ctl := byte_arg('routine control', control)!
+	out_buf(buf, cap)!
+	uds.routine_request(id, opt, ctl)!
+	mut cl := hd.cli()!
+	return hd.answer(cl.routine(id, opt, ctl)!, buf, cap)
 }
 
 @[export: 'bb_uds_io_control']
 pub fn bb_uds_io_control(u i32, did i32, parameter i32, state &u8, sn i32, mask &u8, mn i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [did, parameter, state, sn, mask, mn, buf, cap] (mut hd UdsHandle) !i32 {
-		id := did_arg(did)!
-		p := byte_arg('I/O control parameter', parameter)!
-		st := bytes_in('io_control state', state, sn)!
-		mk := bytes_in('io_control mask', mask, mn)!
-		out_buf(buf, cap)!
-		uds.io_control_request(id, p, st, mk)!
-		mut cl := hd.cli()!
-		return hd.answer(cl.io_control(id, p, st, mk)!, buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_io_control(mut hd, did, parameter, state, sn, mask, mn, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_io_control(mut hd UdsHandle, did i32, parameter i32, state &u8, sn i32, mask &u8, mn i32, buf &u8, cap i32) !i32 {
+	id := did_arg(did)!
+	p := byte_arg('I/O control parameter', parameter)!
+	st := bytes_in('io_control state', state, sn)!
+	mk := bytes_in('io_control mask', mask, mn)!
+	out_buf(buf, cap)!
+	uds.io_control_request(id, p, st, mk)!
+	mut cl := hd.cli()!
+	return hd.answer(cl.io_control(id, p, st, mk)!, buf, cap)
 }
 
 @[export: 'bb_uds_read_memory']
 pub fn bb_uds_read_memory(u i32, address u64, size u64, address_bytes i32, size_bytes i32, buf &u8, cap i32) i32 {
-	return exchange(u, fn [address, size, address_bytes, size_bytes, buf, cap] (mut hd UdsHandle) !i32 {
-		out_buf(buf, cap)!
-		uds.read_memory_request(address, size, int(address_bytes), int(size_bytes))!
-		mut cl := hd.cli()!
-		return hd.answer(cl.read_memory(address, size, int(address_bytes), int(size_bytes))!,
-			buf, cap)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_read_memory(mut hd, address, size, address_bytes, size_bytes, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_read_memory(mut hd UdsHandle, address u64, size u64, address_bytes i32, size_bytes i32, buf &u8, cap i32) !i32 {
+	out_buf(buf, cap)!
+	uds.read_memory_request(address, size, int(address_bytes), int(size_bytes))!
+	mut cl := hd.cli()!
+	return hd.answer(cl.read_memory(address, size, int(address_bytes), int(size_bytes))!,
+		buf, cap)
 }
 
 @[export: 'bb_uds_write_memory']
 pub fn bb_uds_write_memory(u i32, address u64, data &u8, n i32, address_bytes i32, size_bytes i32) i32 {
-	return exchange(u, fn [address, data, n, address_bytes, size_bytes] (mut hd UdsHandle) !i32 {
-		d := bytes_in('write_memory', data, n)!
-		uds.write_memory_request(address, d, int(address_bytes), int(size_bytes))!
-		mut cl := hd.cli()!
-		cl.write_memory(address, d, int(address_bytes), int(size_bytes))!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_write_memory(mut hd, address, data, n, address_bytes, size_bytes) or { hd.failed(err) }
+}
+
+fn uds_write_memory(mut hd UdsHandle, address u64, data &u8, n i32, address_bytes i32, size_bytes i32) !i32 {
+	d := bytes_in('write_memory', data, n)!
+	uds.write_memory_request(address, d, int(address_bytes), int(size_bytes))!
+	mut cl := hd.cli()!
+	cl.write_memory(address, d, int(address_bytes), int(size_bytes))!
+	return ok()
 }
 
 @[export: 'bb_uds_security_seed']
 pub fn bb_uds_security_seed(u i32, level i32, unlocked &u8, buf &u8, cap i32) i32 {
-	return exchange(u, fn [level, unlocked, buf, cap] (mut hd UdsHandle) !i32 {
-		l := level_arg(level, true)!
-		out_buf(buf, cap)!
-		mut cl := hd.cli()!
-		seed := cl.security_request_seed(l)!
-		if !isnil(unlocked) {
-			unsafe {
-				*unlocked = u8(uds.already_unlocked(seed))
-			}
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_security_seed(mut hd, level, unlocked, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_security_seed(mut hd UdsHandle, level i32, unlocked &u8, buf &u8, cap i32) !i32 {
+	l := level_arg(level, true)!
+	out_buf(buf, cap)!
+	mut cl := hd.cli()!
+	seed := cl.security_request_seed(l)!
+	if !isnil(unlocked) {
+		unsafe {
+			*unlocked = u8(uds.already_unlocked(seed))
 		}
-		return hd.answer(seed, buf, cap)
-	})
+	}
+	return hd.answer(seed, buf, cap)
 }
 
 @[export: 'bb_uds_security_key']
 pub fn bb_uds_security_key(u i32, level i32, key &u8, n i32) i32 {
-	return exchange(u, fn [level, key, n] (mut hd UdsHandle) !i32 {
-		l := level_arg(level, false)!
-		k := bytes_in('security_key', key, n)!
-		mut cl := hd.cli()! // a key on a reopened connection: the link refuses it
-		cl.security_send_key(l, k)!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_security_key(mut hd, level, key, n) or { hd.failed(err) }
+}
+
+fn uds_security_key(mut hd UdsHandle, level i32, key &u8, n i32) !i32 {
+	l := level_arg(level, false)!
+	k := bytes_in('security_key', key, n)!
+	mut cl := hd.cli()! // a key on a reopened connection: the link refuses it
+	cl.security_send_key(l, k)!
+	return ok()
 }
 
 // bb_uds_authenticate: 0x29 ACR on the handle's ECU (uds.Client.authenticate), signed with `seed`
@@ -871,22 +1003,28 @@ pub fn bb_uds_security_key(u i32, level i32, key &u8, n i32) i32 {
 // own, so a proof on a new connection is refused 0x24 by the ECU, never sent for an old challenge.
 @[export: 'bb_uds_authenticate']
 pub fn bb_uds_authenticate(u i32, level i32, seed &u8, n i32) i32 {
-	return exchange(u, fn [level, seed, n] (mut hd UdsHandle) !i32 {
-		if level < 1 || level > 8 {
-			return error('authenticate: security level ${level} is out of range (1..8)')
-		}
-		s := if isnil(seed) && n == 0 {
-			uds.dev_tester_seed()
-		} else {
-			bytes_in('authenticate', seed, n)!
-		}
-		if s.len != 32 {
-			return error('authenticate: a tester seed is 32 bytes, got ${s.len}')
-		}
-		mut cl := hd.cli()!
-		cl.authenticate(int(level), s)!
-		return ok()
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_authenticate(mut hd, level, seed, n) or { hd.failed(err) }
+}
+
+fn uds_authenticate(mut hd UdsHandle, level i32, seed &u8, n i32) !i32 {
+	if level < 1 || level > 8 {
+		return error('authenticate: security level ${level} is out of range (1..8)')
+	}
+	s := if isnil(seed) && n == 0 {
+		uds.dev_tester_seed()
+	} else {
+		bytes_in('authenticate', seed, n)!
+	}
+	if s.len != 32 {
+		return error('authenticate: a tester seed is 32 bytes, got ${s.len}')
+	}
+	mut cl := hd.cli()!
+	cl.authenticate(int(level), s)!
+	return ok()
 }
 
 // bb_tester_seed: a tester seed as a key spec names it (uds.tester_key; NULL = the dev tester seed,
@@ -942,180 +1080,258 @@ fn held(what string, i i32, n int) !int {
 
 @[export: 'bb_uds_dtcs']
 pub fn bb_uds_dtcs(u i32, mask i32) i32 {
-	return exchange(u, fn [mask] (mut hd UdsHandle) !i32 {
-		m := byte_arg('status mask', mask)!
-		mut cl := hd.cli()!
-		r := cl.dtcs(m)!
-		hd.dtcs, hd.avail = r.records, r.availability
-		return ok_count(r.records.len)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_dtcs(mut hd, mask) or { hd.failed(err) }
+}
+
+fn uds_dtcs(mut hd UdsHandle, mask i32) !i32 {
+	m := byte_arg('status mask', mask)!
+	mut cl := hd.cli()!
+	r := cl.dtcs(m)!
+	hd.dtcs, hd.avail = r.records, r.availability
+	return ok_count(r.records.len)
 }
 
 @[export: 'bb_uds_supported_dtcs']
 pub fn bb_uds_supported_dtcs(u i32) i32 {
-	return exchange(u, fn (mut hd UdsHandle) !i32 {
-		mut cl := hd.cli()!
-		r := cl.supported_dtcs()!
-		hd.dtcs, hd.avail = r.records, r.availability
-		return ok_count(r.records.len)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_supported_dtcs(mut hd) or { hd.failed(err) }
+}
+
+fn uds_supported_dtcs(mut hd UdsHandle) !i32 {
+	mut cl := hd.cli()!
+	r := cl.supported_dtcs()!
+	hd.dtcs, hd.avail = r.records, r.availability
+	return ok_count(r.records.len)
 }
 
 @[export: 'bb_uds_dtc']
 pub fn bb_uds_dtc(u i32, i i32, out &C.bb_dtc) i32 {
-	return with_uds(u, fn [i, out] (mut hd UdsHandle) !i32 {
-		k := held('DTC', i, hd.dtcs.len)!
-		dtc_out(out, hd.dtcs[k], hd.avail)
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_dtc(mut hd, i, out) or { hd.failed(err) }
+}
+
+fn uds_dtc(mut hd UdsHandle, i i32, out &C.bb_dtc) !i32 {
+	k := held('DTC', i, hd.dtcs.len)!
+	dtc_out(out, hd.dtcs[k], hd.avail)
+	return ok()
 }
 
 @[export: 'bb_uds_dtc_count']
 pub fn bb_uds_dtc_count(u i32, mask i32, availability &u8) i32 {
-	return exchange(u, fn [mask, availability] (mut hd UdsHandle) !i32 {
-		m := byte_arg('status mask', mask)!
-		mut cl := hd.cli()!
-		n := cl.dtc_count(m)!
-		if !isnil(availability) {
-			unsafe {
-				*availability = n.availability
-			}
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_dtc_count(mut hd, mask, availability) or { hd.failed(err) }
+}
+
+fn uds_dtc_count(mut hd UdsHandle, mask i32, availability &u8) !i32 {
+	m := byte_arg('status mask', mask)!
+	mut cl := hd.cli()!
+	n := cl.dtc_count(m)!
+	if !isnil(availability) {
+		unsafe {
+			*availability = n.availability
 		}
-		return ok_count(n.count)
-	})
+	}
+	return ok_count(n.count)
 }
 
 @[export: 'bb_uds_snapshot_ids']
 pub fn bb_uds_snapshot_ids(u i32) i32 {
-	return exchange(u, fn (mut hd UdsHandle) !i32 {
-		mut cl := hd.cli()!
-		hd.snap_ids = cl.snapshot_ids()!
-		return ok_count(hd.snap_ids.len)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_snapshot_ids(mut hd) or { hd.failed(err) }
+}
+
+fn uds_snapshot_ids(mut hd UdsHandle) !i32 {
+	mut cl := hd.cli()!
+	hd.snap_ids = cl.snapshot_ids()!
+	return ok_count(hd.snap_ids.len)
 }
 
 @[export: 'bb_uds_snapshot_id']
 pub fn bb_uds_snapshot_id(u i32, i i32, code &u32, record &u8) i32 {
-	return with_uds(u, fn [i, code, record] (mut hd UdsHandle) !i32 {
-		k := held('snapshot id', i, hd.snap_ids.len)!
-		unsafe {
-			if !isnil(code) {
-				*code = hd.snap_ids[k].code
-			}
-			if !isnil(record) {
-				*record = hd.snap_ids[k].record
-			}
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_snapshot_id(mut hd, i, code, record) or { hd.failed(err) }
+}
+
+fn uds_snapshot_id(mut hd UdsHandle, i i32, code &u32, record &u8) !i32 {
+	k := held('snapshot id', i, hd.snap_ids.len)!
+	unsafe {
+		if !isnil(code) {
+			*code = hd.snap_ids[k].code
 		}
-		return ok()
-	})
+		if !isnil(record) {
+			*record = hd.snap_ids[k].record
+		}
+	}
+	return ok()
 }
 
 @[export: 'bb_uds_snapshot']
 pub fn bb_uds_snapshot(u i32, code i32, record i32, dtc &C.bb_dtc) i32 {
-	return exchange(u, fn [code, record, dtc] (mut hd UdsHandle) !i32 {
-		c := dtc_arg(code)!
-		r := byte_arg('snapshot record', record)!
-		mut cl := hd.cli()!
-		hd.snapshot = cl.snapshot(c, r)!
-		dtc_out(dtc, hd.snapshot.dtc, 0xFF)
-		return ok_count(hd.snapshot.records.len)
-	})
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_snapshot(mut hd, code, record, dtc) or { hd.failed(err) }
+}
+
+fn uds_snapshot(mut hd UdsHandle, code i32, record i32, dtc &C.bb_dtc) !i32 {
+	c := dtc_arg(code)!
+	r := byte_arg('snapshot record', record)!
+	mut cl := hd.cli()!
+	hd.snapshot = cl.snapshot(c, r)!
+	dtc_out(dtc, hd.snapshot.dtc, 0xFF)
+	return ok_count(hd.snapshot.records.len)
 }
 
 @[export: 'bb_uds_snapshot_record']
 pub fn bb_uds_snapshot_record(u i32, r i32, number &u8) i32 {
-	return with_uds(u, fn [r, number] (mut hd UdsHandle) !i32 {
-		k := held('snapshot record', r, hd.snapshot.records.len)!
-		if !isnil(number) {
-			unsafe {
-				*number = hd.snapshot.records[k].number
-			}
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_snapshot_record(mut hd, r, number) or { hd.failed(err) }
+}
+
+fn uds_snapshot_record(mut hd UdsHandle, r i32, number &u8) !i32 {
+	k := held('snapshot record', r, hd.snapshot.records.len)!
+	if !isnil(number) {
+		unsafe {
+			*number = hd.snapshot.records[k].number
 		}
-		return ok_count(hd.snapshot.records[k].dids.len)
-	})
+	}
+	return ok_count(hd.snapshot.records[k].dids.len)
 }
 
 @[export: 'bb_uds_snapshot_did']
 pub fn bb_uds_snapshot_did(u i32, r i32, d i32, id &u16, buf &u8, cap i32) i32 {
-	return with_uds(u, fn [r, d, id, buf, cap] (mut hd UdsHandle) !i32 {
-		k := held('snapshot record', r, hd.snapshot.records.len)!
-		rec := hd.snapshot.records[k]
-		j := held('snapshot DID', d, rec.dids.len)!
-		if !isnil(id) {
-			unsafe {
-				*id = rec.dids[j].id
-			}
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_snapshot_did(mut hd, r, d, id, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_snapshot_did(mut hd UdsHandle, r i32, d i32, id &u16, buf &u8, cap i32) !i32 {
+	k := held('snapshot record', r, hd.snapshot.records.len)!
+	rec := hd.snapshot.records[k]
+	j := held('snapshot DID', d, rec.dids.len)!
+	if !isnil(id) {
+		unsafe {
+			*id = rec.dids[j].id
 		}
-		return put_bytes(rec.dids[j].data, buf, cap)
-	})
+	}
+	return put_bytes(rec.dids[j].data, buf, cap)
 }
 
 @[export: 'bb_uds_extended']
 pub fn bb_uds_extended(u i32, code i32, record i32, dtc &C.bb_dtc, counters &C.bb_counters) i32 {
-	return exchange(u, fn [code, record, dtc, counters] (mut hd UdsHandle) !i32 {
-		c := dtc_arg(code)!
-		r := byte_arg('extended data record', record)!
-		mut cl := hd.cli()!
-		hd.extended = cl.extended(c, r)!
-		dtc_out(dtc, hd.extended.dtc, 0xFF)
-		if !isnil(counters) {
-			b := hd.extended.blobly_counters()
-			mut has := u8(0)
-			for i, number in [u8(0x01), 0x02, 0x03] {
-				// a record wider than a u64 has no counter value: its bytes are the record's alone
-				rec := hd.extended.find(number) or { continue }
-				if rec.data.len <= 8 {
-					has |= u8(1) << i
-				}
-			}
-			unsafe {
-				counters.occurrences = b.occurrences
-				counters.aging = b.aging
-				counters.failed_cycles = b.failed_cycles
-				counters.has = has
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_extended(mut hd, code, record, dtc, counters) or { hd.failed(err) }
+}
+
+fn uds_extended(mut hd UdsHandle, code i32, record i32, dtc &C.bb_dtc, counters &C.bb_counters) !i32 {
+	c := dtc_arg(code)!
+	r := byte_arg('extended data record', record)!
+	mut cl := hd.cli()!
+	hd.extended = cl.extended(c, r)!
+	dtc_out(dtc, hd.extended.dtc, 0xFF)
+	if !isnil(counters) {
+		b := hd.extended.blobly_counters()
+		mut has := u8(0)
+		for i, number in [u8(0x01), 0x02, 0x03] {
+			// a record wider than a u64 has no counter value: its bytes are the record's alone
+			rec := hd.extended.find(number) or { continue }
+			if rec.data.len <= 8 {
+				has |= u8(1) << i
 			}
 		}
-		return ok_count(hd.extended.records.len)
-	})
+		unsafe {
+			counters.occurrences = b.occurrences
+			counters.aging = b.aging
+			counters.failed_cycles = b.failed_cycles
+			counters.has = has
+		}
+	}
+	return ok_count(hd.extended.records.len)
 }
 
 @[export: 'bb_uds_extended_record']
 pub fn bb_uds_extended_record(u i32, k i32, number &u8, buf &u8, cap i32) i32 {
-	return with_uds(u, fn [k, number, buf, cap] (mut hd UdsHandle) !i32 {
-		j := held('extended data record', k, hd.extended.records.len)!
-		if !isnil(number) {
-			unsafe {
-				*number = hd.extended.records[j].number
-			}
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_extended_record(mut hd, k, number, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_extended_record(mut hd UdsHandle, k i32, number &u8, buf &u8, cap i32) !i32 {
+	j := held('extended data record', k, hd.extended.records.len)!
+	if !isnil(number) {
+		unsafe {
+			*number = hd.extended.records[j].number
 		}
-		return put_bytes(hd.extended.records[j].data, buf, cap)
-	})
+	}
+	return put_bytes(hd.extended.records[j].data, buf, cap)
 }
 
 // bb_uds_did_size states a snapshot DID's size, for one the client cannot learn by reading it.
 @[export: 'bb_uds_did_size']
 pub fn bb_uds_did_size(u i32, did i32, n i32) i32 {
-	return with_uds(u, fn [did, n] (mut hd UdsHandle) !i32 {
-		id := did_arg(did)!
-		if why := udsconn.did_size_refusal(n, hd.doip) {
-			return error('did_size: ${why}')
-		}
-		hd.conn.cli.set_did_size(id, int(n))
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_did_size(mut hd, did, n) or { hd.failed(err) }
+}
+
+fn uds_did_size(mut hd UdsHandle, did i32, n i32) !i32 {
+	id := did_arg(did)!
+	if why := udsconn.did_size_refusal(n, hd.doip) {
+		return error('did_size: ${why}')
+	}
+	hd.conn.cli.set_did_size(id, int(n))
+	return ok()
 }
 
 // bb_uds_ext_record_size states an extended data record's size (blobly_emb's otherwise).
 @[export: 'bb_uds_ext_record_size']
 pub fn bb_uds_ext_record_size(u i32, record i32, n i32) i32 {
-	return with_uds(u, fn [record, n] (mut hd UdsHandle) !i32 {
-		r := byte_arg('extended data record', record)!
-		if why := udsconn.ext_size_refusal(n, hd.doip) {
-			return error('ext_record_size: ${why}')
-		}
-		hd.conn.cli.set_ext_record_size(r, int(n))
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_ext_record_size(mut hd, record, n) or { hd.failed(err) }
+}
+
+fn uds_ext_record_size(mut hd UdsHandle, record i32, n i32) !i32 {
+	r := byte_arg('extended data record', record)!
+	if why := udsconn.ext_size_refusal(n, hd.doip) {
+		return error('ext_record_size: ${why}')
+	}
+	hd.conn.cli.set_ext_record_size(r, int(n))
+	return ok()
 }
 
 // ok_count is a count as a call's answer.
@@ -1237,17 +1453,20 @@ pub fn bb_uds_functional(r i32, id i64, handles &i32, n i32, req &u8, len i32, w
 	}
 	// every target's lock held for the call, so no keep-alive sends inside it: taken in handle
 	// order, so two requests over the same targets cannot wait on each other
-	mut order := []int{len: hds.len, init: index}
-	order.sort_with_compare(fn [handles] (a &int, b &int) int {
-		ua, ub := unsafe { handles[*a] }, unsafe { handles[*b] }
-		return if ua < ub { -1 } else if ua > ub { 1 } else { 0 }
-	})
-	for k in order {
-		hds[k].mu.lock()
+	mut order := []HandleAt{cap: hds.len}
+	for k in 0 .. hds.len {
+		order << HandleAt{
+			u: unsafe { handles[k] }
+			k: k
+		}
+	}
+	order.sort(a.u < b.u)
+	for o in order {
+		hds[o.k].mu.lock()
 	}
 	defer {
-		for k in order {
-			hds[k].mu.unlock()
+		for o in order {
+			hds[o.k].mu.unlock()
 		}
 	}
 	// what the targets held is an earlier call's from here; and their last exchange is not this
@@ -1263,42 +1482,31 @@ pub fn bb_uds_functional(r i32, id i64, handles &i32, n i32, req &u8, len i32, w
 		}
 	}
 	// a close or a cancel of any target ends the request, whichever target's transfer is in
-	// progress then: each client and its channel ask every target's flags for the call, their own
-	// again after
-	mut halts := []&Halt{}
+	// progress then: each target's stop, which its client and channel ask, asks every target's
+	// flags for the call (UdsStop.peers)
+	mut halts := []&Halt{cap: hds.len}
 	for h in hds {
 		halts << h.halt
 	}
-	any_closing := fn [halts] () bool {
-		return halts.any(stdatomic.load_i64(&it.closing) != 0 || stdatomic.load_i64(&it.cancel) != 0)
-	}
 	for mut h in hds {
-		h.conn.cli.stop_requested = any_closing
-		if mut h.conn.ch is isotp.SoftChannel {
-			h.conn.ch.stop_requested = any_closing
-		}
+		h.stops.peers = halts
 	}
 	defer {
 		for mut h in hds {
-			h.conn.cli.stop_requested = h.stop
-			if mut h.conn.ch is isotp.SoftChannel {
-				h.conn.ch.stop_requested = h.stop
-			}
+			h.stops.peers = []&Halt{}
 		}
 	}
+	any_closing := hds[0].stop
 	// the request's own taps, opened so a close of a target ends a slow open too
 	iface := ch.iface_with_bitrate()
-	opener := fn [iface] () !transport.Bus {
-		return transport.open(iface)
-	}
-	mut tap := transport.open_stoppable(opener, any_closing) or {
+	mut tap := transport.open_iface_stoppable(iface, any_closing) or {
 		return functional_open_failed(err, hds)
 	}
 	defer {
 		tap.close()
 	}
 	// the request sent as the row's emitter, in the row's format as the targets' requests are
-	mut fch := isotp.Channel(isotp.on_bus(transport.row_framed(transport.open_stoppable(opener,
+	mut fch := isotp.Channel(isotp.on_bus(transport.row_framed(transport.open_iface_stoppable(iface,
 		any_closing) or { return functional_open_failed(err, hds) }, iface, ch.name), iface,
 		u32(id), u32(id), u32(id) > 0x7FF) or { return fail(bb_err, 'functional: ${err.msg()}') })
 	defer {
@@ -1315,6 +1523,12 @@ pub fn bb_uds_functional(r i32, id i64, handles &i32, n i32, req &u8, len i32, w
 		reply_out(mut hd, rep, unsafe { &out[i] })
 	}
 	return ok()
+}
+
+// HandleAt is a functional request's target: its handle `u`, at index `k` of the request's.
+struct HandleAt {
+	u i32
+	k int
 }
 
 fn window_or_default(window_ms i32) int {
@@ -1342,27 +1556,33 @@ pub fn bb_uds_functional_doip(u i32, address &i64, req &u8, len i32, window_ms i
 		return fail(bb_err, 'functional: nowhere to put the reply')
 	}
 	fa := if isnil(address) { i64(doip.default_functional_address) } else { unsafe { *address } }
-	return with_uds(u, fn [fa, req, len, window_ms, out] (mut hd UdsHandle) !i32 {
-		if !hd.doip {
-			return error('functional("${hd.row_name}"): a CAN channel — its functional request is bb_uds_functional, on a functional CAN id')
-		}
-		hd.of_this_run('functional')!
-		if fa < 0 || fa > 0xFFFF {
-			return error('functional("${hd.row_name}"): ${fa} is not a DoIP logical address')
-		}
-		request := bytes_in('functional', req, len)!
-		if request.len == 0 {
-			return error('empty UDS request') // refused before what the handle holds is let go
-		}
-		hd.forget()
-		hd.reconnect()!
-		hd.has_last = false // the reply says, as on CAN
-		mut via := uds.AddressedSend(hd.conn.ch as DoipLink)
-		rep := uds.functional_addressed(mut hd.conn.cli, mut via, u32(fa), request, window_or_default(window_ms))!
-		hd.seed_heard(request, if rep.outcome == .positive { rep.resp } else { []u8{} })
-		reply_out(mut hd, rep, out)
-		return ok()
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_functional_doip(mut hd, fa, req, len, window_ms, out) or { hd.failed(err) }
+}
+
+fn uds_functional_doip(mut hd UdsHandle, fa i64, req &u8, len i32, window_ms i32, out &C.bb_functional_reply) !i32 {
+	if !hd.doip {
+		return error('functional("${hd.row_name}"): a CAN channel — its functional request is bb_uds_functional, on a functional CAN id')
+	}
+	hd.of_this_run('functional')!
+	if fa < 0 || fa > 0xFFFF {
+		return error('functional("${hd.row_name}"): ${fa} is not a DoIP logical address')
+	}
+	request := bytes_in('functional', req, len)!
+	if request.len == 0 {
+		return error('empty UDS request') // refused before what the handle holds is let go
+	}
+	hd.forget()
+	hd.reconnect()!
+	hd.has_last = false // the reply says, as on CAN
+	mut via := uds.AddressedSend(hd.conn.ch as DoipLink)
+	rep := uds.functional_addressed(mut hd.conn.cli, mut via, u32(fa), request, window_or_default(window_ms))!
+	hd.seed_heard(request, if rep.outcome == .positive { rep.resp } else { []u8{} })
+	reply_out(mut hd, rep, out)
+	return ok()
 }
 
 // any_cancelled: a functional request's targets were cancelled, and none closed.
@@ -1386,7 +1606,9 @@ fn functional_open_failed(err IError, hds []&UdsHandle) i32 {
 // did not).
 @[export: 'bb_uds_reply_error']
 pub fn bb_uds_reply_error(u i32, buf &char, cap i32) i32 {
-	return with_uds(u, fn [buf, cap] (mut hd UdsHandle) !i32 {
-		return put(hd.reply_err, buf, cap)
-	})
+	mut hd := uds_begin(u, false) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return put(hd.reply_err, buf, cap)
 }

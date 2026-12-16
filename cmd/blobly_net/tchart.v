@@ -337,6 +337,33 @@ fn thread_core_label(app &App, core int, id u16) string {
 	return 'c${core}  ${base}'
 }
 
+// ThreadLane is a THREAD lane's key with what its place is decided by: its id, and its RTOS
+// priority from the manifest, -1 where the manifest gives none.
+struct ThreadLane {
+	key  string
+	id   u16
+	prio int
+}
+
+// thread_lane_order puts known priorities first, ascending (p0 on top), each priority by id, then
+// unknowns by id.
+fn thread_lane_order(a &ThreadLane, b &ThreadLane) int {
+	if a.prio >= 0 && b.prio >= 0 && a.prio != b.prio {
+		return if a.prio < b.prio { -1 } else { 1 }
+	}
+	if a.prio >= 0 && b.prio < 0 {
+		return -1
+	}
+	if b.prio >= 0 && a.prio < 0 {
+		return 1
+	}
+	return if a.id < b.id {
+		-1
+	} else {
+		if a.id > b.id { 1 } else { 0 }
+	}
+}
+
 fn build_swimlane(app &App, trecs []TRec) ([]string, []vgui.Bar, []vgui.Link, f32) {
 	if trecs.len == 0 {
 		return []string{}, []vgui.Bar{}, []vgui.Link{}, f32(1)
@@ -375,34 +402,14 @@ fn build_swimlane(app &App, trecs []TRec) ([]string, []vgui.Bar, []vgui.Link, f3
 		}
 	}
 	hids.sort()
-	tkeys.sort_with_compare(fn [app] (a &string, b &string) int {
-		acore, aid := split_lane_key(a)
-		bcore, bid := split_lane_key(b)
-		ap := if t := app.trace_man.by_tid[telem.tkey(acore, aid)] { t.prio } else { -1 }
-		bp := if t := app.trace_man.by_tid[telem.tkey(bcore, bid)] { t.prio } else { -1 }
-		// known priorities first (ascending: p0 on top), then unknowns by id
-		if ap >= 0 && bp >= 0 {
-			if ap != bp {
-				return if ap < bp { -1 } else { 1 }
-			}
-			return if aid < bid {
-				-1
-			} else {
-				if aid > bid { 1 } else { 0 }
-			}
-		}
-		if ap >= 0 {
-			return -1
-		}
-		if bp >= 0 {
-			return 1
-		}
-		return if aid < bid {
-			-1
-		} else {
-			if aid > bid { 1 } else { 0 }
-		}
-	})
+	mut tlanes := []ThreadLane{cap: tkeys.len}
+	for k in tkeys {
+		core, id := split_lane_key(k)
+		prio := if t := app.trace_man.by_tid[telem.tkey(core, id)] { t.prio } else { -1 }
+		tlanes << ThreadLane{k, id, prio}
+	}
+	tlanes.sort_with_compare(thread_lane_order)
+	tkeys = tlanes.map(it.key)
 	ikeys.sort()
 	// lay lanes out grouped by core: FB (handler) lanes first (by core), then a separator + thread
 	// lanes (by core; real threads before idle within a core), then a separator + ISR lanes. So

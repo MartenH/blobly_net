@@ -121,6 +121,52 @@ def test_a_closed_handle_lets_its_queued_frames_go(mode):
     assert grown[0] < 16 << 20, f"200 closed handles kept {grown[0] >> 10} KiB"
 
 
+CALLS = textwrap.dedent("""\
+    import os, sys, threading
+    sys.path.insert(0, sys.argv[1])
+    import blobly
+
+    def resident():
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+    net = blobly.Project(sys.argv[2]).start()
+    net.wait_ready()
+    diag = net.channels.CAN1.uds()
+
+    def calls(n):
+        for _ in range(n):
+            diag.read_did(0xF190)
+        for _ in range(12 * n):
+            diag.last
+            diag.timeout_ms
+
+    def work():
+        # off the main thread a request is made in place, on no thread of its own
+        calls(1000)
+        before = resident()
+        calls(4000)
+        print("grown", resident() - before)
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    diag.close()
+    net.stop()
+    """)
+
+
+# a UDS call keeps nothing once it has returned: once 1000 requests have run, 4000 more and 48000
+# reads each of the last exchange and of a wait grow the process by less than 6 MB
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc/self/statm")
+def test_a_uds_call_keeps_nothing_once_it_returns():
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(blobly.__file__)))
+    out = run_python("-c", CALLS, pkg, SIM_DEMO, timeout=60)
+    grown = [int(line.split()[1]) for line in out.stdout.splitlines() if line.startswith("grown")]
+    assert grown, out.stdout + out.stderr
+    assert grown[0] < 6 << 20, f"4000 UDS requests and 96000 reads kept {grown[0] >> 10} KiB"
+
+
 @pytest.mark.parametrize("bad, kind", [("", TypeError), (None, TypeError), ("inproc:A\0B", ValueError)])
 def test_an_address_is_a_string_without_a_nul(bad, kind):
     with pytest.raises(kind):

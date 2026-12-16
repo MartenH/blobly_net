@@ -84,25 +84,9 @@ pub fn usable_speed(speed f64) f64 {
 // defensively (canlog/mf4 already produce sorted streams). A speed `speed_ok` refuses is
 // coerced to 1.0.
 pub fn new_player(entries []canlog.LogEntry, speed f64, repeat bool) Player {
-	log := canlog.from_entries(entries)
-	// By time, with the INDEX as the tie-break: stable where the old `sort(a.t_s < b.t_s)`
-	// was not, which is only ever a difference on equal timestamps.
-	rows := log.rows
-	mut sel := log.all()
-	sel.sort_with_compare(fn [rows] (a &u32, b &u32) int {
-		ta := rows[*a].t_s
-		tb := rows[*b].t_s
-		if ta != tb {
-			return if ta < tb { -1 } else { 1 }
-		}
-		return if *a < *b {
-			-1
-		} else if *a > *b {
-			1
-		} else {
-			0
-		}
-	})
+	// by time, entries of one time in the order given
+	log := canlog.from_entries(entries).time_ordered()
+	sel := log.all()
 	return Player{
 		log:    log
 		sel:    sel

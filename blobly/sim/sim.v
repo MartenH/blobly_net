@@ -876,12 +876,33 @@ pub fn (e &Engine) recv_wait_ms(now_ms f64) int {
 }
 
 // sends_on is the send a simulation loop hands serve_pass and end_connections: a frame onto `bus`,
-// true once the bus took it. A loop builds it once, since a closure is an allocation.
-pub fn sends_on(mut bus transport.Bus) fn (f transport.CanFrame) bool {
-	return fn [mut bus] (f transport.CanFrame) bool {
-		bus.send(f) or { return false }
-		return true
-	}
+// true once the bus took it, until the loop lets go of the bus (BusHold.let_go) before it closes
+// it. A loop builds it once, since a closure is an allocation; V keeps what a closure captures for
+// as long as the process runs, so the send captures the hold and not the bus.
+pub fn sends_on(mut bus transport.Bus) (fn (f transport.CanFrame) bool, &BusHold) {
+	mut hold := &BusHold{}
+	hold.bus = bus
+	return fn [hold] (f transport.CanFrame) bool {
+		mut h := unsafe { hold }
+		if mut b := h.bus {
+			b.send(f) or { return false }
+			return true
+		}
+		return false
+	}, hold
+}
+
+// BusHold is a simulation loop's bus as its send reaches it (sends_on); the loop's own thread
+// sends through it and lets it go.
+@[heap]
+pub struct BusHold {
+mut:
+	bus ?transport.Bus
+}
+
+// let_go is the loop done sending: its send takes nothing after it.
+pub fn (mut h BusHold) let_go() {
+	h.bus = none
 }
 
 // serve_pass is one turn of the simulation loop of project row `row`, started at `t0_ns`

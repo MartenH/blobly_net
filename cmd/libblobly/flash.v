@@ -101,66 +101,74 @@ pub fn bb_flash_program(u i32, image &u8, n i32, opts &C.bb_flash_opts, out &C.b
 	seed := flash.auth_seed(o.auth != 0, opt_str(o.seed), opt_str(o.seed_file)) or {
 		return fail(bb_err, 'flash: ${err}')
 	}
-	return exchange(u, fn [img, o, seed, out] (mut hd UdsHandle) !i32 {
-		hd.fmu.lock()
-		hd.flashing = true
-		hd.fmu.unlock()
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return flash_program(mut hd, img, o, seed, out) or { hd.failed(err) }
+}
+
+// flash_program runs the session on the handle uds_begin took.
+fn flash_program(mut hd UdsHandle, img []u8, o C.bb_flash_opts, seed []u8, out &C.bb_flash_report) !i32 {
+	hd.fmu.lock()
+	hd.flashing = true
+	hd.fmu.unlock()
+	hd.conn.cli.state = uds.ConnState{}
+	defer {
+		// the session ran on the connection (the programming session, a reset), whatever it
+		// got to: what the client had established is no longer known
 		hd.conn.cli.state = uds.ConnState{}
-		defer {
-			// the session ran on the connection (the programming session, a reset), whatever it
-			// got to: what the client had established is no longer known
-			hd.conn.cli.state = uds.ConnState{}
-			hd.fmu.lock()
-			hd.flashing = false
-			stdatomic.store_i64(&hd.halt.cancel, 0)
-			hd.fmu.unlock()
+		hd.fmu.lock()
+		hd.flashing = false
+		stdatomic.store_i64(&hd.halt.cancel, 0)
+		hd.fmu.unlock()
+	}
+	hd.cli() or { return flash_cancelled(hd, err) }
+	mut sink := AbiSink{
+		note:     o.note
+		progress: o.progress
+		ctx:      o.ctx
+		quiet:    o.quiet != 0
+		cancel:   &hd.halt.cancel
+	}
+	mut ch := hd.conn.ch
+	sink.note('${hd.row_name} 0x${ch.tx_id:X}/0x${ch.rx_id:X} @0x${o.base.hex()}, sw_version ${o.sw_version}')
+	rep := flash.program(mut ch, img, flash.Opts{
+		base:       o.base
+		sw_version: o.sw_version
+		auth_seed:  seed
+		stop:        hd.stop
+		on_exchange: hd.conn.cli.on_exchange // the handle's last exchange is the session's
+	}, mut sink) or {
+		e := flash_cancelled(hd, err)
+		if e is flash.Failed && stdatomic.load_i64(&hd.halt.cancel) != 0 {
+			hd.mark_lost() // a DoIP read it cut may have left the stream mid-message
 		}
-		halt := hd.halt
-		cancelled := fn [halt] (err IError) IError {
-			if stdatomic.load_i64(&halt.cancel) != 0 {
-				return flash.Failed{
-					text: 'flash cancelled (bb_flash_cancel or bb_uds_cancel): ${err}'
-				}
-			}
-			return err
+		return e
+	}
+	hd.mark_lost() // the bootloader has reset: a DoIP connection went with it
+	unsafe {
+		out.bytes = i32(rep.bytes)
+		out.blocks = i32(rep.blocks)
+		out.wrapped = u8(rep.wrapped)
+		out.reset_acknowledged = u8(rep.reset_acknowledged)
+		out.auth = match rep.auth {
+			'authenticated' { i32(C.BB_FLASH_AUTHENTICATED) }
+			'not required' { i32(C.BB_FLASH_NOT_REQUIRED) }
+			else { i32(C.BB_FLASH_SKIPPED) }
 		}
-		hd.cli() or { return cancelled(err) }
-		mut sink := AbiSink{
-			note:     o.note
-			progress: o.progress
-			ctx:      o.ctx
-			quiet:    o.quiet != 0
-			cancel:   &hd.halt.cancel
+	}
+	return ok()
+}
+
+// flash_cancelled is a flash's failure `err` as bb_flash_cancel's when the flash was cancelled.
+fn flash_cancelled(hd &UdsHandle, err IError) IError {
+	if stdatomic.load_i64(&hd.halt.cancel) != 0 {
+		return flash.Failed{
+			text: 'flash cancelled (bb_flash_cancel or bb_uds_cancel): ${err}'
 		}
-		mut ch := hd.conn.ch
-		sink.note('${hd.row_name} 0x${ch.tx_id:X}/0x${ch.rx_id:X} @0x${o.base.hex()}, sw_version ${o.sw_version}')
-		rep := flash.program(mut ch, img, flash.Opts{
-			base:       o.base
-			sw_version: o.sw_version
-			auth_seed:  seed
-			stop:        hd.stop
-			on_exchange: hd.conn.cli.on_exchange // the handle's last exchange is the session's
-		}, mut sink) or {
-			e := cancelled(err)
-			if e is flash.Failed && stdatomic.load_i64(&halt.cancel) != 0 {
-				hd.mark_lost() // a DoIP read it cut may have left the stream mid-message
-			}
-			return e
-		}
-		hd.mark_lost() // the bootloader has reset: a DoIP connection went with it
-		unsafe {
-			out.bytes = i32(rep.bytes)
-			out.blocks = i32(rep.blocks)
-			out.wrapped = u8(rep.wrapped)
-			out.reset_acknowledged = u8(rep.reset_acknowledged)
-			out.auth = match rep.auth {
-				'authenticated' { i32(C.BB_FLASH_AUTHENTICATED) }
-				'not required' { i32(C.BB_FLASH_NOT_REQUIRED) }
-				else { i32(C.BB_FLASH_SKIPPED) }
-			}
-		}
-		return ok()
-	})
+	}
+	return err
 }
 
 // bb_flash_cancel: the flash in progress on handle u stops — its waits end within a stop poll

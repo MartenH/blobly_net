@@ -181,15 +181,7 @@ fn (p TrackPick) in_order() []project.TrackFrame {
 	if p.ordered {
 		return p.frames
 	}
-	frames := p.frames
-	mut order := []int{len: frames.len, init: index}
-	order.sort_with_compare(fn [frames] (a &int, b &int) int {
-		if frames[*a].at_ms != frames[*b].at_ms {
-			return if frames[*a].at_ms < frames[*b].at_ms { -1 } else { 1 }
-		}
-		return *a - *b
-	})
-	return order.map(frames[it])
+	return project.in_time_order(p.frames)
 }
 
 fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {

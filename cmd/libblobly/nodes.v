@@ -317,21 +317,27 @@ pub fn bb_uds_write_described(u i32, n i32, d i32, texts &&char, k i32, needs &C
 		return fail(bb_err, '0x2E ${x.label()}: ${why}')
 	}
 	reach := v.reaches(n)
-	return exchange(u, fn [x, parts, reach, needs] (mut hd UdsHandle) !i32 {
-		reach.check(hd)!
-		// a text the layout refuses is refused before a lost connection is opened again
-		x.encode(parts) or { return error('0x2E ${x.label()}: not written — ${err.msg()}') }
-		mut cl := hd.cli()!
-		reach.on_node(hd)!
-		sysview.write_described(mut cl, x, parts) or {
-			if err is sysview.WriteGated {
-				put_needs(err, needs)
-				return error_with_code(err.msg(), int(bb_err_gated))
-			}
-			return err
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_write_described(mut hd, x, parts, reach, needs) or { hd.failed(err) }
+}
+
+fn uds_write_described(mut hd UdsHandle, x sysview.DidDesc, parts []string, reach Reach, needs &C.bb_write_needs) !i32 {
+	reach.check(hd)!
+	// a text the layout refuses is refused before a lost connection is opened again
+	x.encode(parts) or { return error('0x2E ${x.label()}: not written — ${err.msg()}') }
+	mut cl := hd.cli()!
+	reach.on_node(hd)!
+	sysview.write_described(mut cl, x, parts) or {
+		if err is sysview.WriteGated {
+			put_needs(err, needs)
+			return error_with_code(err.msg(), int(bb_err_gated))
 		}
-		return ok()
-	})
+		return err
+	}
+	return ok()
 }
 
 // texts_in is the `k` texts a host passed.
@@ -509,20 +515,26 @@ pub fn bb_uds_routine_described(u i32, n i32, k i32, texts &&char, cnt i32, need
 		return fail(bb_err, '${r.label()}: ${refusal}')
 	}
 	reach := v.reaches(n)
-	return exchange(u, fn [r, parts, reach, needs, buf, cap] (mut hd UdsHandle) !i32 {
-		reach.check(hd)!
-		// a text the layout refuses is refused before a lost connection is opened again
-		r.encode_option(parts) or { return error('${r.label()}: not sent — ${err.msg()}') }
-		out_buf(buf, cap)!
-		mut cl := hd.cli()!
-		reach.on_node(hd)!
-		answer := sysview.run_described(mut cl, r, parts) or {
-			if err is sysview.WriteGated {
-				put_needs(err, needs)
-				return error_with_code(err.msg(), int(bb_err_gated))
-			}
-			return err
+	mut hd := uds_begin(u, true) or { return i32(err.code()) }
+	defer {
+		hd.end()
+	}
+	return uds_routine_described(mut hd, r, parts, reach, needs, buf, cap) or { hd.failed(err) }
+}
+
+fn uds_routine_described(mut hd UdsHandle, r sysview.RoutineDesc, parts []string, reach Reach, needs &C.bb_write_needs, buf &u8, cap i32) !i32 {
+	reach.check(hd)!
+	// a text the layout refuses is refused before a lost connection is opened again
+	r.encode_option(parts) or { return error('${r.label()}: not sent — ${err.msg()}') }
+	out_buf(buf, cap)!
+	mut cl := hd.cli()!
+	reach.on_node(hd)!
+	answer := sysview.run_described(mut cl, r, parts) or {
+		if err is sysview.WriteGated {
+			put_needs(err, needs)
+			return error_with_code(err.msg(), int(bb_err_gated))
 		}
-		return hd.answer(answer, buf, cap)
-	})
+		return err
+	}
+	return hd.answer(answer, buf, cap)
 }

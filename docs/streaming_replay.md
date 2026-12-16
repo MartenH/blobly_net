@@ -361,7 +361,8 @@ order with one time's rows in file order, is what `replay.load` loads.
   a file cut short or rotated in its place since is refused; a rewrite that changes only bytes
   between those two ends is not seen. An `.mf4` keeps the size-and-mtime check. A reader given
   up (a seek, a close, a stopped open) ends at the stream's next chunk read
-  (`LineStream.stop`), not after a long run of lines that hold no row.
+  (`LineStream.halt`: the reader a seek or a close abandons is told by `player.Abandoned`; a
+  stopped open or survey asks `LineStream.stop`), not after a long run of lines that hold no row.
 - **The switch**: `BLOBLY_LOG_STREAM_MB`, a sibling of the MF4 threshold, 64 MiB by default, 0
   streams every `.log`; `replay.threshold_mb` picks the variable by the file's kind.
 - **Measured** (gcc -O2, a synthetic 96 MB log of 2 M frames on four buses, every fourth line

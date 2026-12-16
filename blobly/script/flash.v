@@ -100,11 +100,7 @@ fn l_flash_program(l lua.State) i32 {
 		quiet:    l.arg_bool(9)
 	}
 	sink.note('${full} -> ${c.chan} 0x${ch.tx_id:X}/0x${ch.rx_id:X} @0x${opts.base.hex()}, sw_version ${opts.sw_version}')
-	if env.deadline != 0 {
-		opts.stop = fn [env] () bool {
-			return env.expired()
-		}
-	}
+	opts.stop = env.at_deadline // the run's one deadline closure; nil without a deadline
 	// the flash runs its own client on the channel: a keep-alive there would send inside it, and
 	// one still inside a keep-alive is waited for
 	c.stop_keep_alive()

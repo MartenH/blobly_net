@@ -172,6 +172,24 @@ pub fn refused_for_certain(err IError) bool {
 	return err is NotWritten || is_backpressure(err)
 }
 
+// Cancel is what send_waiting_for_room asks between attempts: true stops the wait. Its owner
+// answers it (a tap: whether its run is over; a replay: whether it was stopped), so the wait keeps
+// nothing of its own.
+pub interface Cancel {
+	cancelled() bool
+}
+
+// NoCancel is a Cancel that never stops the wait.
+struct NoCancel {}
+
+fn (n NoCancel) cancelled() bool {
+	return false
+}
+
+// no_cancel is the wait nothing stops, made once: a struct turned into an interface where it is
+// passed is an allocation per call.
+pub const no_cancel = Cancel(NoCancel{})
+
 // send_waiting_for_room offers a frame, waiting out a full vendor transmit queue.
 //
 // A saturated bus is the slowest thing in the system and says so by refusing; a replay of a busy
@@ -187,14 +205,14 @@ pub fn refused_for_certain(err IError) bool {
 // waiting out a full queue must notice Stop: the guard that ends a run is checked before this
 // call, so without a way in, pressing Stop meant waiting out the whole retry budget while the
 // worker's own taps were being closed underneath it.
-pub fn send_waiting_for_room(mut b Bus, f CanFrame, attempts int, cancel fn () bool) ! {
+pub fn send_waiting_for_room(mut b Bus, f CanFrame, attempts int, cancel Cancel) ! {
 	b.send(f) or {
 		if !is_backpressure(err) {
 			return err
 		}
 		mut last := err
 		for _ in 0 .. attempts {
-			if cancel() {
+			if cancel.cancelled() {
 				return last
 			}
 			time.sleep(time.millisecond)

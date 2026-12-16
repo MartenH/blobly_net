@@ -279,10 +279,6 @@ fn (mut app App) open_help_in_browser() {
 		app.notify('Help: could not write ${path} (${err})')
 		return
 	}
-	a := &app
-	ok, note := system_open(path, fn [a] (m string) {
-		mut ap := unsafe { a }
-		ap.notify(m)
-	})
+	ok, note := system_open(app, path)
 	app.notify(if ok { 'Help: ${note}' } else { 'Help written to ${path} — ${note}' })
 }

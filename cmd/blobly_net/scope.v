@@ -168,26 +168,59 @@ fn (mut app App) follow_pending_selection(di int, old_id u32, old_ext bool, new_
 	}
 }
 
+// WatchBind answers `watchrule.Ident.bind` for a watch or a selection from the App: the held
+// rows, then the ring's, as the rule reads them; the configured wires; and which wires' databases
+// define it.
+struct WatchBind {
+	app  &App
+	held []TraceRow
+	rows []TraceRow
+	w    Watch
+	// a selection made from the database list: defined is its message at its id, from database
+	// `di` where the list said which; a watch's is its signal
+	selection bool
+	di        int = -1
+}
+
+fn (b WatchBind) row(k int) watchrule.Row {
+	return watch_row(if k < b.held.len { b.held[k] } else { b.rows[k - b.held.len] })
+}
+
+fn (b WatchBind) configured(wire string) bool {
+	return b.app.wire_configured(wire)
+}
+
+fn (b WatchBind) defines(wire string) bool {
+	if b.selection {
+		// the message PICKED, where the list said which: the list shows one entry per (id,
+		// ext) across every database, and another wire may define another message there.
+		// By DATABASE, not by name, so a rename in the DBC editor cannot strand it.
+		if b.di >= 0 {
+			return b.app.frame_backed_by(wire, b.di, b.w.id, b.w.ext)
+		}
+		_ := b.app.message_on(wire, b.w.id, b.w.ext, b.w.tp) or { return false }
+		return true
+	}
+	m := b.app.message_on(wire, b.w.id, b.w.ext, b.w.tp) or { return false }
+	return m.signals.any(it.name == b.w.sig)
+}
+
 // bind_watches gives every UNBOUND watch a wire (`watchrule.Ident.bind`): the oldest row's
 // among wires whose databases name its signal. Two that land on one identity are one watch.
 fn (mut app App) bind_watches(rows []TraceRow) {
 	if !app.watch.any(it.wire == '') {
 		return
 	}
-	a := &app
 	mut kept := []Watch{cap: app.watch.len}
 	for w in app.watch {
 		mut b := w
 		if w.wire == '' {
 			b = Watch{
 				...w
-				wire: w.bind(rows.len, fn [rows] (k int) watchrule.Row {
-					return watch_row(rows[k])
-				}, fn [a] (wire string) bool {
-					return a.wire_configured(wire)
-				}, fn [a, w] (wire string) bool {
-					m := a.message_on(wire, w.id, w.ext, w.tp) or { return false }
-					return m.signals.any(it.name == w.sig)
+				wire: w.bind(rows.len, WatchBind{
+					app:  &app
+					rows: rows
+					w:    w
 				})
 			}
 		}

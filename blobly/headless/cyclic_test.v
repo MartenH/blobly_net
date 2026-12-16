@@ -18,9 +18,6 @@ channels:
 fn target(iface string) cyclic.Target {
 	return cyclic.Target{
 		iface: iface
-		open:  fn [iface] () !transport.Bus {
-			return transport.open(iface)
-		}
 	}
 }
 

@@ -126,6 +126,7 @@ fn main() {
 	app.send_data_buf = mkbuf('01', 64)
 	app.diag_did_buf = mkbuf('F190', 16)
 	app.script_path_buf = mkbuf('tests/diag_basic.lua', 256)
+	app.script_hooks = script_hooks(app)
 	app.shell_buf = mkbuf('', 128)
 	app.eth_target_buf = mkbuf('', 64)
 	app.flash_img_buf = mkbuf('', 256)

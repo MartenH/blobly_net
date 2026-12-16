@@ -109,43 +109,38 @@ pub fn bb_replay_notes(r i32, buf &char, cap i32) i32 {
 	return put(s.notes.join('\n'), buf, cap)
 }
 
-// control is a command to replay `r`, applied before it returns.
-fn control(r i32, cmd fn (mut s replay.Session) !) i32 {
-	mut s := session(r) or { return fail(bb_err_handle, 'no replay ${r}') }
-	cmd(mut s) or { return fail(bb_err, err.msg()) }
-	return ok()
-}
+// The controls below are each applied before they return.
 
 @[export: 'bb_replay_pause']
 pub fn bb_replay_pause(r i32, paused i32) i32 {
-	return control(r, fn [paused] (mut s replay.Session) ! {
-		if paused != 0 {
-			s.pause()!
-		} else {
-			s.resume()!
-		}
-	})
+	mut s := session(r) or { return fail(bb_err_handle, 'no replay ${r}') }
+	if paused != 0 {
+		s.pause() or { return fail(bb_err, err.msg()) }
+	} else {
+		s.resume() or { return fail(bb_err, err.msg()) }
+	}
+	return ok()
 }
 
 @[export: 'bb_replay_seek']
 pub fn bb_replay_seek(r i32, pos f64) i32 {
-	return control(r, fn [pos] (mut s replay.Session) ! {
-		s.seek(pos)!
-	})
+	mut s := session(r) or { return fail(bb_err_handle, 'no replay ${r}') }
+	s.seek(pos) or { return fail(bb_err, err.msg()) }
+	return ok()
 }
 
 @[export: 'bb_replay_speed']
 pub fn bb_replay_speed(r i32, speed f64) i32 {
-	return control(r, fn [speed] (mut s replay.Session) ! {
-		s.set_speed(speed)!
-	})
+	mut s := session(r) or { return fail(bb_err_handle, 'no replay ${r}') }
+	s.set_speed(speed) or { return fail(bb_err, err.msg()) }
+	return ok()
 }
 
 @[export: 'bb_replay_loop']
 pub fn bb_replay_loop(r i32, on i32) i32 {
-	return control(r, fn [on] (mut s replay.Session) ! {
-		s.set_loop(on != 0)!
-	})
+	mut s := session(r) or { return fail(bb_err_handle, 'no replay ${r}') }
+	s.set_loop(on != 0) or { return fail(bb_err, err.msg()) }
+	return ok()
 }
 
 fn put_status(out &C.bb_replay_info, st replay.Status) {

@@ -244,8 +244,8 @@ __global (
 
 // cansub_conn is the device's connection, dialled on first use. `reused` reports whether the
 // caller got an existing one, which is what decides whether a failure deserves a second try.
-// CansubDialed is one dial that got through its handshake: what cansub_connect_attempts hands
-// back to cansub_conn, which then admits it to the pool.
+// CansubDialed is one dial that got through its handshake: what cansub_dial_tls hands back to
+// cansub_conn, which then admits it to the pool.
 struct CansubDialed {
 	tcp &net.TcpConn
 	ssl &ssl.SSLConn
@@ -264,14 +264,7 @@ fn cansub_conn(host string, budget time.Duration, stop fn () bool) !(&CansubConn
 	// round 4 on #248). So it is checked at admission, and a connection from an earlier
 	// generation is closed and refused — the caller's retry dials against the new address.
 	gen := cansub_addr_generation(host)
-	// A handshake a signal interrupted is dialled again at once, socket closed first — the same
-	// allowance the stream's open makes (cansub_connect_attempts, cansub.v), and this dial is
-	// the identity read that comes BEFORE it, so an interruption here failed the open one step
-	// earlier. Each try is given `budget` from once the name is resolved.
-	d := cansub_connect_attempts[CansubDialed](time.now().add(budget), fn [host, budget, stop] () !CansubDialed {
-		mut t, deadline := cansub_dial(host, budget, stop)!
-		return cansub_handshake(mut t, host, deadline, stop)
-	})!
+	d := cansub_dial_tls(host, budget, stop)!
 	mut tcp := d.tcp
 	mut conn := d.ssl
 	mut c := &CansubConn{
@@ -299,6 +292,30 @@ fn cansub_conn(host string, budget time.Duration, stop fn () bool) !(&CansubConn
 		cansub_pool.conns[host] = c
 	}
 	return c, false
+}
+
+// cansub_dial_tls dials the device and runs the TLS handshake. A handshake a signal interrupted is
+// dialled again at once, socket closed first — the same allowance the stream's open makes
+// (CansubAttempts, cansub.v), and this dial is the identity read that comes BEFORE it, so an
+// interruption here failed the open one step earlier. Each try is given `budget` from once the
+// name is resolved.
+fn cansub_dial_tls(host string, budget time.Duration, stop fn () bool) !CansubDialed {
+	mut tries := CansubAttempts{
+		deadline: time.now().add(budget)
+	}
+	for {
+		d := cansub_dial_once(host, budget, stop) or {
+			tries.failed(err)!
+			continue
+		}
+		return d
+	}
+}
+
+// cansub_dial_once is one try of cansub_dial_tls.
+fn cansub_dial_once(host string, budget time.Duration, stop fn () bool) !CansubDialed {
+	mut t, deadline := cansub_dial(host, budget, stop)!
+	return cansub_handshake(mut t, host, deadline, stop)
 }
 
 // cansub_handshake runs the TLS handshake on a connected socket, giving up at `deadline` or

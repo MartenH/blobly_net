@@ -3,8 +3,8 @@ module transport
 import time
 
 // The retry around a CANsub TLS connect is only for a handshake a signal interrupted. These pin
-// the classifier against the exact error V's SSLConn.connect produces, and the loop's control
-// flow — the part a later edit can quietly break — driven with an injected connect.
+// the classifier against the exact error V's SSLConn.connect produces, and the allowance's control
+// flow — the part a later edit can quietly break — driven with injected errors.
 
 fn interrupted() IError {
 	return error_with_code('net.mbedtls SSLConn.connect, mbedtls_ssl_handshake failed 2; ret: -26880',
@@ -29,63 +29,43 @@ fn test_interrupted_is_want_read_on_a_handshake_only() {
 	assert !cansub_handshake_interrupted(error('cannot resolve e5a16adf-usb.local'))
 }
 
-// A closure captures by value, so the call count lives behind a pointer the closure copies.
-struct Calls {
-mut:
-	n int
-}
-
 fn test_second_try_after_one_interruption_succeeds() {
-	mut calls := &Calls{}
-	got := cansub_connect_attempts[int](time.now().add(time.second), fn [mut calls] () !int {
-		calls.n++
-		if calls.n == 1 {
-			return interrupted()
-		}
-		return 42
-	}) or {
-		assert false, 'one interruption must be survived: ${err}'
-		return
+	mut tries := CansubAttempts{
+		deadline: time.now().add(time.second)
 	}
-	assert got == 42
-	assert calls.n == 2
+	tries.failed(interrupted()) or { assert false, 'one interruption must be survived: ${err}' }
 }
 
 fn test_any_other_error_ends_it_at_once() {
-	mut calls := &Calls{}
-	cansub_connect_attempts[int](time.now().add(time.second), fn [mut calls] () !int {
-		calls.n++
-		return error('connection refused')
-	}) or {
+	mut tries := CansubAttempts{
+		deadline: time.now().add(time.second)
+	}
+	tries.failed(error('connection refused')) or {
 		assert err.msg() == 'connection refused'
-		assert calls.n == 1
 		return
 	}
 	assert false, 'a refused connect must not be retried'
 }
 
 fn test_gives_up_after_the_tries_with_the_last_error() {
-	mut calls := &Calls{}
-	cansub_connect_attempts[int](time.now().add(time.second), fn [mut calls] () !int {
-		calls.n++
-		return interrupted()
-	}) or {
-		assert calls.n == cansub_connect_tries
-		assert err.msg().contains('mbedtls_ssl_handshake')
-		assert err.msg().contains('interrupted on every try')
-		return
+	mut tries := CansubAttempts{
+		deadline: time.now().add(time.second)
+	}
+	for n := 1; n <= cansub_connect_tries; n++ {
+		tries.failed(interrupted()) or {
+			assert n == cansub_connect_tries
+			assert err.msg().contains('mbedtls_ssl_handshake')
+			assert err.msg().contains('interrupted on every try')
+			return
+		}
 	}
 	assert false, 'a handshake interrupted every time must fail'
 }
 
 fn test_a_passed_deadline_stops_the_retry() {
-	mut calls := &Calls{}
-	cansub_connect_attempts[int](time.now().add(-time.second), fn [mut calls] () !int {
-		calls.n++
-		return interrupted()
-	}) or {
-		assert calls.n == 1
-		return
+	mut tries := CansubAttempts{
+		deadline: time.now().add(-time.second)
 	}
+	tries.failed(interrupted()) or { return }
 	assert false, 'no retry past the deadline'
 }

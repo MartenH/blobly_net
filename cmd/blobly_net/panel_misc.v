@@ -766,8 +766,6 @@ fn (mut app App) bind_selection(rows []TraceRow) {
 		return
 	}
 	w := app.sel_watch('')
-	a := &app
-	di := app.sel_db
 	// the held rows of its id first, older than any row of the ring, in the order they were pushed
 	mut held := []TraceRow{}
 	for r in app.snap_held {
@@ -776,19 +774,13 @@ fn (mut app App) bind_selection(rows []TraceRow) {
 		}
 	}
 	held.sort(a.seq < b.seq)
-	app.sel_wire = w.bind(held.len + rows.len, fn [held, rows] (k int) watchrule.Row {
-		return watch_row(if k < held.len { held[k] } else { rows[k - held.len] })
-	}, fn [a] (wire string) bool {
-		return a.wire_configured(wire)
-	}, fn [a, w, di] (wire string) bool {
-		// the message PICKED, where the list said which: the list shows one entry per (id,
-		// ext) across every database, and another wire may define another message there.
-		// By DATABASE, not by name, so a rename in the DBC editor cannot strand it (codex).
-		if di >= 0 {
-			return a.frame_backed_by(wire, di, w.id, w.ext)
-		}
-		_ := a.message_on(wire, w.id, w.ext, w.tp) or { return false }
-		return true
+	app.sel_wire = w.bind(held.len + rows.len, WatchBind{
+		app:       &app
+		held:      held
+		rows:      rows
+		w:         w
+		selection: true
+		di:        app.sel_db
 	})
 }
 

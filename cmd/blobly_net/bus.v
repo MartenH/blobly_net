@@ -209,11 +209,6 @@ mut:
 	guard_gen u64
 	// the frame the last accepted send put on the wire (sent_frame), written under tx_mu
 	sent transport.CanFrame
-	// Whether the run this tap belongs to has ended — what send_waiting_for_room asks between
-	// retries. Built ONCE here: as a closure literal inside send it was rebuilt per frame, and
-	// V's closures bump-allocate a trampoline slot the runtime never frees, so a replay leaked
-	// one per emitted frame for as long as it ran (#299's follow-up).
-	cancel fn () bool @[required]
 	// WHERE THIS WIRE'S FAULT LADDER COMES FROM, decided once here rather than per frame (#142).
 	// health_source is a handful of string prefix tests, and note_health runs on every send —
 	// the cost prefix_fold was rewritten for in #300, on a path asked about far more often than
@@ -225,23 +220,22 @@ mut:
 	health_wire string
 }
 
-// run_cancel is the cancellation TapBus.send hands to the retry helper: true once the run the
-// tap belongs to is over; never, for a tap that outlives runs (guard_gen 0).
-fn run_cancel(gen u64, app &App) fn () bool {
-	return fn [gen, app] () bool {
-		if gen == 0 {
-			return false
-		}
-		mut a := unsafe { app }
-		// Counted like the others: on a saturated queue this runs before each of up to 200
-		// retries, and it was the one acquisition a send makes that the wait figure left out.
-		pt := probe_lock_begin()
-		a.mu.lock()
-		probe_lock_end(pt)
-		over := !a.running || a.run_gen != gen
-		a.mu.unlock()
-		return over
+// cancelled is whether the run the tap belongs to is over: what TapBus.send asks before it sends
+// and the retry helper between attempts (transport.Cancel); never, for a tap that outlives runs
+// (guard_gen 0).
+fn (t &TapBus) cancelled() bool {
+	if t.guard_gen == 0 {
+		return false
 	}
+	mut a := unsafe { t.app }
+	// Counted like the others: on a saturated queue this runs before each of up to 200
+	// retries, and it was the one acquisition a send makes that the wait figure left out.
+	pt := probe_lock_begin()
+	a.mu.lock()
+	probe_lock_end(pt)
+	over := !a.running || a.run_gen != t.guard_gen
+	a.mu.unlock()
+	return over
 }
 
 fn (mut t TapBus) send(frame transport.CanFrame) ! {
@@ -276,9 +270,9 @@ fn (mut t TapBus) send(frame transport.CanFrame) ! {
 		t.tx_mu.unlock()
 	}
 	// ONE spelling of "the run this tap belongs to is over": the same predicate the retry
-	// helper asks between attempts, built once per tap (run_cancel). Inline here it was a
-	// second copy, edited in step with the first.
-	if t.cancel() {
+	// helper asks between attempts (cancelled). Inline here it was a second copy, edited in step
+	// with the first.
+	if t.cancelled() {
 		return error('run ended')
 	}
 	// BEFORE the send: a monitor thread can see the frame the instant the driver takes it, and a
@@ -305,7 +299,7 @@ fn (mut t TapBus) send(frame transport.CanFrame) ! {
 	// The wait ends when the RUN does. t.guard_gen is the run this tap belongs to; without this
 	// the worker sat out its whole retry budget after Stop, with its own taps closing underneath.
 	pb := probe_alloc_mark()
-	transport.send_waiting_for_room(mut t.inner, wire, 200, t.cancel) or {
+	transport.send_waiting_for_room(mut t.inner, wire, 200, t) or {
 		probe_alloc_note(.inner, pb)
 		kept := t.app.retract_emit(seq, t.origin, epoch, noted, transport.refused_for_certain(err),
 			rec_id)
@@ -438,7 +432,6 @@ fn (app &App) open_tap_phys(iface string, phys string, origin string, chan_name 
 		origin:     origin
 		reproduces: reproduces
 		guard_gen:  gen
-		cancel:     run_cancel(gen, app)
 		// The LOGICAL address, the same one the tap is keyed and locked by — not `phys`, whose
 		// vendor bitrate suffix says nothing about where health comes from and would merely make
 		// two spellings of one wire answer the same question twice.

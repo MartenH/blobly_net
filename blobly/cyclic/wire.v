@@ -163,28 +163,43 @@ fn now_ms() u64 {
 	return time.sys_mono_now() / 1_000_000
 }
 
-// run opens the wire's handle with `open` and serves its entries until asked to stop (or, solo,
-// until its last entry left): every entry let go, the handle closed, its diagnostics returned. An
-// open that fails lets every entry go with the reason, which it returns.
+// run opens the wire's handle with `open` and serves its entries on it (run_on). An open that
+// fails lets every entry go with the reason, which it returns.
 pub fn (mut w Wire) run(open fn (string) !transport.Bus) !transport.BusDiagnostics {
+	mut bus := open(w.iface) or {
+		why := 'cannot open ${w.iface}: ${err}'
+		w.open_failed(why)
+		return error(why)
+	}
+	return w.run_on(mut bus)
+}
+
+// open_failed is a wire whose handle could not be opened: every entry let go with `why`, then its
+// owner told it ended.
+fn (mut w Wire) open_failed(why string) {
+	w.mu.lock()
+	w.state = .failed
+	w.why = why
+	mut gone := w.entries.clone()
+	w.entries = []
+	w.version++
+	w.mu.unlock()
+	for mut sl in gone {
+		sl.e.let_go(why)
+	}
+	if w.life.ended != unsafe { nil } {
+		w.life.ended()
+	}
+}
+
+// run_on serves the wire's entries on `bus`, which it owns from here, until asked to stop (or,
+// solo, until its last entry left): every entry let go, the handle closed, its diagnostics
+// returned.
+fn (mut w Wire) run_on(mut bus transport.Bus) transport.BusDiagnostics {
 	defer {
 		if w.life.ended != unsafe { nil } {
 			w.life.ended()
 		}
-	}
-	mut bus := open(w.iface) or {
-		why := 'cannot open ${w.iface}: ${err}'
-		w.mu.lock()
-		w.state = .failed
-		w.why = why
-		mut gone := w.entries.clone()
-		w.entries = []
-		w.version++
-		w.mu.unlock()
-		for mut sl in gone {
-			sl.e.let_go(why)
-		}
-		return error(why)
 	}
 	w.mu.lock()
 	w.state = .open

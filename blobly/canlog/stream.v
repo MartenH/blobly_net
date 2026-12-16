@@ -30,6 +30,19 @@ const read_chunk = 1 << 20
 // ident_span is how many bytes at each end of what a stream reads go into its `ident`.
 const ident_span = u64(1) << 16
 
+// Halt is what a stream asks at every chunk read beside its `stop`: halted() true ends it the same
+// way. An object a caller hands on, where a closure handed on would be kept for ever.
+pub interface Halt {
+	halted() bool
+}
+
+// NoHalt asks nothing.
+struct NoHalt {}
+
+fn (n NoHalt) halted() bool {
+	return false
+}
+
 // Held is a row waiting in the heap, with its line's position for the loader's tie-break.
 struct Held {
 	row Row
@@ -47,6 +60,7 @@ pub mut:
 	// asked at every chunk read; true ends the stream with `stopped`, so a reader given up is not
 	// left scanning lines that hold no row
 	stop           fn () bool = unsafe { nil }
+	halt           Halt = NoHalt{} // asked beside `stop`
 	err            string // the read that failed; the stream ends there
 	out_of_order   int    // rows handed out after a later one, or whose time is not a number
 	forced         int    // rows handed out because the heap was full, not because time had passed
@@ -179,7 +193,7 @@ pub fn (mut s LineStream) next(mut l Log) ?Row {
 // longer than `max_line` is not read but counted (`long_lines`).
 fn (mut s LineStream) read_row(mut l Log) {
 	for {
-		if s.pos >= s.n && !isnil(s.stop) && s.stop() {
+		if s.pos >= s.n && s.stopped() {
 			s.err = 'stopped'
 			return
 		}
@@ -229,6 +243,11 @@ fn (mut s LineStream) read_row(mut l Log) {
 			return
 		}
 	}
+}
+
+// stopped is whether the stream is asked to end: its `stop` or its `halt` answering true.
+fn (s &LineStream) stopped() bool {
+	return (!isnil(s.stop) && s.stop()) || s.halt.halted()
 }
 
 // fill reads the next chunk of the file, never past the size it had when opened; false at that
@@ -345,20 +364,33 @@ pub fn (l Log) time_ordered() Log {
 	if sorted {
 		return l
 	}
-	rows := l.rows
-	mut order := []int{len: rows.len, init: index}
-	order.sort_with_compare(fn [rows] (a &int, b &int) int {
-		ta, tb := rows[*a].t_s, rows[*b].t_s
-		if ta != tb {
-			return if ta < tb { -1 } else { 1 }
+	mut order := []TimeKey{cap: l.rows.len}
+	for i in 0 .. l.rows.len {
+		order << TimeKey{
+			t: l.rows[i].t_s
+			i: i
 		}
-		return *a - *b
-	})
+	}
+	order.sort_with_compare(by_time_then_line)
 	// the rows themselves, permuted: a row carries its payload, so nothing else is copied
 	return Log{
-		rows:   order.map(rows[it])
+		rows:   order.map(l.rows[it.i])
 		labels: l.labels
 	}
+}
+
+// TimeKey is a row's place in time order: its time and its index in the file.
+struct TimeKey {
+	t f64
+	i int
+}
+
+// by_time_then_line orders keys by time, then by their place in the file.
+fn by_time_then_line(a &TimeKey, b &TimeKey) int {
+	if a.t != b.t {
+		return if a.t < b.t { -1 } else { 1 }
+	}
+	return a.i - b.i
 }
 
 // Survey is one pass over a candump file through the stream: its buses and frames, the span,

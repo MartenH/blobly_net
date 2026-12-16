@@ -239,11 +239,14 @@ pub fn import_arxml(a candb.Arxml, imp ArxmlImport, existing []Channel) !([]Chan
 	return out, notes
 }
 
-// DatabaseLoad finds the database a resolved reference loads: the GUI's from what its rebuild
+// DatabaseLookup finds the database a resolved reference loads: the GUI's from what its rebuild
 // LOADED (app.dbs, by canonical reference — so the check compares a row with exactly the parse
-// the run uses, never a later parse of the same path), the headless runner's through
-// candb.open_database. none means skip: the database loader reports a reference that fails.
-pub type DatabaseLoad = fn (resolved_ref string) ?candb.Database
+// the run uses, never a later parse of the same path), the headless runner's from the files its
+// run opens. none means skip: the database loader reports a reference that fails.
+pub interface DatabaseLookup {
+mut:
+	database_at(resolved_ref string) ?candb.Database
+}
 
 // arxml_rate_warnings names every enabled row whose rate or CAN-FD setting disagrees with the
 // ARXML cluster it reads (#439). An import copies the rates into the row, because the interface
@@ -257,9 +260,9 @@ pub type DatabaseLoad = fn (resolved_ref string) ?candb.Database
 // as the mismatch it is: what it costs depends on the backend and on the wire's other rows
 // (wire_framings), which this does not try to predict. `dir` is the project's directory, which
 // references resolve against; each file is looked up once.
-pub fn arxml_rate_warnings(chs []Channel, dir string, find DatabaseLoad) []string {
+pub fn arxml_rate_warnings(chs []Channel, dir string, mut find DatabaseLookup) []string {
 	// disabled rows filtered BEFORE anything is looked up: a file only they name is not read
-	return arxml_rate_findings(chs.filter(it.enabled), dir, find).map(it.text)
+	return arxml_rate_findings(chs.filter(it.enabled), dir, mut find).map(it.text)
 }
 
 // RowWarning is one warning about the row at index `row`.
@@ -272,7 +275,7 @@ pub:
 // arxml_rate_findings is arxml_rate_warnings for EVERY row, enabled or not, each tagged with its
 // index: what the GUI keeps from a rebuild, because a row ticked on or off while stopped changes
 // no rate and causes no rebuild, so Start filters by the enabled state it finds then.
-pub fn arxml_rate_findings(chs []Channel, dir string, find DatabaseLoad) []RowWarning {
+pub fn arxml_rate_findings(chs []Channel, dir string, mut find DatabaseLookup) []RowWarning {
 	mut seen := map[string]bool{}
 	mut dbs := map[string]candb.Database{}
 	mut out := []RowWarning{}
@@ -295,7 +298,7 @@ pub fn arxml_rate_findings(chs []Channel, dir string, find DatabaseLoad) []RowWa
 			checked[key] = true
 			if key !in seen {
 				seen[key] = true
-				if db := find(resolved) {
+				if db := find.database_at(resolved) {
 					dbs[key] = db
 				}
 			}

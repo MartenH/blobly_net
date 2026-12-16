@@ -12,17 +12,40 @@ mut:
 	cli Client
 }
 
-fn (mut k Kept) host() KeepAliveHost {
-	return KeepAliveHost{
-		acquire: fn [mut k] () ?&Client {
-			k.mu.lock()
-			return &k.cli
-		}
-		release: fn [mut k] () {
-			k.mu.unlock()
-		}
+// KeptReach reaches a Kept's client under its lock, as a binding's keep-alive does.
+struct KeptReach {
+	k &Kept
+}
+
+fn (mut r KeptReach) acquire() ?&Client {
+	mut k := r.k
+	k.mu.lock()
+	return &k.cli
+}
+
+fn (mut r KeptReach) release() {
+	mut k := r.k
+	k.mu.unlock()
+}
+
+fn (mut r KeptReach) failed(_ IError) {}
+
+fn (mut k Kept) reach() KeptReach {
+	return KeptReach{
+		k: k
 	}
 }
+
+// NoReach reaches no client.
+struct NoReach {}
+
+fn (mut r NoReach) acquire() ?&Client {
+	return none
+}
+
+fn (mut r NoReach) release() {}
+
+fn (mut r NoReach) failed(_ IError) {}
 
 // a described node whose S3 is 400 ms, on `iface`; `table` names the services it serves
 fn s3_node(iface string, services []ServiceSpec) (&isotp.SoftChannel, chan bool, thread) {
@@ -86,7 +109,7 @@ fn test_a_keep_alive_holds_the_session_past_s3() {
 	k.cli.diagnostic_session(0x03)!
 	before := k.cli.last
 	count := k.cli.sent_count
-	mut ka := keep_alive(250, k.host())!
+	mut ka := keep_alive_on(250, k.reach())!
 	time.sleep(1100 * time.millisecond)
 	st := ka.status()
 	assert st.running && st.sent >= 2 && st.failures == 0, '${st}'
@@ -106,7 +129,7 @@ fn test_nothing_is_sent_in_the_default_session_or_while_the_lock_is_held() {
 		th.wait()
 	}
 	mut k := kept('inproc:KA3')
-	mut ka := keep_alive(250, k.host())!
+	mut ka := keep_alive_on(250, k.reach())!
 	time.sleep(400 * time.millisecond)
 	assert ka.status().sent == 0 // no session answered yet
 	k.cli.diagnostic_session(0x01)!
@@ -136,7 +159,7 @@ fn test_a_refused_keep_alive_is_said_once_and_forgets_the_session() {
 	}
 	mut k := kept('inproc:KA4')
 	k.cli.diagnostic_session(0x03)!
-	mut ka := keep_alive(250, k.host())!
+	mut ka := keep_alive_on(250, k.reach())!
 	time.sleep(700 * time.millisecond)
 	st := ka.status()
 	// one refusal, and nothing more: the session is no longer known
@@ -161,12 +184,7 @@ fn test_the_keep_alive_rules() {
 	assert keepalive_outcome(NegativeResponse{ sid: 0x3E, nrc: 0x12 }) == .refused
 	assert keepalive_outcome(PendingExpired{ sid: 0x3E }) == .pending
 	assert keepalive_outcome(error('timeout')) == .failed
-	keep_alive(keepalive_min_ms - 1, KeepAliveHost{
-		acquire: fn () ?&Client {
-			return none
-		}
-		release: fn () {}
-	}) or { return }
+	keep_alive_on(keepalive_min_ms - 1, NoReach{}) or { return }
 	assert false, 'a period under the minimum was taken'
 }
 

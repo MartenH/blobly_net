@@ -219,12 +219,14 @@ fn test_import_address_rules() {
 	}
 }
 
-struct LookupCount {
+// TestLookup opens each reference asked for (DatabaseLookup), counting the asks.
+struct TestLookup {
 mut:
 	n int
 }
 
-fn load_for_test(ref string) ?candb.Database {
+fn (mut l TestLookup) database_at(ref string) ?candb.Database {
+	l.n++
 	loaded := candb.open_database(ref) or { return none }
 	return loaded.db
 }
@@ -247,7 +249,8 @@ fn test_arxml_rate_warnings() {
 	b1 := (src.index('</BAUDRATE>') or { panic('unclosed') }) + '</BAUDRATE>'.len
 	os.write_file(os.join_path(dir, 'norate.arxml'), src[..b0] + src[b1..])!
 	w := fn [dir] (rows []Channel) []string {
-		return arxml_rate_warnings(rows, dir, load_for_test)
+		mut find := &TestLookup{}
+		return arxml_rate_warnings(rows, dir, mut find)
 	}
 	body := Channel{
 		name:         'Body'
@@ -313,14 +316,11 @@ fn test_arxml_rate_warnings() {
 		databases:    ['norate.arxml#Body']
 	}]) == []
 	// one file under two spellings is looked up once
-	mut asked := &LookupCount{} // through a pointer: a closure captures a copy of anything else
+	mut asked := &TestLookup{}
 	_ = arxml_rate_warnings([Channel{
 		...body
 		databases: ['net.arxml#Body', '../${os.file_name(dir)}/net.arxml#Body']
-	}], dir, fn [mut asked] (ref string) ?candb.Database {
-		asked.n++
-		return load_for_test(ref)
-	})
+	}], dir, mut asked)
 	assert asked.n == 1
 	// and a row naming one cluster twice is warned about once
 	assert w([Channel{
@@ -345,7 +345,7 @@ fn test_arxml_rate_warnings() {
 		name:    'Off'
 		bitrate: 250000
 		enabled: false
-	}], dir, load_for_test)
+	}], dir, mut asked)
 	assert f == [RowWarning{1, 'Off runs at 250000 bit/s but Body (net.arxml) is 500000 bit/s'}]
 	assert w([Channel{
 		...body

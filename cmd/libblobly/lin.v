@@ -234,27 +234,31 @@ pub fn bb_lin_open(r i32, address &char, role i32, ldf &char, baud i32) i32 {
 	return i32(h)
 }
 
-// with_lin runs `call` on the open handle `h`, counted in use; a tap on a run's bus that has
-// stopped is refused.
-fn with_lin(h i32, call fn (mut hd LinHandle) i32) i32 {
+// lin_enter is the open handle `h` for one call, counted in use until its `leave`. A handle closed,
+// or a tap on a run's bus that has stopped, is refused: the thread's error set, and the call's
+// answer the error's code.
+fn lin_enter(h i32) !&LinHandle {
 	bb_mu.lock()
 	mut hd := bb_lins[int(h)] or {
 		bb_mu.unlock()
-		return fail(bb_err_handle, 'no open LIN handle ${h}')
+		return call_refused(fail(bb_err_handle, 'no open LIN handle ${h}'))
 	}
 	live := hd.own || (bb_dbs_live && bb_run_gen == hd.gen)
 	stdatomic.add_i64(&hd.users, 1)
 	bb_mu.unlock()
-	defer {
-		stdatomic.add_i64(&hd.users, -1)
-	}
 	if stdatomic.load_i64(&hd.closing) != 0 {
-		return fail(bb_err_handle, 'the LIN handle was closed')
+		hd.leave()
+		return call_refused(fail(bb_err_handle, 'the LIN handle was closed'))
 	}
 	if !live {
-		return fail(bb_err_state, "LIN handle ${h} taps ${hd.name} of a run that has stopped; open one on this run's bus")
+		hd.leave()
+		return call_refused(fail(bb_err_state, "LIN handle ${h} taps ${hd.name} of a run that has stopped; open one on this run's bus"))
 	}
-	return call(mut hd)
+	return hd
+}
+
+fn (mut hd LinHandle) leave() {
+	stdatomic.add_i64(&hd.users, -1)
 }
 
 // lin_failed is bb.h's code for a call on `hd` that failed: a run's bus stopped under it is
@@ -312,33 +316,35 @@ pub fn bb_lin_recv(h i32, timeout_ms i32, out &C.bb_lin_frame) i32 {
 	if isnil(out) {
 		return fail(bb_err, 'lin_recv: nowhere to put the frame')
 	}
-	return with_lin(h, fn [timeout_ms, out] (mut hd LinHandle) i32 {
-		f := hd.recv(int(timeout_ms)) or {
-			if err is lin.Timeout {
-				ok()
-				return bb_none
-			}
-			return lin_failed(hd, err)
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	f := hd.recv(int(timeout_ms)) or {
+		if err is lin.Timeout {
+			ok()
+			return bb_none
 		}
-		if f.data.len > lin.max_data {
-			return fail(bb_err, 'lin_recv: a frame of ${f.data.len} data bytes does not fit bb_lin_frame (8 at most)')
+		return lin_failed(hd, err)
+	}
+	if f.data.len > lin.max_data {
+		return fail(bb_err, 'lin_recv: a frame of ${f.data.len} data bytes does not fit bb_lin_frame (8 at most)')
+	}
+	unsafe {
+		out.id = f.id
+		out.pid = f.pid
+		out.len = u8(f.data.len)
+		out.checksum = f.checksum
+		for i in 0 .. lin.max_data {
+			out.data[i] = if i < f.data.len { f.data[i] } else { u8(0) }
 		}
-		unsafe {
-			out.id = f.id
-			out.pid = f.pid
-			out.len = u8(f.data.len)
-			out.checksum = f.checksum
-			for i in 0 .. lin.max_data {
-				out.data[i] = if i < f.data.len { f.data[i] } else { u8(0) }
-			}
-			out.model = lin_model_code(f.model)
-			out.errs = lin_errs_bits(f.errs)
-			out.event = lin_event_code(f.event)
-			out.origin = lin_origin_code(f.src)
-			out.t_ns = f.t_ns
-		}
-		return ok()
-	})
+		out.model = lin_model_code(f.model)
+		out.errs = lin_errs_bits(f.errs)
+		out.event = lin_event_code(f.event)
+		out.origin = lin_origin_code(f.src)
+		out.t_ns = f.t_ns
+	}
+	return ok()
 }
 
 // bb_lin_decode is the Lua lin.recv's decode: the LDF's response for the id (an event-triggered
@@ -348,50 +354,54 @@ pub fn bb_lin_decode(h i32, f &C.bb_lin_frame, signals &i32) i32 {
 	if isnil(f) || isnil(signals) {
 		return fail(bb_err, 'lin_decode: no frame, or nowhere to put its signal count')
 	}
-	return with_lin(h, fn [f, signals] (mut hd LinHandle) i32 {
-		hd.frame_name = ''
-		hd.sigs = []lindb.SignalValue{}
-		unsafe {
-			*signals = 0
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.frame_name = ''
+	hd.sigs = []lindb.SignalValue{}
+	unsafe {
+		*signals = 0
+	}
+	n := int(f.len)
+	if n > lin.max_data {
+		return fail(bb_err, 'lin_decode: a frame carries at most 8 data bytes, not ${n}')
+	}
+	mut data := []u8{len: n}
+	for i in 0 .. n {
+		data[i] = f.data[i]
+	}
+	x := hd.ldf or {
+		ok()
+		return bb_none
+	}
+	if f.event == i32(C.BB_LIN_EVENT_WAKEUP) {
+		ok()
+		return bb_none
+	}
+	resp := x.response_for(f.id, data) or {
+		ok()
+		return bb_none
+	}
+	hd.frame_name = resp.name
+	if lf := resp.frame {
+		if f.errs == 0 {
+			hd.sigs = x.decode(lf, data)
 		}
-		n := int(f.len)
-		if n > lin.max_data {
-			return fail(bb_err, 'lin_decode: a frame carries at most 8 data bytes, not ${n}')
-		}
-		mut data := []u8{len: n}
-		for i in 0 .. n {
-			data[i] = f.data[i]
-		}
-		x := hd.ldf or {
-			ok()
-			return bb_none
-		}
-		if f.event == i32(C.BB_LIN_EVENT_WAKEUP) {
-			ok()
-			return bb_none
-		}
-		resp := x.response_for(f.id, data) or {
-			ok()
-			return bb_none
-		}
-		hd.frame_name = resp.name
-		if lf := resp.frame {
-			if f.errs == 0 {
-				hd.sigs = x.decode(lf, data)
-			}
-		}
-		unsafe {
-			*signals = i32(hd.sigs.len)
-		}
-		return ok()
-	})
+	}
+	unsafe {
+		*signals = i32(hd.sigs.len)
+	}
+	return ok()
 }
 
 @[export: 'bb_lin_frame_name']
 pub fn bb_lin_frame_name(h i32, buf &char, cap i32) i32 {
-	return with_lin(h, fn [buf, cap] (mut hd LinHandle) i32 {
-		return put(hd.frame_name, buf, cap)
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	return put(hd.frame_name, buf, cap)
 }
 
 @[export: 'bb_lin_frame_id']
@@ -400,12 +410,14 @@ pub fn bb_lin_frame_id(h i32, name &char) i32 {
 		return fail(bb_err, 'lin_frame_id: no name')
 	}
 	n := unsafe { cstring_to_vstring(name) }
-	return with_lin(h, fn [n] (mut hd LinHandle) i32 {
-		x := hd.ldf or { return fail(bb_err, '${hd.name} has no LDF, so no frame `${n}`') }
-		fr := x.frame(n) or { return fail(bb_err, 'the LDF has no frame `${n}`') }
-		ok()
-		return i32(fr.id)
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	x := hd.ldf or { return fail(bb_err, '${hd.name} has no LDF, so no frame `${n}`') }
+	fr := x.frame(n) or { return fail(bb_err, 'the LDF has no frame `${n}`') }
+	ok()
+	return i32(fr.id)
 }
 
 // lin_sig is signal k of the handle's last decode.
@@ -421,42 +433,48 @@ pub fn bb_lin_signal_info(h i32, k i32, out &C.bb_lin_signal) i32 {
 	if isnil(out) {
 		return fail(bb_err, 'lin_signal_info: nowhere to put it')
 	}
-	return with_lin(h, fn [k, out] (mut hd LinHandle) i32 {
-		s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
-		unsafe {
-			out.raw = s.raw
-			out.physical = s.physical or { 0.0 }
-			out.has_physical = u8(s.physical != none)
-			out.is_array = u8(s.is_array)
-			out.bytes = i32(s.bytes.len)
-		}
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
+	unsafe {
+		out.raw = s.raw
+		out.physical = s.physical or { 0.0 }
+		out.has_physical = u8(s.physical != none)
+		out.is_array = u8(s.is_array)
+		out.bytes = i32(s.bytes.len)
+	}
+	return ok()
 }
 
 @[export: 'bb_lin_signal_text']
 pub fn bb_lin_signal_text(h i32, k i32, which i32, buf &char, cap i32) i32 {
-	return with_lin(h, fn [k, which, buf, cap] (mut hd LinHandle) i32 {
-		s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
-		t := if which == i32(C.BB_LIN_SIGNAL_NAME) {
-			s.name
-		} else if which == i32(C.BB_LIN_SIGNAL_TEXT) {
-			s.text
-		} else if which == i32(C.BB_LIN_SIGNAL_UNIT) {
-			s.unit
-		} else {
-			return fail(bb_err, 'lin_signal_text: ${which} is not an enum bb_lin_signal_text')
-		}
-		return put(t, buf, cap)
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
+	t := if which == i32(C.BB_LIN_SIGNAL_NAME) {
+		s.name
+	} else if which == i32(C.BB_LIN_SIGNAL_TEXT) {
+		s.text
+	} else if which == i32(C.BB_LIN_SIGNAL_UNIT) {
+		s.unit
+	} else {
+		return fail(bb_err, 'lin_signal_text: ${which} is not an enum bb_lin_signal_text')
+	}
+	return put(t, buf, cap)
 }
 
 @[export: 'bb_lin_signal_bytes']
 pub fn bb_lin_signal_bytes(h i32, k i32, buf &u8, cap i32) i32 {
-	return with_lin(h, fn [k, buf, cap] (mut hd LinHandle) i32 {
-		s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
-		return put_bytes(s.bytes, buf, cap)
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	s := hd.lin_sig(k) or { return fail(bb_err, err.msg()) }
+	return put_bytes(s.bytes, buf, cap)
 }
 
 @[export: 'bb_lin_header']
@@ -464,10 +482,12 @@ pub fn bb_lin_header(h i32, id i32) i32 {
 	if id < 0 || id > i32(lin.max_id) {
 		return fail(bb_err, 'lin_header: id ${id} is not 0..63')
 	}
-	return with_lin(h, fn [id] (mut hd LinHandle) i32 {
-		hd.row.header(u8(id)) or { return lin_failed(hd, err) }
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.row.header(u8(id)) or { return lin_failed(hd, err) }
+	return ok()
 }
 
 // lin_raw is a raw value given as a double: a whole number 0 .. 2^53, which a double holds exactly.
@@ -485,27 +505,29 @@ pub fn bb_lin_set_signal(h i32, signal &char, kind i32, value f64, data &u8, n i
 	}
 	name := unsafe { cstring_to_vstring(signal) }
 	b := bytes_in('lin_set_signal', data, n) or { return fail(bb_err, err.msg()) }
-	return with_lin(h, fn [name, kind, value, b] (mut hd LinHandle) i32 {
-		v := if kind == i32(C.BB_LIN_VALUE_NUMBER) {
-			if lin.has_physical(hd.ldf, name) {
-				lindb.Value(value)
-			} else {
-				lin_raw(name, value) or {
-					return fail(bb_err, 'lin_set_signal: ${err.msg()} (its encoding has no physical range)')
-				}
-			}
-		} else if kind == i32(C.BB_LIN_VALUE_RAW) {
-			lin_raw(name, value) or { return fail(bb_err, 'lin_set_signal: ${err.msg()}') }
-		} else if kind == i32(C.BB_LIN_VALUE_TEXT) {
-			lindb.Value(b.bytestr())
-		} else if kind == i32(C.BB_LIN_VALUE_BYTES) {
-			lindb.Value(b)
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	v := if kind == i32(C.BB_LIN_VALUE_NUMBER) {
+		if lin.has_physical(hd.ldf, name) {
+			lindb.Value(value)
 		} else {
-			return fail(bb_err, 'lin_set_signal: kind ${kind} is not an enum bb_lin_value')
+			lin_raw(name, value) or {
+				return fail(bb_err, 'lin_set_signal: ${err.msg()} (its encoding has no physical range)')
+			}
 		}
-		hd.row.set_signal(name, v) or { return lin_failed(hd, err) }
-		return ok()
-	})
+	} else if kind == i32(C.BB_LIN_VALUE_RAW) {
+		lin_raw(name, value) or { return fail(bb_err, 'lin_set_signal: ${err.msg()}') }
+	} else if kind == i32(C.BB_LIN_VALUE_TEXT) {
+		lindb.Value(b.bytestr())
+	} else if kind == i32(C.BB_LIN_VALUE_BYTES) {
+		lindb.Value(b)
+	} else {
+		return fail(bb_err, 'lin_set_signal: kind ${kind} is not an enum bb_lin_value')
+	}
+	hd.row.set_signal(name, v) or { return lin_failed(hd, err) }
+	return ok()
 }
 
 @[export: 'bb_lin_schedule']
@@ -514,37 +536,45 @@ pub fn bb_lin_schedule(h i32, name &char) i32 {
 		return fail(bb_err, 'lin_schedule: no table name')
 	}
 	n := unsafe { cstring_to_vstring(name) }
-	return with_lin(h, fn [n] (mut hd LinHandle) i32 {
-		hd.row.schedule(n) or { return lin_failed(hd, err) }
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.row.schedule(n) or { return lin_failed(hd, err) }
+	return ok()
 }
 
 @[export: 'bb_lin_stop_schedule']
 pub fn bb_lin_stop_schedule(h i32) i32 {
-	return with_lin(h, fn (mut hd LinHandle) i32 {
-		if !hd.row.stop_schedule() {
-			ok()
-			return bb_releasing
-		}
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	if !hd.row.stop_schedule() {
+		ok()
+		return bb_releasing
+	}
+	return ok()
 }
 
 @[export: 'bb_lin_wakeup']
 pub fn bb_lin_wakeup(h i32) i32 {
-	return with_lin(h, fn (mut hd LinHandle) i32 {
-		hd.row.wakeup() or { return lin_failed(hd, err) }
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.row.wakeup() or { return lin_failed(hd, err) }
+	return ok()
 }
 
 @[export: 'bb_lin_sleep']
 pub fn bb_lin_sleep(h i32) i32 {
-	return with_lin(h, fn (mut hd LinHandle) i32 {
-		hd.row.sleep() or { return lin_failed(hd, err) }
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	hd.row.sleep() or { return lin_failed(hd, err) }
+	return ok()
 }
 
 @[export: 'bb_lin_read_status']
@@ -552,24 +582,26 @@ pub fn bb_lin_read_status(h i32, out &C.bb_lin_status) i32 {
 	if isnil(out) {
 		return fail(bb_err, 'lin_read_status: nowhere to put it')
 	}
-	return with_lin(h, fn [out] (mut hd LinHandle) i32 {
-		v := hd.row.view()
-		hd.view = v
-		hd.has_view = true
-		unsafe {
-			out.role = lin_role_code(v.role)
-			out.state = lin_state_code(v.state)
-			out.frames = i32(v.frames.len)
-			out.notes = i32(v.notes.len)
-			out.load = v.load_percent
-			out.dropped = v.dropped
-			out.sched_sent = v.sched.sent
-			out.sched_failed = v.sched.failed
-			out.sched_late = v.sched.late
-			out.sched_running = u8(v.sched.running)
-		}
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	v := hd.row.view()
+	hd.view = v
+	hd.has_view = true
+	unsafe {
+		out.role = lin_role_code(v.role)
+		out.state = lin_state_code(v.state)
+		out.frames = i32(v.frames.len)
+		out.notes = i32(v.notes.len)
+		out.load = v.load_percent
+		out.dropped = v.dropped
+		out.sched_sent = v.sched.sent
+		out.sched_failed = v.sched.failed
+		out.sched_late = v.sched.late
+		out.sched_running = u8(v.sched.running)
+	}
+	return ok()
 }
 
 @[export: 'bb_lin_status_id']
@@ -577,52 +609,56 @@ pub fn bb_lin_status_id(h i32, k i32, out &C.bb_lin_id) i32 {
 	if isnil(out) {
 		return fail(bb_err, 'lin_status_id: nowhere to put it')
 	}
-	return with_lin(h, fn [k, out] (mut hd LinHandle) i32 {
-		if !hd.has_view {
-			return fail(bb_err_state, 'no LIN status taken on handle: bb_lin_read_status takes it')
-		}
-		if k < 0 || int(k) >= hd.view.frames.len {
-			return fail(bb_err, 'the LIN status holds no frame id row ${k} (it holds ${hd.view.frames.len})')
-		}
-		fr := hd.view.frames[int(k)]
-		unsafe {
-			out.id = fr.id
-			out.count = fr.count
-			out.errors = fr.errors
-			out.cadence_ms = fr.cadence_ms
-		}
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	if !hd.has_view {
+		return fail(bb_err_state, 'no LIN status taken on handle: bb_lin_read_status takes it')
+	}
+	if k < 0 || int(k) >= hd.view.frames.len {
+		return fail(bb_err, 'the LIN status holds no frame id row ${k} (it holds ${hd.view.frames.len})')
+	}
+	fr := hd.view.frames[int(k)]
+	unsafe {
+		out.id = fr.id
+		out.count = fr.count
+		out.errors = fr.errors
+		out.cadence_ms = fr.cadence_ms
+	}
+	return ok()
 }
 
 @[export: 'bb_lin_status_text']
 pub fn bb_lin_status_text(h i32, which i32, k i32, buf &char, cap i32) i32 {
-	return with_lin(h, fn [which, k, buf, cap] (mut hd LinHandle) i32 {
-		if !hd.has_view {
-			return fail(bb_err_state, 'no LIN status taken on handle: bb_lin_read_status takes it')
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	if !hd.has_view {
+		return fail(bb_err_state, 'no LIN status taken on handle: bb_lin_read_status takes it')
+	}
+	v := hd.view
+	s := if which == i32(C.BB_LIN_STATUS_NAME) {
+		v.name
+	} else if which == i32(C.BB_LIN_STATUS_ADDRESS) {
+		v.address
+	} else if which == i32(C.BB_LIN_STATUS_SCHEDULE) {
+		v.schedule
+	} else if which == i32(C.BB_LIN_STATUS_NOTE) {
+		if k < 0 || int(k) >= v.notes.len {
+			return fail(bb_err, 'the LIN status holds no note ${k} (it holds ${v.notes.len})')
 		}
-		v := hd.view
-		s := if which == i32(C.BB_LIN_STATUS_NAME) {
-			v.name
-		} else if which == i32(C.BB_LIN_STATUS_ADDRESS) {
-			v.address
-		} else if which == i32(C.BB_LIN_STATUS_SCHEDULE) {
-			v.schedule
-		} else if which == i32(C.BB_LIN_STATUS_NOTE) {
-			if k < 0 || int(k) >= v.notes.len {
-				return fail(bb_err, 'the LIN status holds no note ${k} (it holds ${v.notes.len})')
-			}
-			v.notes[int(k)]
-		} else if which == i32(C.BB_LIN_STATUS_FRAME) {
-			if k < 0 || int(k) >= v.frames.len {
-				return fail(bb_err, 'the LIN status holds no frame id row ${k} (it holds ${v.frames.len})')
-			}
-			v.frames[int(k)].name
-		} else {
-			return fail(bb_err, 'lin_status_text: ${which} is not an enum bb_lin_status_text')
+		v.notes[int(k)]
+	} else if which == i32(C.BB_LIN_STATUS_FRAME) {
+		if k < 0 || int(k) >= v.frames.len {
+			return fail(bb_err, 'the LIN status holds no frame id row ${k} (it holds ${v.frames.len})')
 		}
-		return put(s, buf, cap)
-	})
+		v.frames[int(k)].name
+	} else {
+		return fail(bb_err, 'lin_status_text: ${which} is not an enum bb_lin_status_text')
+	}
+	return put(s, buf, cap)
 }
 
 @[export: 'bb_lin_diagnostics']
@@ -630,15 +666,17 @@ pub fn bb_lin_diagnostics(h i32, out &C.bb_diagnostics) i32 {
 	if isnil(out) {
 		return fail(bb_err, 'lin_diagnostics: nowhere to put them')
 	}
-	return with_lin(h, fn [out] (mut hd LinHandle) i32 {
-		d := hd.row.diagnostics()
-		unsafe {
-			out.dropped = d.dropped + hd.tap.dropped()
-			out.bus_errors = d.bus_errors
-			out.decode_errors = d.decode_errors
-		}
-		return ok()
-	})
+	mut hd := lin_enter(h) or { return i32(err.code()) }
+	defer {
+		hd.leave()
+	}
+	d := hd.row.diagnostics()
+	unsafe {
+		out.dropped = d.dropped + hd.tap.dropped()
+		out.bus_errors = d.bus_errors
+		out.decode_errors = d.decode_errors
+	}
+	return ok()
 }
 
 // bb_lin_close: out of the table at once; the row of its own stopped, or the run's untapped, once

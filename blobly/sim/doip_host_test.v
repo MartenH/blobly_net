@@ -9,11 +9,12 @@ fn host_on(srv uds.Server) (&DoipHost, &doip.DoipServer) {
 	mut h := &DoipHost{
 		server: srv
 	}
-	mut e := doip.new_server(doip.server_cfg(0x0E80, doip.default_vin, []u8{len: 6}), fn (_ []u8) []u8 {
-		return []u8{}
-	})
-	h.entity = e
+	e := h.entity_for(host_cfg())
 	return h, e
+}
+
+fn host_cfg() doip.ServerCfg {
+	return doip.server_cfg(0x0E80, doip.default_vin, []u8{len: 6})
 }
 
 fn vin_write(vin string) []u8 {
@@ -68,9 +69,8 @@ fn test_a_described_vin_write_moves_the_announcement_either_way_it_is_addressed(
 // does not join the old entity's serving thread) ignores a late close from the old one — only the
 // entity bound last ends the connection state; its own close still does
 fn test_a_stale_close_does_not_reset_the_new_connection() {
-	mut h, _ := host_on(uds.default_server())
-	old_close := h.closer() // the entity bound first
-	new_close := h.closer() // the one bound after it
+	mut h, old := host_on(uds.default_server()) // the entity bound first
+	new := h.entity_for(host_cfg()) // the one bound after it
 	assert h.handle([u8(0x10), 0x03])[0] == 0x50
 	seed := h.handle([u8(0x27), 0x01])
 	assert seed.len > 2 && seed[0] == 0x67
@@ -78,8 +78,8 @@ fn test_a_stale_close_does_not_reset_the_new_connection() {
 	key << uds.security_key(seed[2..])
 	assert h.handle(key) == [u8(0x67), 0x02]
 	assert h.server.unlocked == 1
-	old_close()
+	h.connection_ended(old)
 	assert h.server.unlocked == 1 && h.server.session == 0x03, 'a stale close reset the new connection'
-	new_close()
+	h.connection_ended(new)
 	assert h.server.unlocked == 0 && h.server.session == 0x01, 'its own close did not end its connection'
 }

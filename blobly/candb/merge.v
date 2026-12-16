@@ -23,27 +23,48 @@ pub fn merge_files(paths []string) Database {
 // merge_files_report is merge_files plus one line per file it could not open and one per
 // note the reader made; a front end prints them, a test asserts on them.
 pub fn merge_files_report(paths []string) (Database, []string) {
-	return merge_files_report_with(paths, open_database)
+	db, _, notes := merge_with_sources(paths, open_database)
+	return db, notes
 }
 
 // DatabaseOpener opens one database reference, as open_database does.
 pub type DatabaseOpener = fn (ref string) !Loaded
 
-// merge_files_report_with is merge_files_report through `open`: for a caller that opens each
-// reference once and must see that one parse everywhere it asks (the headless runner's rate
+// DatabaseSource opens the references a merge is given (merge_through): for a caller that opens
+// each reference once and must see that one parse everywhere it asks (the headless runner's rate
 // check and its row databases).
-pub fn merge_files_report_with(paths []string, open DatabaseOpener) (Database, []string) {
-	db, _, notes := merge_with_sources(paths, open)
-	return db, notes
+pub interface DatabaseSource {
+mut:
+	open(ref string) !Loaded
 }
 
-// merge_with_sources is merge_files_report_with that also answers each file's database as it was
-// opened, in order: what a lookup judging definitions per file asks (pgn_message_in_catalog).
+// merge_with_sources is merge_through with each reference opened by `open`.
 pub fn merge_with_sources(paths []string, open DatabaseOpener) (Database, []Database, []string) {
+	mut by := OpenedBy{
+		opener: open
+	}
+	return merge_through(paths, mut by)
+}
+
+// OpenedBy is a DatabaseOpener as a DatabaseSource.
+struct OpenedBy {
+	opener DatabaseOpener @[required]
+}
+
+fn (mut o OpenedBy) open(ref string) !Loaded {
+	return o.opener(ref)
+}
+
+// merge_through is the ONE merge of database references: each opened through `src` in order, a
+// note per file it could not open and every note its reader made, the merge of what opened
+// (merge_dbs), and each file's database as it was opened, in order — what a lookup judging
+// definitions per file asks (pgn_message_in_catalog).
+pub fn merge_through(paths []string, mut src DatabaseSource) (Database, []Database, []string) {
 	mut sources := []Database{}
 	mut notes := []string{}
+	// each reference opened in order: its notes, or why it did not open
 	for p in paths {
-		loaded := open(p) or {
+		loaded := src.open(p) or {
 			notes << 'cannot load ${p}: ${err}'
 			continue
 		}

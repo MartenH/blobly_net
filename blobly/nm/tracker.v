@@ -215,21 +215,34 @@ pub fn (t &Tracker) state(now f64) BusState {
 // ready-to-sleep clear. The declared ones in the order the configuration declares them, then the
 // others in the order first heard, so the answer does not depend on when listening began.
 pub fn (t &Tracker) keepers(now f64) []int {
-	mut out := []int{}
+	mut ranked := []Ranked{}
 	for i, n in t.nodes {
 		if n.live(now, t.cfg.timeout_ms) && !n.ready_to_sleep() {
-			out << i
+			ranked << Ranked{
+				rank: t.declared_rank(i)
+				i:    i
+			}
 		}
 	}
-	out.sort_with_compare(fn [t] (a &int, b &int) int {
-		ra := t.declared_rank(*a)
-		rb := t.declared_rank(*b)
-		if ra != rb {
-			return if ra < rb { -1 } else { 1 }
+	// each node carries its rank, so the comparator captures nothing (a capturing one is kept for
+	// as long as the process runs)
+	ranked.sort_with_compare(fn (a &Ranked, b &Ranked) int {
+		if a.rank != b.rank {
+			return if a.rank < b.rank { -1 } else { 1 }
 		}
-		return if *a < *b { -1 } else if *a > *b { 1 } else { 0 }
+		return if a.i < b.i { -1 } else if a.i > b.i { 1 } else { 0 }
 	})
+	mut out := []int{cap: ranked.len}
+	for r in ranked {
+		out << r.i
+	}
 	return out
+}
+
+// Ranked is node `i` with its declared_rank, for keepers' order.
+struct Ranked {
+	rank int
+	i    int
 }
 
 // declared_rank orders node `i` by its declaration: its index there, past every declaration when

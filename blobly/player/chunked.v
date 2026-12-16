@@ -75,7 +75,9 @@ pub fn open_chunker_upto(path string, specs []BusSpec, rows int, stop fn () bool
 	defer {
 		s.close()
 	}
-	s.set_stop(stop)
+	s.set_halt(Asked{
+		stop: stop
+	})
 	size := s.size()
 	ident := s.ident()
 	mut p := new_planner(specs)
@@ -217,8 +219,8 @@ fn read_passes(job ReadJob, ch chan Chunk, more chan bool) {
 			_ := <-more or { return }
 		}
 		// a pass ends where a seek or close abandons this reader, between rows or inside a read
-		mut r := open_pass(job, skip, fn [ch] () bool {
-			return ch.closed
+		mut r := open_pass(job, skip, Abandoned{
+			ch: ch
 		}) or {
 			offer(ch, Chunk{
 				end: true
@@ -244,6 +246,24 @@ fn read_passes(job ReadJob, ch chan Chunk, more chan bool) {
 	}
 }
 
+// Abandoned is a reader's halt: true once its queue is closed, by a seek or a close.
+struct Abandoned {
+	ch chan Chunk
+}
+
+fn (a Abandoned) halted() bool {
+	return a.ch.closed
+}
+
+// Asked is a halt asking a caller's stop; nil asks nothing.
+struct Asked {
+	stop fn () bool = unsafe { nil }
+}
+
+fn (a Asked) halted() bool {
+	return !isnil(a.stop) && a.stop()
+}
+
 // offer queues `ck`, waiting while the queue is full; false once the channel is closed.
 fn offer(ch chan Chunk, ck Chunk) bool {
 	ch <- ck or { return false }
@@ -263,15 +283,15 @@ mut:
 	eof     bool
 }
 
-// open_pass opens the file for one pass, read until `stop` answers true; a file changed since
+// open_pass opens the file for one pass, read until `halt` answers true; a file changed since
 // the census is refused.
-fn open_pass(job ReadJob, skip f64, stop fn () bool) !Pass {
+fn open_pass(job ReadJob, skip f64, halt canlog.Halt) !Pass {
 	mut rows := open_rows(job.path, job.size)!
 	if rows.size() != job.size || rows.ident() != job.ident {
 		rows.close()
 		return error('${job.path} changed since it was opened')
 	}
-	rows.set_stop(stop)
+	rows.set_halt(halt)
 	return Pass{
 		rows:    job.rows
 		t0:      job.t0
