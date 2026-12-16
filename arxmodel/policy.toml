@@ -60,6 +60,12 @@ repeated_choice_as_mixed = true
 # merged ([TPS_GST_00382]): its differences are not reported.
 file_info_comment = "ignore"
 
+# Elements that every fragment of their parent gives, where any does: one given by some
+# fragments of its parent and not by the others is reported (merge.not_in_all). None: a
+# split element's fragments each give what they hold. A policy for files that hold whole
+# copies of an element names the elements a copy may not leave out.
+in_every_fragment = []
+
 [schema]
 # Which release governs a model whose files declare several: "newest_declared", the newest the
 # files declare, or the newest at hand when that one is not.

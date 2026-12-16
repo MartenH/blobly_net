@@ -70,6 +70,12 @@ const default_policy_text = '#:schema ./policy.schema.json\n' +
 	'# merged ([TPS_GST_00382]): its differences are not reported.\n' +
 	'file_info_comment = "ignore"\n' +
 	'\n' +
+	'# Elements that every fragment of their parent gives, where any does: one given by some\n' +
+	'# fragments of its parent and not by the others is reported (merge.not_in_all). None: a\n' +
+	'# split element\'s fragments each give what they hold. A policy for files that hold whole\n' +
+	'# copies of an element names the elements a copy may not leave out.\n' +
+	'in_every_fragment = []\n' +
+	'\n' +
 	'[schema]\n' +
 	'# Which release governs a model whose files declare several: "newest_declared", the newest the\n' +
 	'# files declare, or the newest at hand when that one is not.\n' +
@@ -197,6 +203,9 @@ const automat_policy_text = '#:schema ./policy.schema.json\n' +
 	'# reported. Differs from [TPS_GST_00382] ("ignore").\n' +
 	'file_info_comment = "compare"\n' +
 	'\n' +
+	'# As in policy.toml.\n' +
+	'in_every_fragment = []\n' +
+	'\n' +
 	'[schema]\n' +
 	'# Which release governs a model whose files declare several: "newest_declared", the newest the\n' +
 	'# files declare, or the newest at hand when that one is not.\n' +
@@ -302,7 +311,7 @@ const identity_text = '# arxmodel\'s built-in identity rules: how the elements o
 	'# order counts: a reorder is reported. The order of named elements does not count.\n'
 
 // flatxml/VENDORED
-const flatxml_vendored_text = 'flatxml 83da97ee878cfbe77d0341cc274c57c736f05a52\n' +
+const flatxml_vendored_text = 'flatxml 71d9aa3ddcafc8c1d2f0c6cf4cea34da29481c18\n' +
 	'source https://github.com/MartenH/flatxml\n' +
 	'The library folder at that commit, without its tests. Do not edit; re-vendor.\n'
 
@@ -314,12 +323,3 @@ const vmod_text = 'Module {\n' +
 	'\tlicense: \'MIT\'\n' +
 	'\tdependencies: []\n' +
 	'}\n'
-
-// builtin_files is every built-in text by the file it was made from.
-const builtin_files = {
-	'arxmodel/policy.toml': default_policy_text
-	'arxmodel/automat.policy.toml': automat_policy_text
-	'arxmodel/identity.toml': identity_text
-	'flatxml/VENDORED': flatxml_vendored_text
-	'v.mod': vmod_text
-}

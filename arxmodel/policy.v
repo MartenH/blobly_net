@@ -55,6 +55,8 @@ pub mut:
 	ignore_structured        bool = true // FILE-INFO-COMMENT and the like not compared
 	repeated_choice_as_mixed bool = true
 	package_element          string = 'AR-PACKAGE'
+	// elements that every fragment of their parent gives, where any does
+	in_every_fragment []string
 	// roles whose items are identified by one role of theirs (`Class.role` -> role), in place of
 	// their single-valued children
 	item_identity map[string]string
@@ -138,7 +140,7 @@ pub fn (p Policy) merge_settings() []string {
 pub enum SettingKind {
 	choice  // one of `allowed`
 	boolean // true or false
-	names   // a list of attribute names
+	names   // a list of attribute names, or of element names
 	element // an element name
 	table   // a table of "Class.role" = "role"
 }
@@ -375,6 +377,16 @@ pub fn policy_settings() []PolicySetting {
 			}
 		},
 		PolicySetting{
+			table:       'merge'
+			key:         'in_every_fragment'
+			kind:        .names
+			description: 'Elements that every fragment of their parent gives, where any does: one given by some fragments of its parent and not by the others is reported (merge.not_in_all). None: each fragment gives what it holds.'
+			read:        read_in_every_fragment
+			show:        fn (p Policy) string {
+				return '[' + p.in_every_fragment.map('"${it}"').join(', ') + ']'
+			}
+		},
+		PolicySetting{
 			table:       'schema'
 			key:         'governing'
 			kind:        .choice
@@ -427,6 +439,20 @@ fn read_ignore_attrs(mut p Policy, name string, v toml.Any) ! {
 		return error('policy: `${name}`: ${err.msg()}')
 	}
 	p.ignore_attrs = attrs
+}
+
+fn read_in_every_fragment(mut p Policy, name string, v toml.Any) ! {
+	if v !is []toml.Any {
+		return error('policy: `${name}` takes a list of element names, not ${show_value(v)}')
+	}
+	mut names := []string{}
+	for a in v.array() {
+		if a !is string || !xml_name(a.string()) {
+			return error('policy: `${name}`: ${show_value(a)} is not an element name')
+		}
+		names << a.string()
+	}
+	p.in_every_fragment = names
 }
 
 fn read_item_identity(mut p Policy, name string, v toml.Any) ! {

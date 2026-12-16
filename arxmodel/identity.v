@@ -87,7 +87,7 @@ mut:
 	// per name table seen by `observe`, what depends only on names, decided once; keys are
 	// read for every element, so they read these instead of matching and looking up strings
 	tabs []&TabFacts
-	// per depth of observe_node, one parent's value keys (see ValueKeys.keys_at)
+	// per depth of observe_node, one parent's value keys, kept between parents
 	keys_at [][]string
 }
 
@@ -300,15 +300,12 @@ pub fn identified(id Identity, models []&Model) &Identified {
 
 // flat is the merge rules of the identity rules as applied (see identity_flat).
 pub fn (x &Identified) flat() Flat {
-	key_fn := fn [x] (n flatxml.Node) ?string {
-		return x.key(n)
-	}
 	return Flat{
 		rules:             flatxml.RuleSet{
 			rules: [
 				flatxml.Rule{
 					parent:  '*'
-					key_fn:  key_fn
+					keyer:   flatxml.Keyer(x)
 					keyless: .quiet
 					merge:   true
 				},

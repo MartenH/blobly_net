@@ -24,7 +24,7 @@ fn map_bytes(path string, size int) !&u8 {
 	defer {
 		f.close()
 	}
-	p := unsafe { &u8(C.malloc(usize(size))) }
+	p := unsafe { &u8(C.malloc(uint(size))) }
 	if p == unsafe { nil } {
 		return error('${path}: out of memory')
 	}

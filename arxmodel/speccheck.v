@@ -5,7 +5,11 @@ import hash.fnv1a
 
 // The checks the specification's merge asks for that flatxml's merge does not make: short names
 // that differ only in case ([constr_2508]), and a non-splittable role repeated in several
-// fragments that is not repeated identically ([constr_2524], [TPS_GST_00447]).
+// fragments that is not repeated identically ([constr_2524], [TPS_GST_00447]). And the ordered
+// split flatxml's merge reports is settled here: flatxml takes documents that give the same items
+// by key in the same order as one list, and what it still reports is a split only where the
+// documents give the role differently by content. One check is the policy's own,
+// not the specification's: the elements it names are given by every fragment of their parent.
 
 // content_mark starts a content key: a separator no text can hold, so a content key is never a
 // name's, and paths show such an item by its place rather than by its key.
@@ -32,6 +36,13 @@ mut:
 	names    map[voidptr][]u64 // per name table: each name's hash, 0 until computed
 	// repeat_key's scratch, kept between parents: one parent's items, (hash, position) each
 	sibs []HashAt
+	// ordered_alike's scratch: the items of the first fragment that gives a role
+	seq []u64
+	// hash_at's scratch: one element's attributes, a hash each
+	attr_hs []u64
+	// slot's last answer: most calls ask for the document of the call before
+	last_doc  voidptr
+	last_slot int
 }
 
 // HashAt is an item's content hash and its place among its parent's children.
@@ -85,10 +96,15 @@ fn mix(h u64, x u64) u64 {
 }
 
 fn (mut ch ContentHashes) slot(d &flatxml.Doc) int {
+	if voidptr(d) == ch.last_doc && ch.last_doc != unsafe { nil } {
+		return ch.last_slot
+	}
 	if k := ch.doc_of[voidptr(d)] {
+		ch.last_doc, ch.last_slot = voidptr(d), k
 		return k
 	}
 	k := ch.hashes.len
+	ch.last_doc, ch.last_slot = voidptr(d), k
 	ch.doc_of[voidptr(d)] = k
 	ch.hashes << []u64{len: d.tag.len}
 	ch.key_at << []u32{}
@@ -105,21 +121,22 @@ fn (mut ch ContentHashes) hash_at(k int, d &flatxml.Doc, i u32) u64 {
 		return ch.hashes[k][i]
 	}
 	mut h := mix(u64(0xcbf29ce484222325), ch.name_hash(d, i))
-	// attributes, sorted by name
+	// attributes, each `identity=value` hashed without making the string, the hashes sorted so
+	// the order written does not count
 	lo, hi := d.attr_range(i)
 	if hi > lo {
-		mut attrs := []string{}
+		ch.attr_hs.clear()
 		for a := lo; a < hi; a++ {
 			name := d.attr_name(a)
 			id := d.tab.name(d.attr_id(a))
 			if name !in ch.ignore && id !in ch.ignore && id !in ch.ignored && !d.is_ns_decl(a) {
 				// by its identity (an expanded name in a namespace), as the merge compares it
-				attrs << '${id}=${d.attr_value(a)}'
+				ch.attr_hs << attr_hash(id, d.attr_value(a))
 			}
 		}
-		attrs.sort()
-		for a in attrs {
-			h = mix(h, fnv1a.sum64_string(a))
+		ch.attr_hs.sort()
+		for x in ch.attr_hs {
+			h = mix(h, x)
 		}
 	}
 	// own text, run by run in its slot among the children (indentation alone is no text), and
@@ -166,12 +183,27 @@ fn (mut ch ContentHashes) name_hash(d &flatxml.Doc, i u32) u64 {
 	return h
 }
 
+// attr_hash is the FNV-1a hash of `id=value`, made without the string.
+fn attr_hash(id string, value string) u64 {
+	mut h := u64(0xcbf29ce484222325)
+	for i in 0 .. id.len {
+		h = (h ^ unsafe { id.str[i] }) * u64(0x100000001b3)
+	}
+	h = (h ^ `=`) * u64(0x100000001b3)
+	for i in 0 .. value.len {
+		h = (h ^ unsafe { value.str[i] }) * u64(0x100000001b3)
+	}
+	return h
+}
+
 // mix_text mixes a text node's (or an element's own) text into h, in its slot: text that is only
 // white space (indentation) is none.
 fn mix_text(h u64, slot u64, d &flatxml.Doc, i u32) u64 {
 	raw := d.text_raw(i)
 	mut blank := true
-	for b in raw {
+	// i < raw.len: no checked index per byte
+	for k in 0 .. raw.len {
+		b := unsafe { raw.str[k] }
 		if b != ` ` && b != `\n` && b != `\t` && b != `\r` {
 			blank = false
 			break
@@ -270,14 +302,14 @@ pub fn with_repeat_keys(rs flatxml.RuleSet, repeat []int, mut ch ContentHashes) 
 	}
 	mut rules := rs.rules.clone()
 	for k in repeat {
-		if k < rules.len && rules[k].key.len == 0 && rules[k].key_fn == none && !rules[k].single {
-			children := rules[k].children.clone()
-			key_fn := fn [mut ch, children] (n flatxml.Node) ?string {
-				return ch.repeat_key(n, children)
-			}
+		if k < rules.len && rules[k].key.len == 0 && rules[k].key_fn == none
+			&& rules[k].keyer == none && !rules[k].single {
 			rules[k] = flatxml.Rule{
 				...rules[k]
-				key_fn: key_fn
+				keyer: flatxml.Keyer(&RepeatKeys{
+					children: rules[k].children.clone()
+					ch:       ch
+				})
 			}
 		}
 	}
@@ -285,6 +317,18 @@ pub fn with_repeat_keys(rs flatxml.RuleSet, repeat []int, mut ch ContentHashes) 
 		...rs
 		rules: rules
 	}
+}
+
+// RepeatKeys keys the unkeyed items of one repeated role by their content (`repeat_key`).
+struct RepeatKeys {
+	children []string
+mut:
+	ch &ContentHashes = unsafe { nil }
+}
+
+fn (r &RepeatKeys) key(n flatxml.Node) ?string {
+	mut ch := r.ch
+	return ch.repeat_key(n, r.children)
 }
 
 // merge_rules is the rule set a merge of the models applies: value keys for identity roles, and
@@ -322,7 +366,7 @@ fn in_ignored(n flatxml.MNode, ignored []string) bool {
 fn short_name_parts(rules flatxml.RuleSet) []int {
 	mut out := []int{cap: rules.rules.len}
 	for r in rules.rules {
-		out << if r.key_fn != none { -1 } else { r.key.index(short_name) }
+		out << if r.key_fn != none || r.keyer != none { -1 } else { r.key.index(short_name) }
 	}
 	return out
 }
@@ -342,9 +386,10 @@ fn compare_short_fold(a &ShortAt, b &ShortAt) int {
 // fold_cmp orders two strings by their bytes in ASCII lower case.
 fn fold_cmp(a string, b string) int {
 	n := if a.len < b.len { a.len } else { b.len }
+	// i < n <= both lengths: no checked index per byte
 	for i in 0 .. n {
-		mut x := a[i]
-		mut y := b[i]
+		mut x := unsafe { a.str[i] }
+		mut y := unsafe { b.str[i] }
 		if x >= `A` && x <= `Z` {
 			x += 32
 		}
@@ -363,16 +408,25 @@ fn fold_cmp(a string, b string) int {
 fn key_part(key string, part int) string {
 	mut start := 0
 	mut k := 0
-	for i in 0 .. key.len {
-		if key[i] == flatxml.key_sep[0] {
-			if k == part {
-				return unsafe { tos(key.str + start, i - start) }
-			}
-			k++
-			start = i + 1
+	// the separators found by memchr, not by a checked index per byte
+	for start <= key.len {
+		rest := key.len - start
+		at := if rest == 0 {
+			unsafe { nil }
+		} else {
+			unsafe { C.memchr(key.str + start, flatxml.key_sep[0], rest) }
 		}
+		end := if at == unsafe { nil } { key.len } else { int(u64(at) - u64(key.str)) }
+		if k == part {
+			return unsafe { tos(key.str + start, end - start) }
+		}
+		if at == unsafe { nil } {
+			break
+		}
+		k++
+		start = end + 1
 	}
-	return if k == part { unsafe { tos(key.str + start, key.len - start) } } else { '' }
+	return ''
 }
 
 fn case_only_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet, p Policy) []Finding {
@@ -459,19 +513,85 @@ fn case_only_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet
 	return out
 }
 
-// repeated_findings check each merged element's repeated roles, by the rule flatxml applied to
-// each child: every fragment of the element that holds the role holds the same items (in order
-// where the role is ordered), and no fragment holds two of one key. A document may write the
-// element twice, each time repeating the role identically.
-fn repeated_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet, repeat []int, mut ch ContentHashes, p Policy) []Finding {
-	if repeat.len == 0 {
-		return []
-	}
+// repeat_flags is, per rule, whether it is a repeated role's.
+fn repeat_flags(rules flatxml.RuleSet, repeat []int) []bool {
 	mut is_repeat := []bool{len: rules.rules.len}
 	for k in repeat {
 		if k < is_repeat.len {
 			is_repeat[k] = true
 		}
+	}
+	return is_repeat
+}
+
+// ordered_alike reports whether every fragment of n that gives the items named gives the same
+// ones, by their content, in the same order; and how many fragments give any. The merged items
+// of an ordered role that is split are those of the first document that gives it, so what each
+// fragment gives is read from the fragment itself.
+fn (mut ch ContentHashes) ordered_alike(n flatxml.MNode, children []string) (bool, int) {
+	mut alike := true
+	mut giving := 0
+	ch.seq.clear()
+	for j in 0 .. n.fragment_count() {
+		f := n.fragment(j)
+		d := f.doc
+		slot := ch.slot(d)
+		mut at := 0
+		mut c := d.first_child(f.i)
+		for c != flatxml.no_node {
+			if d.is_element(c) && (children.len == 0 || ch.nm.name(d, c) in children) {
+				h := ch.hash_at(slot, d, c)
+				if giving == 0 {
+					ch.seq << h
+				} else if at >= ch.seq.len || ch.seq[at] != h {
+					alike = false
+				}
+				at++
+			}
+			c = d.next_sibling(c)
+		}
+		if at > 0 {
+			if giving > 0 && at != ch.seq.len {
+				alike = false
+			}
+			giving++
+		}
+	}
+	return alike, giving
+}
+
+// settled_split reports whether an ordered split flatxml reports is no finding of its own. A
+// repeated role's is not: repeated_findings compares what its fragments give. Nor is that of a
+// role whose items merge by key where every document gives the same items, by content, in the
+// same order (flatxml splits such a role when an item has no key): the order is the one they
+// share, and the items the merge left out are the ones it kept.
+fn settled_split(v &flatxml.Merged, pr flatxml.Problem, rules flatxml.RuleSet, is_repeat []bool, mut ch ContentHashes) bool {
+	n := v.node(pr.node)
+	// the items kept have the rule: one rule names a child of a parent
+	for c in n.children() {
+		if c.name() != pr.what {
+			continue
+		}
+		k := c.rule_number() or { return false }
+		if is_repeat[k] {
+			return true
+		}
+		if !rules.rules[k].merge {
+			return false
+		}
+		alike, _ := ch.ordered_alike(n, rules.rules[k].children)
+		return alike
+	}
+	return false
+}
+
+// repeated_findings check each merged element's repeated roles, by the rule flatxml applied to
+// each child: every fragment of the element that holds the role holds the same items (in order
+// where the role is ordered), and no fragment holds two of one key. A document may write the
+// element twice, each time repeating the role identically.
+fn repeated_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet, is_repeat []bool, mut ch ContentHashes, p Policy) []Finding {
+	if !is_repeat.any(it) {
+		return []
 	}
 	mut out := []Finding{}
 	for i in 0 .. v.len() {
@@ -515,6 +635,7 @@ fn repeated_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet,
 			if k !in rules_seen {
 				rules_seen << k
 			}
+			ordered := rules.rules[k].ordered
 			mut parents := map[u64]bool{}
 			for f in c.fragments() {
 				pf := f.parent()
@@ -524,11 +645,20 @@ fn repeated_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet,
 					break
 				}
 				parents[id] = true
-				seqs[u64(k) << 48 | id] << ch.hash(f)
+				if !ordered {
+					seqs[u64(k) << 48 | id] << ch.hash(f)
+				}
 			}
 		}
 		for k in rules_seen {
 			r := rules.rules[k]
+			if r.ordered {
+				alike, giving := ch.ordered_alike(n, r.children)
+				if !alike {
+					out << differs_finding(mut v, ix, n, r, giving, p)
+				}
+				continue
+			}
 			mut first := []u64{}
 			mut started := false
 			mut differs := false
@@ -550,20 +680,26 @@ fn repeated_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet,
 				}
 			}
 			if differs {
-				what := if r.children.len > 0 { r.children[0] } else { '*' }
-				out << Finding{
-					layer:    .merge
-					kind:     'repeated_differs'
-					what:     what
-					severity: p.severity(.merge, 'repeated_differs', what)
-					path:     merged_path(n, ix)
-					message:  '${r.children.join(', ')}: a role that is not splittable, given differently by ${fragments} fragments'
-					at:       n.fragments().map(v.pos(it))
-				}
+				out << differs_finding(mut v, ix, n, r, fragments, p)
 			}
 		}
 	}
 	return out
+}
+
+// differs_finding is a repeated role of n that its fragments give differently.
+fn differs_finding(mut v flatxml.Merged, ix &PathIndex, n flatxml.MNode, r flatxml.Rule, fragments int, p Policy) Finding {
+	what := if r.children.len > 0 { r.children[0] } else { '*' }
+	role := if r.ordered { 'an ordered role' } else { 'a role' }
+	return Finding{
+		layer:    .merge
+		kind:     'repeated_differs'
+		what:     what
+		severity: p.severity(.merge, 'repeated_differs', what)
+		path:     merged_path(n, ix)
+		message:  '${r.children.join(', ')}: ${role} that is not splittable, given differently by ${fragments} fragments'
+		at:       n.fragments().map(v.pos(it))
+	}
 }
 
 // collision_finding is an item of a repeated role written twice in one fragment.
@@ -577,4 +713,81 @@ fn collision_finding(mut v flatxml.Merged, ix &PathIndex, c flatxml.MNode, p Pol
 		message:  'two items of one key written together, in a role that is not splittable'
 		at:       c.fragments().map(v.pos(it))
 	}
+}
+
+// not_in_all_findings are the elements the policy names (in_every_fragment) that some fragments
+// of their parent give and others do not. The specification lets each fragment give what it
+// holds; a policy names the elements of which every fragment that has the parent holds a copy.
+// A finding's places are the element's own, then the first fragment of its parent without it.
+fn not_in_all_findings(mut v flatxml.Merged, ix &PathIndex, rules flatxml.RuleSet, is_repeat []bool, p Policy) []Finding {
+	if p.in_every_fragment.len == 0 {
+		return []
+	}
+	mut out := []Finding{}
+	// per name id: 1 where the policy names it, 2 where not, 0 until looked up
+	mut named := []u8{}
+	for i in 0 .. v.len() {
+		n := v.node(u32(i))
+		nf := n.fragment_count()
+		if nf < 2 {
+			continue
+		}
+		for c in n.children() {
+			tag := int(c.tag())
+			if tag >= named.len {
+				named << []u8{len: tag + 1 - named.len}
+			}
+			if named[tag] == 0 {
+				named[tag] = if c.name() in p.in_every_fragment { u8(1) } else { 2 }
+			}
+			if named[tag] == 2 {
+				continue
+			}
+			// only a child that is one with another fragment's is judged: a single one, or one of
+			// a key; one the merge keeps apart from every other is in one fragment by its nature.
+			// The items of a repeated role and of an ordered one have their own findings
+			// (merge.repeated_differs, merge.ordered_split)
+			k := c.rule_number() or { continue }
+			r := rules.rules[k]
+			if is_repeat[k] || (!r.single && (r.ordered || !c.keyed())) {
+				continue
+			}
+			// the fragments of n that hold a fragment of c, and the first that holds none
+			cf := c.fragment_count()
+			mut have := 0
+			mut without := -1
+			for j in 0 .. nf {
+				f := n.fragment(j)
+				mut held := false
+				for x in 0 .. cf {
+					g := c.fragment(x)
+					if g.doc == f.doc && g.parent().i == f.i {
+						held = true
+						break
+					}
+				}
+				if held {
+					have++
+				} else if without < 0 {
+					without = j
+				}
+			}
+			if without < 0 {
+				continue
+			}
+			what := c.name()
+			mut at := c.fragments().map(v.pos(it))
+			at << v.pos(n.fragment(without))
+			out << Finding{
+				layer:    .merge
+				kind:     'not_in_all'
+				what:     what
+				severity: p.severity(.merge, 'not_in_all', what)
+				path:     merged_path(c, ix)
+				message:  'given by ${have} of the ${nf} fragments of its ${n.name()}, not by the one at the last place'
+				at:       at
+			}
+		}
+	}
+	return out
 }

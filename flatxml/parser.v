@@ -23,7 +23,7 @@ fn is_ws(c u8) bool {
 
 @[inline]
 fn find_byte(s &u8, from int, to int, c u8) int {
-	q := unsafe { C.memchr(voidptr(s + from), c, usize(to - from)) }
+	q := unsafe { C.memchr(voidptr(s + from), c, uint(to - from)) }
 	if isnil(q) {
 		return -1
 	}

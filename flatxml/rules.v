@@ -1,7 +1,16 @@
 module flatxml
 
-// KeyFn computes a child's key where paths cannot say it; none means the child has no key.
+// KeyFn computes a child's key where paths cannot say it; none means the child has no key. A
+// function that captures holds what it captures until the program ends, wherever the rules go:
+// an object that keys is a Keyer.
 pub type KeyFn = fn (n Node) ?string
+
+// Keyer computes a child's key where paths cannot say it, as a KeyFn does; none means the child
+// has no key. It is held by the rules, and goes with them. key is asked of the keyer as it is: what
+// it keeps as it goes sits behind a reference it holds.
+pub interface Keyer {
+	key(n Node) ?string
+}
 
 // ClassFn names the class of a parent whose children are being put together, for the rules that
 // name a parent by class (`%class`); '' for none.
@@ -67,7 +76,7 @@ pub enum Keyless {
 // its nearest ancestors too (`a/b`: a b whose parent is an a), or by the class the rule set's
 // classifier gives it (`%c`). A rule is of one of three kinds:
 //
-// - keyed (`key` or `key_fn` given): children are identified by their key, which is unique in
+// - keyed (`key`, `key_fn` or `keyer` given): children are identified by their key, which is unique in
 //   their scope, the nearest ancestor that is not a single child; with `merge`, the children
 //   of one key are one child, else the second is a collision;
 // - single: one child of each name, identified by its name; with `merge`, every occurrence is
@@ -86,12 +95,16 @@ pub:
 	// key, and is what keyless says.
 	key     []string
 	key_fn  ?KeyFn  // the key computed by the caller, in place of key
+	keyer   ?Keyer  // the key computed by an object of the caller's, in place of key
 	keyless Keyless // a child of a keyed rule with no key: its own (the default, or quietly) or the empty one
 	single  bool    // the aggregation holds one child
 	merge   bool    // occurrences of one key (or of a single child) are one child
 	// ordered and max are for keyed and each aggregations; a single one holds one child a name
-	ordered bool // the order means something: every child from one document, kept as written
-	max     int  // the most children the aggregation may hold; 0 for no limit
+	// ordered: the order means something. The children are kept as written, and come from one
+	// document; or, under a keyed rule that merges, from documents that each give the same
+	// children (names and keys) in the same order
+	ordered bool
+	max     int // the most children the aggregation may hold; 0 for no limit
 }
 
 // RuleSet is the rules of a merge. A child is matched by the most specific rule for its parent:
@@ -137,6 +150,7 @@ struct CRule {
 	kind    RuleKind
 	parts   []KeyPart
 	key_fn  ?KeyFn
+	keyer   ?Keyer
 	keyless Keyless
 	merge   bool
 	ordered bool
@@ -189,8 +203,8 @@ fn any_name(s string) bool {
 }
 
 // compile checks the rules and turns their names into ids of t. Two rules for one pair of
-// names, a rule both keyed and single, or one with both key paths and a key function, are
-// refused.
+// names, a rule both keyed and single, or one with more than one of key paths, a key function and
+// a keyer, are refused.
 fn (rs &RuleSet) compile(t &Names) !CompiledRules {
 	mut out := CompiledRules{
 		fold:    rs.fold
@@ -200,12 +214,15 @@ fn (rs &RuleSet) compile(t &Names) !CompiledRules {
 	mut seen := map[string]int{}
 	mut rules := []CRule{cap: rs.rules.len}
 	for k, r in rs.rules {
-		keyed := r.key.len > 0 || r.key_fn != none
+		keyed := r.key.len > 0 || r.key_fn != none || r.keyer != none
 		if r.keyless != .own && !keyed {
 			return error('rule ${k + 1} (${r.parent} ${r.children}): keyless is for a keyed rule')
 		}
 		if r.key.len > 0 && r.key_fn != none {
 			return error('rule ${k + 1} (${r.parent} ${r.children}): key paths and a key function')
+		}
+		if r.keyer != none && (r.key.len > 0 || r.key_fn != none) {
+			return error('rule ${k + 1} (${r.parent} ${r.children}): a keyer and key paths or a key function')
 		}
 		if keyed && r.single {
 			return error('rule ${k + 1} (${r.parent} ${r.children}): keyed and single')
@@ -249,6 +266,7 @@ fn (rs &RuleSet) compile(t &Names) !CompiledRules {
 			kind:    kind
 			parts:   parts
 			key_fn:  r.key_fn
+			keyer:   r.keyer
 			keyless: r.keyless
 			merge:   r.merge
 			ordered: r.ordered
@@ -477,6 +495,9 @@ fn (mut cr CompiledRules) resolve(ctx u32, child u32) u32 {
 
 // key is the child's key under a keyed rule; none when it has none.
 fn (cr &CRule) key(c Node, local u32) ?string {
+	if k := cr.keyer {
+		return k.key(c)
+	}
 	if f := cr.key_fn {
 		return f(c)
 	}
@@ -700,8 +721,8 @@ pub fn format_rules(rs RuleSet) !string {
 
 // format_rule is one rule as a line of parse_rules' text.
 fn format_rule(r Rule) !string {
-	if r.key_fn != none {
-		return error('a key function cannot be written')
+	if r.key_fn != none || r.keyer != none {
+		return error('a key function or keyer cannot be written')
 	}
 	if r.max < 0 {
 		return error('max ${r.max}')

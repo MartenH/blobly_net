@@ -347,6 +347,15 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   side; `wsl --terminate Ubuntu-24.04` clears a stale view. The bash-only pieces
   (`scripts/runtests.sh`, the codex review scripts) still need WSL, so flush before running them.
 
+- 🟡 **On Windows the collector is off while an ARXML set is read on several threads.** The
+  vendored flatxml and arxmodel call `gc_disable()` around their worker threads (a file set's
+  parse, the schema compile, a diff, a validation) and `gc_enable()` once the threads are joined:
+  a collection there can suspend a thread holding the C heap's lock and then need that lock
+  itself. So reading a large description on Windows grows the heap by everything the parse
+  allocates before the first collection after it; a single-file read is one thread and is not
+  affected. It is the libraries' rule (`flatxml/set.v`, `arxmodel/schemas.v`), not ours to change
+  in the vendored copy.
+
 ## CI (GitHub Actions)
 
 - 🟢 **Pinning `.v-version` alone was never a pin — the BOOTSTRAP floated, and one morning it

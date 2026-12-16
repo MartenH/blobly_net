@@ -10,12 +10,14 @@ enum DecodeMode {
 
 @[inline]
 fn needs_decode(raw string, cdata bool) bool {
-	for c in raw {
-		if c == `\r` || (c == `&` && !cdata) {
-			return true
-		}
+	if raw.len == 0 {
+		return false
 	}
-	return false
+	// memchr, not a checked index per byte: text is read for every key and every value compared
+	if unsafe { C.memchr(raw.str, `\r`, raw.len) } != nil {
+		return true
+	}
+	return !cdata && unsafe { C.memchr(raw.str, `&`, raw.len) } != nil
 }
 
 @[inline]

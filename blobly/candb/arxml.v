@@ -697,7 +697,7 @@ fn (i ArxmlInputs) again() !ArxmlInputs {
 // same reports whether two expansions name the same files and options.
 fn (i ArxmlInputs) same(o ArxmlInputs) bool {
 	return i.files == o.files && i.deps == o.deps && i.opts.schema_dir == o.opts.schema_dir
-		&& i.opts.rules_file == o.opts.rules_file && i.opts.policy == o.opts.policy
+		&& i.opts.schema == o.opts.schema && i.opts.rules_file == o.opts.rules_file && i.opts.policy == o.opts.policy
 		&& i.opts.config == o.opts.config && i.opts.exclude == o.opts.exclude
 		&& i.opts.roots == o.opts.roots
 }
@@ -715,7 +715,7 @@ fn inputs_of(paths []string, opts arxmodel.OpenOptions, deps0 []string) !ArxmlIn
 	mut deps := deps0.clone()
 	deps << found.lists
 	// named or not, present or not: one created later is a change (deps_hash)
-	for f in [opts.rules_file, opts.config] {
+	for f in [opts.schema, opts.rules_file, opts.config] {
 		if f != '' {
 			deps << f
 		}
@@ -730,6 +730,9 @@ fn inputs_of(paths []string, opts arxmodel.OpenOptions, deps0 []string) !ArxmlIn
 		mut xsds := os.walk_ext(opts.schema_dir, '').filter(it.to_lower().ends_with('.xsd'))
 		xsds.sort()
 		deps << xsds
+	} else if os.is_file(opts.schema_dir) {
+		// a schema directory that is a file is the one schema merged by
+		deps << opts.schema_dir
 	}
 	return ArxmlInputs{
 		files:    found.files
@@ -777,7 +780,7 @@ fn (i ArxmlInputs) snapshot() !ArxmlSnapshot {
 	}
 	deps := i.deps_hash()
 	parts << '+${deps}'
-	parts << 'rules=${i.opts.schema_dir};${i.opts.rules_file};${i.opts.policy}'
+	parts << 'rules=${i.opts.schema_dir};${i.opts.schema};${i.opts.rules_file};${i.opts.policy}'
 	// where the files came from, which a policy filter's relative file glob is read from: one
 	// set of files reached by two expressions may be filtered two ways
 	roots := 'roots=' + i.opts.roots.map(os.real_path(it)).join(';')
@@ -912,7 +915,7 @@ fn load_once(inputs ArxmlInputs) !(Arxml, string, ArxmlSet, bool) {
 		// broken bytes do not cost seconds and hundreds of MB per rebuild. Not for a merge by
 		// schema: a failed schema read does not say which files it read (arxmodel#12), so a
 		// repaired import would go unseen
-		if inputs.opts.schema_dir != '' {
+		if inputs.opts.schema_dir != '' || inputs.opts.schema != '' {
 			return err
 		}
 		arxml_cache_mu.lock()
@@ -991,7 +994,7 @@ pub fn parse_arxml(text string) !Arxml {
 // file must be an AUTOSAR 4.x document.
 pub fn read_arxml(srcs []arxmodel.Source, opts arxmodel.OpenOptions) !Arxml {
 	mut o := arxmodel.open_sources(srcs, opts) or {
-		return error(if opts.schema_dir != '' || opts.rules_file != '' {
+		return error(if opts.schema_dir != '' || opts.schema != '' || opts.rules_file != '' {
 			err.msg()
 		} else {
 			'not XML: ${err}'

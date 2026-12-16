@@ -490,9 +490,11 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 		}
 	}
 	rs.fill_above(mut c, f.scoped, rs.names_of())
-	// per parent path, the rules (by their first candidate) to give it: `above parent rule`
+	// per parent path, the rules (by their first candidate) to give it: `above parent rule`, once
+	// each, in the order found, and by parent
 	mut scoped := map[string]bool{}
-	mut scoped_order := []string{}
+	mut scoped_rules := []ScopedRule{}
+	mut scoped_of := map[string][]int{}
 	for pair in f.scoped {
 		ks := c.by_pair[pair]
 		first := c.list[ks[0]]
@@ -529,7 +531,8 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 			key := '${a} ${first.parent} ${pick.rule}'
 			if key !in scoped {
 				scoped[key] = true
-				scoped_order << key
+				scoped_of[first.parent] << scoped_rules.len
+				scoped_rules << ScopedRule{a, first.parent, pick.rule}
 			}
 		}
 	}
@@ -537,7 +540,7 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 	// rule and spec together; each scoped rule beside its unscoped counterpart
 	mut rules := []flatxml.Rule{}
 	mut done := map[int]bool{}
-	mut done_scoped := map[string]bool{}
+	mut done_scoped := []bool{len: scoped_rules.len}
 	for k0, x in c.list {
 		if k0 in done || c.by_pair['${x.parent} ${x.child}'][0] != k0 {
 			continue
@@ -553,15 +556,15 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 		}
 		f.emit(c, x.parent, group, opts.keyless, mut rules)
 		// the scoped rules of this parent whose rule's first pair this is
-		for key in scoped_order {
-			if key in done_scoped {
+		for sk in scoped_of[x.parent] or { []int{} } {
+			if done_scoped[sk] {
 				continue
 			}
-			a, parent, rule := key.split(' ')[0], key.split(' ')[1], key.split(' ')[2].int()
-			if parent != x.parent || !group.any(c.list[it].child in c.children_of(rule, parent)) {
+			a, parent, rule := scoped_rules[sk].above, scoped_rules[sk].parent, scoped_rules[sk].rule
+			if !group.any(c.list[it].child in c.children_of(rule, parent)) {
 				continue
 			}
-			done_scoped[key] = true
+			done_scoped[sk] = true
 			// the whole role under the path: every item kind, grouped by spec
 			mut left := c.of_rule(rule, parent)
 			for left.len > 0 {
@@ -579,9 +582,11 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 	// its other children get one too, of the kind no rule gives (each its own), for their place
 	mut named := map[string]bool{} // `parent child` a rule names
 	mut parents := []string{}
+	mut is_parent := map[string]bool{}
 	for r in rules {
 		tail := r.parent.all_after_last('/')
-		if tail !in parents {
+		if tail !in is_parent {
+			is_parent[tail] = true
 			parents << tail
 		}
 		for kid in r.children {
@@ -593,42 +598,39 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 		if parent !in order {
 			continue
 		}
-		places := order[parent].clone()
-		mut others := places.keys().filter('${parent} ${it}' !in named)
-		others.sort_with_compare(fn [places] (a &string, b &string) int {
-			return places[*a] - places[*b]
-		})
+		mut others := []Placed{}
+		for kid, p in order[parent] {
+			if '${parent} ${kid}' !in named {
+				others << Placed{kid, p}
+			}
+		}
+		others.sort_with_compare(compare_placed)
 		for kid in others {
 			f.described << 'each (for its place)'
 			rules << flatxml.Rule{
 				parent:   parent
-				children: [kid]
+				children: [kid.name]
 			}
 		}
 	}
 	// sorted by parent name, then place in its content, then as made
-	tails := rules.map(it.parent.all_after_last('/'))
-	mut place := []int{cap: rules.len}
+	mut sorted := []RuleAt{cap: rules.len}
 	for k, r in rules {
-		place << order[tails[k]][r.children[0]] or { max_int }
+		tail := r.parent.all_after_last('/')
+		sorted << RuleAt{tail, order[tail][r.children[0]] or { max_int }, k}
 	}
-	mut at := []int{len: rules.len, init: index}
-	at.sort_with_compare(fn [tails, place] (a &int, b &int) int {
-		if tails[*a] != tails[*b] {
-			return if tails[*a] < tails[*b] { -1 } else { 1 }
-		}
-		if place[*a] != place[*b] {
-			return if place[*a] < place[*b] { -1 } else { 1 }
-		}
-		return *a - *b
-	})
+	sorted.sort_with_compare(compare_rule_at)
+	at := sorted.map(it.index)
 	descs := f.described.clone()
 	f.described = at.map(descs[it])
 	// the repeated roles' rules, by their place in the sorted list
-	old_repeat := f.repeat_rules.clone()
+	mut was_repeat := []bool{len: rules.len}
+	for i in f.repeat_rules {
+		was_repeat[i] = true
+	}
 	f.repeat_rules = []
 	for k, i in at {
-		if i in old_repeat {
+		if was_repeat[i] {
 			f.repeat_rules << k
 		}
 	}
@@ -639,6 +641,13 @@ pub fn (rs &RuleSet) to_flat(opts FlatOptions) Flat {
 	return f
 }
 
+// ScopedRule is a rule given under a path: the name above the parent, the parent, and the rule.
+struct ScopedRule {
+	above  string
+	parent string
+	rule   int
+}
+
 // content_order is, per element name, the place of each child element name in the content
 // models of the types it is declared with: one order all of them keep where they can, a name one
 // type adds going before the next name that type shares with the others.
@@ -646,6 +655,7 @@ fn (rs &RuleSet) content_order() map[string]map[string]int {
 	mut out := map[string]map[string]int{}
 	for name, types in rs.types_of {
 		mut all := []string{}
+		mut placed := map[string]bool{} // the names in all, so only those are looked for in it
 		for t in types {
 			p := rs.schema.complex_types[t].particle
 			if p == xsd.no_particle {
@@ -655,18 +665,18 @@ fn (rs &RuleSet) content_order() map[string]map[string]int {
 			rs.walk(p, 1, mut occ)
 			seq := occ.map(rs.schema.names[rs.schema.elements[it.decl].name.local])
 			for k, child in seq {
-				if child in all {
+				if child in placed {
 					continue
 				}
 				mut at := all.len
 				for next in seq[k + 1..] {
-					i := all.index(next)
-					if i >= 0 {
-						at = i
+					if next in placed {
+						at = all.index(next)
 						break
 					}
 				}
 				all.insert(at, child)
+				placed[child] = true
 			}
 		}
 		mut places := map[string]int{}
@@ -690,6 +700,33 @@ fn (c &Cands) of_rule(rule int, parent string) []int {
 
 fn (c &Cands) children_of(rule int, parent string) []string {
 	return c.of_rule(rule, parent).map(c.list[it].child)
+}
+
+// Placed is a child element name and its place in its parent's content.
+struct Placed {
+	name  string
+	place int
+}
+
+fn compare_placed(a &Placed, b &Placed) int {
+	return a.place - b.place
+}
+
+// RuleAt is a rule's parent name, its child's place in that parent's content, and its index.
+struct RuleAt {
+	tail  string
+	place int
+	index int
+}
+
+fn compare_rule_at(a &RuleAt, b &RuleAt) int {
+	if a.tail != b.tail {
+		return if a.tail < b.tail { -1 } else { 1 }
+	}
+	if a.place != b.place {
+		return if a.place < b.place { -1 } else { 1 }
+	}
+	return a.index - b.index
 }
 
 // emit appends one flatxml rule for the candidates ks (one rule, one spec) under parent.
@@ -899,7 +936,15 @@ pub fn with_settings(rs flatxml.RuleSet, fold bool, ignore []string) flatxml.Rul
 pub fn check(m &Model, sc &Schemas, opts CheckOptions) !Checked {
 	flat, name := governing_flat(sc)!
 	gov := governing_use(sc)!
-	mut ty := new_typing(gov.schema)
+	return check_governed(m, sc, flat, name, new_typing(gov.schema), opts)
+}
+
+// check_governed is check by the governing schema's rules and typing as governing_flat and
+// new_typing make them, for a caller that already holds them: making the rules again costs a
+// tenth of a check on a large model.
+pub fn check_governed(m &Model, sc &Schemas, flat Flat, name string, ty0 &Typing, opts CheckOptions) !Checked {
+	gov := governing_use(sc)!
+	mut ty := unsafe { ty0 }
 	mut c := check_typed(m, flat, name, sc.policy.settings(), sc.policy, opts, ty)!
 	if !opts.skip_xml {
 		sw := time.new_stopwatch()
@@ -1026,8 +1071,13 @@ fn check_typed(m &Model, flat0 Flat, source string, st Settings, p Policy, opts 
 			message:  'holders with different rules no parent path tells apart, ${x.occurs} in the documents: ${x.rules.join('; ')}'
 		}
 	}
+	is_repeat := repeat_flags(flat.rules, flat.repeat_rules)
 	for k, pr in view.problems {
 		if flat.unkeyed_by_design && pr.kind == .missing_key {
+			continue
+		}
+		// an ordered role in several documents that give it alike is no split
+		if pr.kind == .ordered_split && settled_split(view, pr, flat.rules, is_repeat, mut ch) {
 			continue
 		}
 		// structured comments are not compared, by the policy
@@ -1064,7 +1114,8 @@ fn check_typed(m &Model, flat0 Flat, source string, st Settings, p Policy, opts 
 	if !fold {
 		findings << case_only_findings(mut view, index, flat.rules, p)
 	}
-	findings << repeated_findings(mut view, index, flat.rules, flat.repeat_rules, mut ch, p)
+	findings << repeated_findings(mut view, index, flat.rules, is_repeat, mut ch, p)
+	findings << not_in_all_findings(mut view, index, flat.rules, is_repeat, p)
 	mut times := map[string]time.Duration{}
 	times['merge'] = sw.elapsed() - paths_took
 	times['paths'] = paths_took
