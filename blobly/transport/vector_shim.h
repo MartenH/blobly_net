@@ -1018,7 +1018,8 @@ static int ct_vector_write(ct_xlport port, uint64_t mask, uint32_t id, uint8_t l
  * decodable frames sitting in the queue behind it. The loop below acts on the difference. */
 static int ct_vector_decode_v3(ct_xlport port, uint32_t *id, uint8_t *len, uint8_t *data,
                                int *ext, int *rtr, int *fd, int *brs, int *esi,
-                               int *chip_status, unsigned int ovf_mask, int *overran) {
+                               int *chip_status, unsigned int ovf_mask, int *overran,
+                               uint64_t *stamp) {
 	ct_xlevent ev;
 	unsigned int count = 1;
 	int i;
@@ -1057,6 +1058,8 @@ static int ct_vector_decode_v3(ct_xlport port, uint32_t *id, uint8_t *len, uint8
 	*fd = 0;
 	*brs = 0;
 	*esi = 0;
+	/* THE DEVICE'S RECEIVE TIME, in nanoseconds (XLevent.timeStamp), on the device's clock (#149). */
+	*stamp = ev.timeStamp;
 	return 0;
 }
 
@@ -1064,7 +1067,8 @@ static int ct_vector_decode_v3(ct_xlport port, uint32_t *id, uint8_t *len, uint8
  * bus traffic — expressed by TAG here, where the classic path reads flags. */
 static int ct_vector_decode_v4(ct_xlport port, uint32_t *id, uint8_t *len, uint8_t *data,
                                int *ext, int *rtr, int *fd, int *brs, int *esi,
-                               int *chip_status, unsigned int ovf_mask, int *overran) {
+                               int *chip_status, unsigned int ovf_mask, int *overran,
+                               uint64_t *stamp) {
 	ct_xl_can_rx_event ev;
 	int i;
 	uint8_t n;
@@ -1126,6 +1130,9 @@ static int ct_vector_decode_v4(ct_xlport port, uint32_t *id, uint8_t *len, uint8
 	if (n > CT_XL_CAN_MAX_DATA_LEN) n = CT_XL_CAN_MAX_DATA_LEN;
 	*len = n;
 	for (i = 0; i < (int)n; i++) data[i] = ev.tagData.canRxOkMsg.data[i];
+	/* THE DEVICE'S RECEIVE TIME, in nanoseconds: a V4 event carries it as timeStampSync, the
+	 * driver's synchronised form of the hardware stamp (#149). */
+	*stamp = ev.timeStampSync;
 	return 0;
 }
 
@@ -1137,8 +1144,9 @@ static int ct_vector_decode_v4(ct_xlport port, uint32_t *id, uint8_t *len, uint8
 static int ct_vector_read(ct_xlport port, HANDLE ev_handle, uint32_t *id, uint8_t *len,
                           uint8_t *data, int *ext, int *rtr, int timeout_ms, int *chip_status,
                           int port_is_fd, int *fd, int *brs, int *esi, int *errs, int *skips,
-                          unsigned int ovf_mask, int *overruns) {
+                          unsigned int ovf_mask, int *overruns, uint64_t *stamp) {
 	if (chip_status) *chip_status = -1; /* -1 = no chip-state event seen this call */
+	*stamp = 0; /* no stamp unless a message is delivered with one */
 	if (overruns) *overruns = 0;
 	int overran;
 	/* SKIPS: events this call took off the queue and dropped. A zero-timeout read answers 1 after
@@ -1177,9 +1185,9 @@ static int ct_vector_read(ct_xlport port, HANDLE ev_handle, uint32_t *id, uint8_
 		overran = 0;
 		rc = port_is_fd
 		     ? ct_vector_decode_v4(port, id, len, data, ext, rtr, fd, brs, esi, chip_status,
-		                           ovf_mask, &overran)
+		                           ovf_mask, &overran, stamp)
 		     : ct_vector_decode_v3(port, id, len, data, ext, rtr, fd, brs, esi, chip_status,
-		                           ovf_mask, &overran);
+		                           ovf_mask, &overran, stamp);
 		if (overran && overruns) (*overruns)++;
 		if (rc == 0) return 0;
 		if (rc < 0) return rc;

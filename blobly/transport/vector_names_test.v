@@ -730,3 +730,13 @@ fn test_vector_open_note_is_the_last_open_of_that_channel() {
 	vector_keep_queue_note(7, vector_rx_queue_note(7, false, 32768))
 	assert vector_open_note('vector:7') == none, 'an open that got the full queue clears it'
 }
+
+// One device, one clock: every channel of a VN1630A stamps in one domain, and another device —
+// another hwIndex of the type, or another type — in its own. The spelling is the device part of a
+// physical wire's `vector-hw:<type>:<index>:<channel>`.
+fn test_vector_clock_domain_is_the_device() {
+	assert vector_clock_domain(57, 0) == 'vector-hw:57:0'
+	assert vector_clock_domain(57, 1) != vector_clock_domain(57, 0)
+	assert vector_clock_domain(1, 0) != vector_clock_domain(57, 0)
+	assert 'vector-hw:57:0:2'.starts_with(vector_clock_domain(57, 0) + ':')
+}

@@ -261,3 +261,65 @@ fn test_the_placer_keeps_each_domain_apart_and_forgets_them_on_reset() {
 	assert p.place('a', 1 * sec, 50 * sec, false) == 50 * sec
 }
 
+
+// The codex finding on #353, as a test: a late first frame sets the estimate, a prompt one lowers
+// it, and the two frames' MAPPED times come out 5.1 ms apart though their stamps are 10 ms apart.
+// Their steady times are 10 ms apart, as the stamps are.
+fn test_a_steady_delta_is_the_raw_delta_when_the_estimate_moves() {
+	mut d := Domain{}
+	d.observe(0, 10 * sec + 5 * ms) // delivered 5 ms late
+	m1 := d.map(0) or { panic('none') }
+	s1 := d.steady(0) or { panic('none') }
+	assert s1 == m1 // the first frame: one estimate, one time
+	d.observe(10 * ms, 10 * sec + 10 * ms + 100_000) // delivered 0.1 ms late: the estimate drops
+	m2 := d.map(10 * ms) or { panic('none') }
+	s2 := d.steady(10 * ms) or { panic('none') }
+	assert m2 - m1 == 5 * ms + 100_000 // mapped at their own moments: not the cadence
+	assert s2 - s1 == 10 * ms
+}
+
+// After a silence longer than the window the estimate can move UP (the first frame back sets it
+// alone); a steady time still follows the stamps across it.
+fn test_a_steady_time_does_not_move_when_the_window_slides() {
+	mut d := Domain{}
+	d.observe(0, 10 * sec + 100_000)
+	d.observe(1 * sec, 11 * sec + 100_000)
+	s1 := d.steady(1 * sec) or { panic('none') }
+	d.observe(60 * sec, 70 * sec + 3 * ms) // back after 59 s, 3 ms late
+	m := d.map(60 * sec) or { panic('none') }
+	s2 := d.steady(60 * sec) or { panic('none') }
+	assert m == 70 * sec + 3 * ms
+	assert s2 - s1 == 59 * sec
+}
+
+fn test_nothing_is_steady_before_the_first_frame() {
+	d := Domain{}
+	if _ := d.steady(1) {
+		assert false
+	}
+	p := Placer{}
+	if _ := p.steady('pcan:1', 1) {
+		assert false
+	}
+}
+
+fn test_the_placer_gives_a_steady_time_for_each_kind_of_frame() {
+	mut p := Placer{}
+	// no stamp, or one on the host clock: the steady time is the placement
+	a, b := p.place_steady('', 0, 5 * sec, false)
+	assert a == 5 * sec && b == 5 * sec
+	c, e := p.place_steady('kernel', 4 * sec, 4 * sec + 3 * ms, true)
+	assert c == 4 * sec && e == 4 * sec
+	// a foreign clock: mapped by the moving estimate, steady by the first frame
+	t1, s1 := p.place_steady('vector-hw:57:0', 1 * sec, 3 * sec + 2 * ms, false)
+	assert t1 == s1
+	t2, s2 := p.place_steady('vector-hw:57:0', 1100 * ms, 3100 * ms + 500_000, false)
+	assert t2 == 3100 * ms + 500_000
+	assert s2 - s1 == 100 * ms
+	// asked again without observing, as for a frame placed at ingress
+	assert (p.steady('vector-hw:57:0', 1100 * ms) or { 0 }) == s2
+	p.reset()
+	if _ := p.steady('vector-hw:57:0', 1100 * ms) {
+		assert false
+	}
+}

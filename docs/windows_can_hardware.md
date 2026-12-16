@@ -35,7 +35,7 @@ rather than work not done — stated, with the reason.
 That distinction is the whole point, and the table is unreadable without it. An ❌ of the second
 kind is a decision somebody made and can defend; an ❌ of the first is a job nobody has done yet,
 and it blocks. **Every ❌ in the table today is the first kind**, which is why the list under it
-says none of the four is finished — `Hardware timestamps` is unbuilt on all of them. "Leave it as
+says none of the four is finished — `Hardware timestamps` is unbuilt on three of them. "Leave it as
 done" is then a fact somebody can check rather than a feeling.
 
 | | PCAN | Kvaser | Vector | CANsub |
@@ -49,7 +49,7 @@ done" is then a fact somebody can check rather than a feeling.
 | Idle wire (transmit taps only) costs the driver almost nothing | ✅ #224 (measured: ~520 reads in a handle's first, attentive second, then 5 reads/5 s — one zero-timeout drain a second; ~520/s once a handle receives) | ✅ own handles, no hub | ✅ own ports | n/a — its reader is a channel wait, not a driver call |
 | Discover | ✅ | ✅ | ✅ + assignment | ✅ mDNS (#235; bench-verified from Linux/WSL, the Windows half type-checked only) |
 | Honours project timing / sample point | refuses a point it cannot place (fixed BTR classic, 80% FD); `timing{}` not read | ❌ ignored | ✅ `sample_point` / `data_sample_point` on FD; classic through `xlCanSetChannelParams`, not yet bench-verified (the check is under *Interface strings*); `timing{}` not read | refuses non-default |
-| Hardware timestamps | ❌ | ❌ | ❌ | ❌ |
+| Hardware timestamps | ❌ | ❌ | ✅ #149: the device's receive time (`timeStamp`, `timeStampSync` on FD), one domain per device (`vector-hw:<type>:<index>`); measured on a VN1630A, a second port's stamps identical to the first's to the nanosecond | ❌ |
 | Bench record below | ✅ | ✅ | ✅ | ✅ |
 | A monitor reads its own health | ✅ | ✅ | ✅ | ✅ from the receive counter (#241): the firmware starts every channel at **TEC 129 / error-passive** with nothing on the wire — measured alone and even opened listen-only — and a node that never transmits cannot lower that counter, so `state` alone painted a healthy monitor errP for the life of the run |
 | Own sends do not come back as RX | ✅ one handle per channel | ✅ claimed by `wiretap` (#255): canlib delivers one handle's writes to every other handle on the channel, and the app opens several per wire — each cyclic frame showed twice, TX then RX 0.5 ms later, until `echoes_own_sends` named Kvaser. The echo is left ON at the driver: it is also how another process's frames on this channel, and canlib's virtual channels, reach us | ✅ the shim drops the transmitting port's confirmation; the other ports' copies are claimed by `wiretap` | ✅ the echo says it is one, and is claimed |
@@ -61,9 +61,9 @@ done" is then a fact somebody can check rather than a feeling.
 1. **Kvaser project timing.** `sample_point` and `timing{}` are ignored *silently*, which is the
    failure mode this repo refuses elsewhere. Honour it or refuse it as CANsub does.
 2. **Hardware timestamps** (#149, step 3) — `transport.CanFrame` carries one (`hw_ns` /
-   `hw_domain`) and SocketCAN fills it, but no vendor backend does yet. PCAN passes `NULL` where a
-   `TPCANTimestamp*` goes, Vector reads a `chip` time it discards, CANsub decodes a synchronised
-   device stamp and drops it.
+   `hw_domain`); SocketCAN and Vector fill it. PCAN passes `NULL` where a `TPCANTimestamp*`
+   goes, Kvaser's `canReadWait` time is not read, CANsub decodes a synchronised device stamp and
+   drops it.
 
 *Listen-only at the transceiver used to head this list and was closed by #219.* The one row where
 the four still differ is whether the mode follows a **mid-run** toggle: PCAN and Kvaser

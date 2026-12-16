@@ -605,7 +605,7 @@ fn (mut g GAgg) take(r &TraceRow, mut chg tracecolor.Changes, meta []HeldMeta, h
 	g.cyc = if r.held > 0 && whole {
 		meta[r.held - 1].cyc
 	} else {
-		cyclerule.step(g.cyc, r.t_ms, new_run)
+		cyclerule.step(g.cyc, r.t_ms + r.stamp_d, new_run)
 	}
 	if r.held > 0 && whole {
 		chg = hchg[r.held - 1]

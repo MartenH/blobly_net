@@ -933,3 +933,12 @@ const vector_can_queue_overflow = u32(0x100)
 pub fn vector_overrun_mask(fd bool) u32 {
 	return if fd { vector_can_queue_overflow } else { vector_event_flag_overrun }
 }
+
+// vector_clock_domain is the clock domain (CanFrame.hw_domain, #149) of the receive stamps of every
+// channel of one Vector device: the device is (hwType, hwIndex), whose channels stamp with the
+// device's clock, so a delta between two of them — a gateway's latency across CH1 and CH3 — is a
+// raw-stamp delta. Measured for two ports of one channel (identical stamps); across two channels it
+// is assumed. Spelled like the device part of transport.physical_wire_key's `vector-hw:` triple.
+pub fn vector_clock_domain(hw_type int, hw_index int) string {
+	return 'vector-hw:${hw_type}:${hw_index}'
+}

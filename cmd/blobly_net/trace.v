@@ -16,7 +16,13 @@ import tracecolor
 
 struct TraceRow {
 	t_ms f64
-	ch   string
+	// How far the frame's STEADY time lies from t_ms (transport.RxTimes): 0 for a frame with no
+	// receive stamp or one on the host clock, and for every row written at emit. Within one foreign
+	// clock domain, t_ms + stamp_d differ by exactly the raw stamps' difference, where t_ms moves
+	// with the domain's estimate — so the `cycle (ms)` column is measured on it and the row is
+	// placed by t_ms (#149).
+	stamp_d f64
+	ch      string
 	// TX | TX-S | REP | RX. The old `dir` answered "did I press send", never "whose frame is
 	// this" — and our own sends come back to the monitor, so they landed in the same RX pile as
 	// the device under test's. TX-S is still a TX: the simulation is us. REP is the one that is

@@ -3,6 +3,7 @@ module cyclerule
 struct Row {
 	seq      u64
 	t_ms     f64
+	stamp_d  f64
 	run      u64
 	imported bool
 	data     int
@@ -200,4 +201,32 @@ fn test_a_late_refusal_that_uncovers_a_gap_restarts_after_it() {
 	}
 	h.mark(1, true)
 	assert cycle_ms(h.cyc)? == 100.0
+}
+
+fn srow(seq u64, t f64, d f64) Row {
+	return Row{
+		seq:     seq
+		t_ms:    t
+		stamp_d: d
+		data:    int(seq)
+	}
+}
+
+// A row is placed by t_ms and its cadence is measured on t_ms + stamp_d (#149): placements a
+// moving estimate put 96 and 97 ms apart are frames 100 ms apart on the wire, and the cycle says so
+// — retired, and measured again once a late refusal takes a frame out.
+fn test_the_cycle_is_measured_on_the_steady_time() {
+	mut h := Held[Row]{}
+	h.retire(srow(0, 0, 0))
+	h.retire(srow(1, 100, 0))
+	h.retire(srow(2, 200, 0))
+	h.retire(srow(3, 296, 4))
+	assert cycle_ms(h.cyc) or { 0 } == 100
+	mut g := Held[Row]{}
+	g.retire(srow(0, 0, 0))
+	g.retire(srow(1, 97, 3))
+	g.retire(srow(2, 200, 0))
+	g.retire(srow(3, 300, 0))
+	g.mark(3, true) or { panic('not held') }
+	assert cycle_ms(g.cyc) or { 0 } == 100
 }

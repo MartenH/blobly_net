@@ -424,7 +424,7 @@ fn (mut app App) load_recording(path string) {
 			})
 		}
 		// Counted over the whole file like the frames' groups are; a row only in the window.
-		app.j1939_push_tp_locked(tp_done, e.iface, gate, rk, t_row, org_rep, true, visible, true,
+		app.j1939_push_tp_locked(tp_done, e.iface, gate, rk, t_row, 0, org_rep, true, visible, true,
 			u64(i))
 	}
 	// And once more at the file's end: a transfer still open then waited at least as long as

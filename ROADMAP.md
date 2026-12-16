@@ -288,9 +288,9 @@ a wire-visible feature, the matching host support usually lands here in the same
   the Discover dialog and reaches its `vcan`s, and a bridge on the LAN dials in to a listener
   set by `BLOBLY_BRIDGE_LISTEN` ([docs/wsl_bridge.md](docs/wsl_bridge.md); the wire format is
   public, [docs/bridge_protocol.md](docs/bridge_protocol.md))
-- ✅ **Receive timestamps** (#149 steps 1, 2 and 4) — a frame carries its receive time and the
-  clock that read it (`blobly/timebase`), and the trace places each row by it; the vendor
-  backends' stamps (step 3) are what is left
+- ✅ **Receive timestamps** (#149 steps 1, 2 and 4, and Vector of step 3) — a frame carries its
+  receive time and the clock that read it (`blobly/timebase`), the trace places each row by it
+  and measures a cycle on the raw stamps; PCAN's, Kvaser's and CANsub's stamps are what is left
 - ✅ **Releases** — `v0.1.0` cut 2026-08-21; `release.yml` proves tag = `v.mod` and the tagged
   commit is on `main`, `windows.yml` publishes only behind that guard. **No vendor CAN library
   ships, ever** — `vxlapi64.dll`, `PCANBasic.dll`, `canlib32.dll` are the user's to install
