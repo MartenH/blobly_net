@@ -16,7 +16,7 @@ tree() {
 	mkdir -p "$t/cmd/blobly_net" "$t/cmd/libblobly" "$t/cmd/restbus" "$t/cmd/flash" \
 		"$t/docs" "$t/.github/workflows"
 	printf 'cp build/blobly_net dist/\ncp build/libblobly.so dist/\n' > "$t/.github/workflows/release.yml"
-	printf 'cp build/blobly_net.exe dist/\ncp build/blobly.dll dist/\n' > "$t/.github/workflows/windows.yml"
+	printf 'cp build/blobly_net.exe dist/\ncp libblobly/wheel-native/*.dll dist/\n' > "$t/.github/workflows/windows.yml"
 	cat > "$t/docs/building.md" <<-EOF
 	# Building
 
