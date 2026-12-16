@@ -748,6 +748,41 @@ fn test_only_row_named_takes_both_halves_of_the_identity() {
 	}
 }
 
+// Asking for the one row keeps nothing once it answers: the GUI asks at every channel edit and bus
+// chip, and V keeps what a closure passed to another function captures for as long as the process
+// runs.
+fn test_only_row_keeps_nothing_once_answered() {
+	$if !gcboehm ? {
+		println('only_row retention: skipped, no Boehm heap in this build')
+		return
+	}
+	chs := [
+		Channel{
+			name:  'A'
+			iface: 'inproc:X'
+		},
+		Channel{
+			name:  'B'
+			iface: 'inproc:Y'
+		},
+	]
+	for _ in 0 .. 100 {
+		assert only_row_on_iface(chs, 'inproc:Y') or { -1 } == 1
+		assert only_row_named(chs, 'A', 'inproc:X') or { -1 } == 0
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	// a row by its interface, then by its name and interface
+	for _ in 0 .. 10000 {
+		_ = only_row_on_iface(chs, 'inproc:Y') or { -1 }
+		_ = only_row_named(chs, 'A', 'inproc:X') or { -1 }
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20000 one-row lookups: the heap in use grew ${grown / 1024} KiB')
+	assert grown < 64 * 1024, '20000 one-row lookups kept ${grown / 1024} KiB'
+}
+
 // A file that states NO version predates v4 — the first version that changes what an existing key
 // MEANS — so it cannot have been written under v4 semantics and must be migrated. Project.version
 // cannot answer this: parse defaults an absent key to the newest schema.

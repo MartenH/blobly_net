@@ -4,7 +4,6 @@ module main
 
 import blobly.cyclic
 import blobly.headless
-import blobly.transport
 
 struct CyclicHandle {
 	run u64 // the run it was started in
@@ -52,15 +51,10 @@ fn cyclic_start(row i32, spec cyclic.Spec, want u64) i32 {
 		return fail(bb_err, '${ch.name} is a ${ch.kind().name()} row, which carries no CAN frames')
 	}
 	spec.check() or { return fail(bb_err, '${ch.name}: ${err.msg()}') }
-	iface := ch.iface_with_bitrate()
-	name := ch.name
-	// sent as the row, in the row's format (#384)
+	// sent as the row, in the row's format (#384), by the run's wire to it
 	s := r.start_cyclic(cyclic.Target{
-		iface: iface
-		row:   name
-		open:  fn [iface, name] () !transport.Bus {
-			return transport.row_framed(transport.open_sending(iface)!, iface, name)
-		}
+		iface: ch.iface_with_bitrate()
+		row:   ch.name
 	}, spec) or {
 		// a stopped run is the state's; a wire that cannot be opened, the row's refusal
 		code := if err is headless.RunStopped { bb_err_state } else { bb_err }

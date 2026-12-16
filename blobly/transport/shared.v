@@ -74,15 +74,15 @@ struct SharedIngress {
 // filtering has happened.
 interface SharedDriver {
 mut:
-	// send attempts `frame`. `commit` is the hub's: the driver calls it ONCE, at the moment it
-	// is committed to writing — its own checks passed, its write lock held, nothing left to
-	// decide — and the hub publishes the send's acknowledgement token in it. Before commit a
-	// driver returns not_written() and no token ever exists; after it, an error is a FAILED
-	// write and the token stays matchable for the hub's grace, because the frame may have
-	// reached the wire. Decided this way, atomically with the write, after three rounds on
+	// send attempts `frame`. `commit` is the hub's: the driver calls commit.publish() ONCE, at
+	// the moment it is committed to writing — its own checks passed, its write lock held,
+	// nothing left to decide — and the hub publishes the send's acknowledgement token in it.
+	// Before commit a driver returns not_written() and no token ever exists; after it, an error
+	// is a FAILED write and the token stays matchable for the hub's grace, because the frame may
+	// have reached the wire. Decided this way, atomically with the write, after three rounds on
 	// #251 showed that a refusal checked before the token is stale and one checked after it
 	// is too late (codex rounds 15–17).
-	send(frame CanFrame, commit fn ()) !
+	send(frame CanFrame, mut commit SharedCommit) !
 	recv_shared(timeout_ms int) !SharedIngress
 	close()
 	health() BusHealth
@@ -98,9 +98,9 @@ mut:
 	bus Bus
 }
 
-fn (mut d SharedBusDriver) send(frame CanFrame, commit fn ()) ! {
+fn (mut d SharedBusDriver) send(frame CanFrame, mut commit SharedCommit) ! {
 	// A plain Bus decides nothing before it writes: committed at once.
-	commit()
+	commit.publish()
 	d.bus.send(frame)!
 }
 
@@ -156,6 +156,33 @@ struct SharedPendingSend {
 	failed bool
 }
 
+// SharedCommit is one send's publication, which its driver makes at the moment it is committed
+// to writing (SharedDriver.send): the send's pending entry, empty where the driver reports no
+// acknowledgements, and the entry of the wire it goes on.
+struct SharedCommit {
+mut:
+	e     &SharedEntry = unsafe { nil }
+	entry SharedPendingSend
+}
+
+// publish puts the send's pending entry where an acknowledgement can match it. Expiry and the
+// capacity eviction happen here, with the publication, so only an attempted write consumes a
+// slot: a send refused before its write costs none and evicts nothing.
+fn (mut c SharedCommit) publish() {
+	if c.entry.token == 0 {
+		return
+	}
+	mut e := c.e
+	e.mu.lock()
+	e.expire_pending(time.ticks())
+	if e.pending.len >= shared_pending_capacity {
+		e.retire_pending(e.pending[0])
+		e.pending.delete(0)
+	}
+	e.pending << c.entry
+	e.mu.unlock()
+}
+
 enum SharedEntryState {
 	// opening is the reservation: the entry is in the registry, its factory is running OUTSIDE
 	// the registry lock, and it has no driver yet. Nothing joins it, nothing reads it (see
@@ -172,7 +199,7 @@ enum SharedEntryState {
 // does, it answers as a closed bus rather than dereferencing nothing (#147's hazard, made loud).
 struct SharedNoDriver {}
 
-fn (mut d SharedNoDriver) send(_ CanFrame, _ fn ()) ! {
+fn (mut d SharedNoDriver) send(_ CanFrame, mut _ SharedCommit) ! {
 	return not_written('${bus_not_open} yet')
 }
 
@@ -454,13 +481,23 @@ fn (mut e SharedEntry) book_own_gap_locked(mut h SharedHandle) {
 // @[markused]: called from open_windows.v, so unused in a Linux build
 @[markused]
 fn shared_open(key string, spec string, make fn (string) !Bus) !Bus {
-	factory := fn [make] (s string) !SharedDriver {
-		bus := make(s)!
+	return shared_open_with(key, spec, SharedMaker{ bus: make })
+}
+
+// SharedMaker is how a wire's first open makes its driver: a raw Bus adapted to SharedDriver, or
+// a SharedDriver of its own.
+struct SharedMaker {
+	bus    fn (string) !Bus          = unsafe { nil }
+	events fn (string) !SharedDriver = unsafe { nil }
+}
+
+fn (m SharedMaker) make(spec string) !SharedDriver {
+	if !isnil(m.bus) {
 		return &SharedBusDriver{
-			bus: bus
+			bus: m.bus(spec)!
 		}
 	}
-	return shared_open_events(key, spec, factory)
+	return m.events(spec)!
 }
 
 // shared_open_events is the CANsub seam: its raw driver retains tx_ack until the hub has mapped it
@@ -492,6 +529,10 @@ fn shared_open(key string, spec string, make fn (string) !Bus) !Bus {
 // the reader is spawned only after the driver is in place, and until then the driver is a
 // SharedNoDriver that refuses everything.
 fn shared_open_events(key string, spec string, make fn (string) !SharedDriver) !Bus {
+	return shared_open_with(key, spec, SharedMaker{ events: make })
+}
+
+fn shared_open_with(key string, spec string, maker SharedMaker) !Bus {
 	// The attempt this caller has been waiting on, if any.
 	mut waited := ?&SharedEntry(none)
 	for {
@@ -582,7 +623,7 @@ fn shared_open_events(key string, spec string, make fn (string) !SharedDriver) !
 			return error('${spec}: this wire is already open as `${conflict}` — one destination cannot be opened twice with different settings')
 		}
 		if mut e := start {
-			mut driver := make(spec) or {
+			mut driver := maker.make(spec) or {
 				e.fail_open(err.msg())
 				return err
 			}
@@ -1284,24 +1325,11 @@ fn (mut h SharedHandle) send(frame CanFrame) ! {
 	}
 	e.mu.unlock()
 	// THE TOKEN IS ALLOCATED HERE AND PUBLISHED BY THE DRIVER — see SharedDriver.send. Until
-	// commit runs, nothing can match it; a driver that refuses before commit leaves no entry
-	// to cancel, and one that fails after it leaves a matchable entry for the grace.
-	commit := fn [mut e, entry, token] () {
-		if token == 0 {
-			return
-		}
-		e.mu.lock()
-		// Expiry and the capacity eviction happen HERE, with the publication: done at
-		// allocation they cost a slot for a send that was then refused and never published,
-		// and the evicted entry's acknowledgement was counted unmatched (codex round 18 on
-		// #251). Only an attempted write consumes a slot.
-		e.expire_pending(time.ticks())
-		if e.pending.len >= shared_pending_capacity {
-			e.retire_pending(e.pending[0])
-			e.pending.delete(0)
-		}
-		e.pending << entry
-		e.mu.unlock()
+	// commit.publish() runs, nothing can match it; a driver that refuses before it leaves no
+	// entry to cancel, and one that fails after it leaves a matchable entry for the grace.
+	mut commit := SharedCommit{
+		e:     e
+		entry: entry
 	}
 	if !running {
 		if terminal != '' {
@@ -1316,7 +1344,7 @@ fn (mut h SharedHandle) send(frame CanFrame) ! {
 	// "vanishes from trace and recording" outcome read_loop's in-flight rule exists to prevent,
 	// four CI runs out of four (#227). Whichever thread reaches the hub first, the frame the
 	// device acknowledged now exists; the sender is still told its write failed.
-	e.driver.send(frame, commit) or {
+	e.driver.send(frame, mut commit) or {
 		if err is NotWritten {
 			// Refused before commit: no entry was ever published. (cancel_pending is the belt
 			// for a driver that called commit and then returned NotWritten anyway.)

@@ -112,24 +112,32 @@ pub fn bind_candidate(wire string, configured bool) bool {
 	return wire != '' && (configured || wire.starts_with(rec_prefix))
 }
 
+// Binding is what `bind` asks of the caller: row k of the rows, oldest first; whether a wire is
+// a configured one; whether a wire's databases define the identity's message.
+pub interface Binding {
+	row(k int) Row
+	configured(wire string) bool
+	defines(wire string) bool
+}
+
 // bind is the wire an UNBOUND identity takes: the wire of the OLDEST of `n` rows it would cover
 // there, among `bind_candidate` wires whose databases define its message (`defines`). The
 // oldest, so the answer does not move as traffic arrives; a defining wire, so a message picked
 // from a database is not bound to a wire that carries the same number under no definition of
 // it. '' when no row qualifies yet. A bound identity keeps its wire.
-pub fn (i Ident) bind(n int, at fn (int) Row, configured fn (string) bool, defines fn (string) bool) string {
+pub fn (i Ident) bind(n int, b Binding) string {
 	if i.wire != '' {
 		return i.wire
 	}
 	mut asked := map[string]bool{}
 	for k in 0 .. n {
-		r := at(k)
+		r := b.row(k)
 		if r.not_can || r.wire == '' || r.id != i.id || r.ext != i.ext || r.tp != i.tp
 			|| r.da != i.da {
 			continue
 		}
 		if r.wire !in asked {
-			asked[r.wire] = bind_candidate(r.wire, configured(r.wire)) && defines(r.wire)
+			asked[r.wire] = bind_candidate(r.wire, b.configured(r.wire)) && b.defines(r.wire)
 		}
 		if asked[r.wire] {
 			return r.wire

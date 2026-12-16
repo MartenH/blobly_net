@@ -1031,7 +1031,7 @@ fn (b &BridgeBus) failure() ?string {
 }
 
 // send puts a frame on the bridge's channel and waits for the bridge to say it went out.
-fn (mut b BridgeBus) send(frame CanFrame, commit fn ()) ! {
+fn (mut b BridgeBus) send(frame CanFrame, mut commit SharedCommit) ! {
 	// REFUSED, not clamped: the interface on the bridge's side clamps what SocketCAN clamps, and
 	// this side's record of the frame would then not be what went out.
 	if why := frame_shape_error(frame) {
@@ -1044,7 +1044,7 @@ fn (mut b BridgeBus) send(frame CanFrame, commit fn ()) ! {
 		b.sess.wmu.unlock()
 		return not_written(e)
 	}
-	commit()
+	commit.publish()
 	b.sess.write_locked(rec) or {
 		b.sess.wmu.unlock()
 		return error('${b.iface}: ${err}')

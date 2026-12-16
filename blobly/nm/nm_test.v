@@ -410,3 +410,28 @@ fn test_a_script_states_a_range_as_a_row_nm_is_read() {
 		}
 	}
 }
+
+// keepers keeps nothing once it returns: Lua's and Python's NM waits take a view after every read,
+// and V keeps what a closure passed to another function captures for as long as the process runs
+fn test_keepers_keep_nothing_once_returned() {
+	$if !gcboehm ? {
+		println('keepers retention: skipped, no Boehm heap in this build')
+		return
+	}
+	mut t := new_tracker(cfg_declaring())
+	t.note(0x522, false, frame(0x22, 0), 0)
+	t.note(0x513, false, frame(0x13, 0), 10)
+	t.note(0x511, false, frame(0x11, 0), 20)
+	for _ in 0 .. 100 {
+		assert t.keepers(30).len == 3
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 20000 {
+		_ = t.keepers(30)
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20000 keepers: the heap in use grew ${grown / 1024} KiB')
+	assert grown < 256 * 1024, '20000 keepers kept ${grown / 1024} KiB'
+}

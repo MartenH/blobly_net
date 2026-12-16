@@ -59,3 +59,66 @@ fn test_merge_dbs_is_the_merge_of_loaded_databases() {
 	assert db.nodes == ['N1', 'N2', 'N3']
 	assert merge_dbs([]).messages.len == 0
 }
+
+// Shelf is a DatabaseSource over databases kept by reference name, noting what it is asked.
+struct Shelf {
+	dbs map[string]Loaded
+mut:
+	asked []string
+}
+
+fn (mut s Shelf) open(ref string) !Loaded {
+	s.asked << ref
+	return s.dbs[ref] or { return error('no such file') }
+}
+
+fn shelved(name string, id u32, node string, note string) Loaded {
+	return Loaded{
+		db:    Database{
+			messages: [Message{
+				id:   id
+				name: name
+			}]
+			nodes:    [node]
+		}
+		notes: [note]
+	}
+}
+
+fn shelf() Shelf {
+	return Shelf{
+		dbs: {
+			'a': shelved('A', 0x100, 'N1', 'read a')
+			'b': shelved('B', 0x100, 'N1', 'read b')
+			'c': shelved('C', 0x200, 'N2', 'read c')
+		}
+	}
+}
+
+// A merge asks its source for every reference in order: each one's notes, why one did not open, the
+// first definition of an id kept and each node once, and the databases as they were opened.
+fn test_a_merge_opens_every_reference_through_its_source() {
+	mut s := shelf()
+	db, sources, notes := merge_through(['a', 'gone', 'b', 'c'], mut s)
+	assert s.asked == ['a', 'gone', 'b', 'c']
+	assert notes == ['read a', 'cannot load gone: no such file', 'read b', 'read c']
+	assert db.messages.map(it.name) == ['A', 'C']
+	assert db.nodes == ['N1', 'N2']
+	assert sources.map(it.messages[0].name) == ['A', 'B', 'C']
+}
+
+// The same merge through an opener function answers the same.
+fn test_a_merge_through_an_opener_answers_as_through_a_source() {
+	mut s := shelf()
+	held := s.dbs.clone()
+	open := fn [held] (ref string) !Loaded {
+		return held[ref] or { return error('no such file') }
+	}
+	refs := ['a', 'gone', 'b', 'c']
+	db, sources, notes := merge_with_sources(refs, open)
+	want_db, want_sources, want_notes := merge_through(refs, mut s)
+	assert notes == want_notes
+	assert db.messages.map(it.name) == want_db.messages.map(it.name)
+	assert db.nodes == want_db.nodes
+	assert sources.map(it.messages[0].name) == want_sources.map(it.messages[0].name)
+}

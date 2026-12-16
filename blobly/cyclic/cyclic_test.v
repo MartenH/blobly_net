@@ -473,3 +473,59 @@ fn test_a_message_sender_fills_the_uncovered_bits() {
 	assert encoded(spec)!.data == [u8(0xF5), 0xFF, 0xFF]
 	assert encoded(Spec{ ...spec, message: db.messages[0] })!.data == [u8(5), 0, 0]
 }
+
+// a sender started on a bus of its own lets the bus go once stopped: V keeps what a closure passed
+// to another function captures for as long as the process runs, so its wire's loop is handed the
+// bus by the spawn alone (Wire.run_on), through no opener
+fn test_a_stopped_sender_lets_its_own_bus_go() {
+	$if !gcboehm ? {
+		println('own bus retention: skipped, no Boehm heap in this build')
+		return
+	}
+	mut other := transport.open('inproc:CYC_GONE')!
+	defer {
+		other.close()
+	}
+	// a bus with 1000 frames queued that nobody reads, sent on once
+	mut one := fn [mut other] () {
+		bus := transport.open('inproc:CYC_GONE') or { panic(err) }
+		for i in 0 .. 1000 {
+			other.send(transport.CanFrame{ id: u32(i), data: [u8(i), 1, 2, 3, 4, 5, 6, 7] }) or {
+				panic(err)
+			}
+		}
+		mut s := start(bus, Spec{
+			id:        0x7FF
+			data:      [u8(1)]
+			period_ms: 1000
+		}, Life{}) or { panic(err) }
+		assert s.stop()
+	}
+	for _ in 0 .. 10 {
+		one()
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 100 {
+		one()
+	}
+	time.sleep(20 * time.millisecond) // the last loops' threads out
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('100 senders on their own buses stopped: the heap in use grew ${grown / 1024} KiB')
+	assert grown < 2 * 1024 * 1024, '100 stopped senders kept ${grown / 1024} KiB'
+}
+
+fn test_a_free_target_with_no_opener_is_refused() {
+	mut host := Free{}
+	host.start_cyclic(Target{
+		iface: 'inproc:CYC_NOOPEN'
+	}, Spec{
+		id:        0x10
+		period_ms: 1000
+	}) or {
+		assert err.msg() == 'inproc:CYC_NOOPEN: no opener for a bus of its own'
+		return
+	}
+	assert false, 'a target with no opener was started'
+}

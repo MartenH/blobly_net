@@ -229,3 +229,32 @@ fn test_the_routine_helper_runs_the_bootloaders_erase_and_check() {
 	rep := sim.stop()
 	assert rep.erases == 1 && rep.checks == 1 && !rep.verified
 }
+
+// a stopped simulated bootloader is let go with the image it was sent: V keeps what a closure
+// captures for as long as the process runs, so its channel's stop captures a cell of its own
+fn test_a_stopped_boot_sim_is_let_go() {
+	$if !gcboehm ? {
+		println('boot sim retention: skipped, no Boehm heap in this build')
+		return
+	}
+	// a bootloader sent a 512 KB image, stopped (its report holds a copy)
+	one := fn () {
+		mut sim := start_boot_sim(isotp.open_software('inproc:BOOTSIM_GONE', boot_tx, tester_tx,
+			false) or { panic(err) })
+		sim.got = []u8{len: 512 * 1024, init: u8(index)}
+		assert sim.stop().image.len == 512 * 1024
+	}
+	for _ in 0 .. 2 {
+		one()
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 20 {
+		one()
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20 bootloaders stopped: the heap in use grew ${grown / 1024} KiB')
+	// 20 kept would be their 20 MiB of images; the bound holds none of them
+	assert grown < 4 * 1024 * 1024, '20 stopped bootloaders kept ${grown / 1024} KiB'
+}

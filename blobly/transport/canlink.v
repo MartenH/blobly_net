@@ -141,16 +141,59 @@ fn apply_controller_mode(iface string, host_if string, bridge string, mode Contr
 	if v == .unread || mode == .no_controller {
 		return
 	}
-	st := verdict_status(v)
-	apply_silence_probe(iface, want, fn [st] (_ bool) int {
-		return st
-	}, fn [host_if, bridge] (_ bool, s int) SilenceReason {
-		return controller_reason(host_if, bridge, s)
-	}) or {
+	set := match v {
+		.still_acks { controller_still_acks }
+		.cannot_send { controller_cannot_send }
+		else { controller_agrees }
+	}
+	apply_silence_probe(iface, want, set, controller_explain(host_if, bridge)) or {
 		if v == .cannot_send {
 			return not_written(err.msg())
 		}
 	}
+}
+
+// The setters apply_controller_mode hands apply_silence, one per verdict that reaches it: each
+// answers its verdict's status and changes nothing.
+fn controller_agrees(_ bool) int {
+	return verdict_status(.agrees)
+}
+
+fn controller_still_acks(_ bool) int {
+	return verdict_status(.still_acks)
+}
+
+fn controller_cannot_send(_ bool) int {
+	return verdict_status(.cannot_send)
+}
+
+// ControllerReasons holds the `explain` apply_controller_mode hands apply_silence, one per bridge
+// and interface for the life of the process: V keeps every closure handed to a function, with
+// what it captures, and a controller that disagrees with its mark is read again once a second.
+struct ControllerReasons {
+mut:
+	mu sync.Mutex
+	by map[string]map[string]fn (bool, int) SilenceReason
+}
+
+__global controller_reasons = &ControllerReasons{}
+
+// controller_explain is controller_reason for interface `host_if` behind `bridge` ('' for this
+// host), as apply_silence's `explain`.
+fn controller_explain(host_if string, bridge string) fn (bool, int) SilenceReason {
+	controller_reasons.mu.lock()
+	defer {
+		controller_reasons.mu.unlock()
+	}
+	if bridge !in controller_reasons.by {
+		controller_reasons.by[bridge] = map[string]fn (bool, int) SilenceReason{}
+	}
+	if host_if !in controller_reasons.by[bridge] {
+		controller_reasons.by[bridge][host_if] = fn [host_if, bridge] (_ bool, s int) SilenceReason {
+			return controller_reason(host_if, bridge, s)
+		}
+	}
+	return controller_reasons.by[bridge][host_if]
 }
 
 // controller_reread_ns is how often a handle reads its controller again while the reading still

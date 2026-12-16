@@ -48,7 +48,7 @@ fn test_a_simulation_pass_allocates_its_payload_per_frame() {
 	mut e := Engine{
 		ecus: [ecu_from_dbc(db, 'A')]
 	}
-	send := sends_on(mut bus)
+	send, _ := sends_on(mut bus)
 	for t in 0 .. 200 {
 		apply_injected(iface, mut e)
 		transmit(mut e, send, f64(t), iface, 0, 'ROW')

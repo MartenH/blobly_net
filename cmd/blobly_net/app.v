@@ -568,6 +568,7 @@ mut:
 
 	// Script (Lua on a worker thread)
 	script_path_buf []u8
+	script_hooks    ScriptHooks // what a script reaches the app through, made once (main)
 	senders         []SenderRT      // flattened project senders (Generators)
 	gen_bufs        []GenBuf        // per-sender editable fields (parallel to senders)
 	dirty           bool            // project (config or generators) changed since load/save (● modified)
@@ -1384,6 +1385,17 @@ fn (mut app App) reset_gen_state() {
 	app.mu.unlock()
 }
 
+// LoadedDbs is the databases a rebuild loaded, by canonical reference (project.DatabaseLookup).
+struct LoadedDbs {
+	refs []string
+	dbs  []candb.Database
+}
+
+fn (mut l LoadedDbs) database_at(ref string) ?candb.Database {
+	i := l.refs.index(candb.canonical_database_ref(ref))
+	return if i >= 0 && i < l.dbs.len { l.dbs[i] } else { none }
+}
+
 fn (mut app App) rebuild_from_proj() {
 	app.diag_sys_key = '' // which system.toml applies follows the project's databases
 	// THE PRECONDITION ABOVE IS NOW TRUE, AND SAYS SO IF IT IS NOT. Every caller here has always
@@ -1757,13 +1769,12 @@ fn (mut app App) rebuild_from_proj() {
 	// canonical reference — each carries its cluster's bus facts), which is what this run uses:
 	// no file I/O, and no later parse of the same path (an import dialog, a script) can stand in.
 	// For every row, enabled or not: a tick while stopped causes no rebuild, so Start filters.
-	loaded_paths := app.dbs_paths.clone()
-	loaded := app.dbs.clone()
-	app.arxml_rates_said = project.arxml_rate_findings(app.runtime_rows(), os.dir(app.proj_path),
-		fn [loaded_paths, loaded] (ref string) ?candb.Database {
-		i := loaded_paths.index(candb.canonical_database_ref(ref))
-		return if i >= 0 && i < loaded.len { loaded[i] } else { none }
-	})
+	mut loaded := &LoadedDbs{
+		refs: app.dbs_paths
+		dbs:  app.dbs
+	}
+	rows := app.runtime_rows()
+	app.arxml_rates_said = project.arxml_rate_findings(rows, os.dir(app.proj_path), mut loaded)
 	app.unbind_lost_wires(old_wires)
 	// A recording on screen was stamped and rejoined under the reading in force when it was
 	// loaded; in auto that reading just moved with the databases (a J1939 DBC attached or
@@ -1999,9 +2010,7 @@ fn (mut app App) roll_bus_load_locked() {
 			carry_bits: app.chans[i].load_carry_bits
 			carry_ms:   app.chans[i].load_carry_ms
 		}
-		loadrule.roll(mut w, owner, now, fn [nominal] (bits f64, ms i64) f32 {
-			return transport.load_percent(bits, ms, nominal)
-		})
+		loadrule.roll(mut w, owner, now, nominal, transport.load_percent)
 		app.chans[i].load_bits = w.bits
 		app.chans[i].load_at = w.at
 		app.chans[i].load_pct = w.pct

@@ -164,7 +164,7 @@ fn (mut f Fire) drop() bool {
 
 // add_gen adds generator `s` of row `ci`, as bring_up resolves it: where it sends, and with which
 // databases; `note` when it can send nowhere.
-fn (mut r Run) add_gen(ci int, s project.Sender, mut row_dbs map[int]candb.Database, proj_dir string, files &DbFiles) {
+fn (mut r Run) add_gen(ci int, s project.Sender, mut row_dbs map[int]candb.Database, proj_dir string, mut files DbFiles) {
 	proj := r.proj
 	ch := proj.channels[ci]
 	mut g := &Gen{
@@ -188,7 +188,7 @@ fn (mut r Run) add_gen(ci int, s project.Sender, mut row_dbs map[int]candb.Datab
 	// what it is, from its own channel's databases, even where it can send nowhere; what it sends
 	// is resolved below from its target's
 	if s.message != '' {
-		own := row_db(mut row_dbs, proj.channels, ci, proj_dir, files)
+		own := row_db(mut row_dbs, proj.channels, ci, proj_dir, mut files)
 		if m := own.message_named(s.message) {
 			g.id, g.ext = m.id, m.ext
 		}
@@ -217,7 +217,7 @@ fn (mut r Run) add_gen(ci int, s project.Sender, mut row_dbs map[int]candb.Datab
 	}
 	if s.message != '' {
 		for row in rows {
-			g.dbs << row_db(mut row_dbs, proj.channels, row, proj_dir, files)
+			g.dbs << row_db(mut row_dbs, proj.channels, row, proj_dir, mut files)
 		}
 		if m := sim.sender_message_of(s, g.dbs) {
 			g.msg = m
@@ -271,19 +271,34 @@ fn (mut r Run) wire_for(iface string) &cyclic.Wire {
 			return w
 		}
 	}
-	mut w := cyclic.new_wire(iface, fn [r] (s string) {
-		mut rr := unsafe { r }
-		rr.say(s)
+	mut voice := &WireVoice{
+		run: r
+	}
+	mut w := cyclic.new_wire(iface, fn [voice] (s string) {
+		if voice.run != unsafe { nil } {
+			mut rr := voice.run
+			rr.say(s)
+		}
 	})
 	r.wires[key] = w
 	r.counted()
-	spawn r.wire_loop(mut w)
+	spawn r.wire_loop(mut w, mut voice)
 	return w
 }
 
-// wire_loop runs wire w until the run's stop: one of the run's loops, counted out on every way.
-fn (mut r Run) wire_loop(mut w cyclic.Wire) {
+// WireVoice is what a wire's loop says through: the run, until that loop has ended. A wire keeps
+// its say for as long as the process runs, so the say captures this and not the run.
+@[heap]
+struct WireVoice {
+mut:
+	run &Run = unsafe { nil }
+}
+
+// wire_loop runs wire w until the run's stop: one of the run's loops, counted out on every way,
+// and the run let go of by `voice`, which only this loop speaks through.
+fn (mut r Run) wire_loop(mut w cyclic.Wire, mut voice WireVoice) {
 	defer {
+		voice.run = unsafe { nil }
 		r.done()
 	}
 	d := w.run(r.gen_opener) or {

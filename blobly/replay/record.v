@@ -240,68 +240,89 @@ fn (mut r Recorder) watch(i int, t Target) int {
 }
 
 // send_watch is target `i`'s watch: what watch registers.
-fn (mut r Recorder) send_watch(i int, t Target) transport.SendWatch {
-	echoes := transport.echoes_own_sends(t.iface)
-	return transport.SendWatch{
-		before: fn [mut r, i, t, echoes] (f transport.CanFrame) u64 {
-			r.mu.lock()
-			defer {
-				r.mu.unlock()
-			}
-			r.seq++
-			if echoes {
-				r.unsettled[r.seq] = false
-				r.missed(r.rings[i].note(r.seq, t.iface, f, host_ms(), [i], t.name, false).len)
-			} else {
-				r.lines << Line{
-					e:   canlog.LogEntry{
-						t_s:   f64(time.sys_mono_now()) / 1e9
-						iface: t.name
-						// esi is what a receiver read off the wire, not what a sender asked for
-						frame: transport.CanFrame{
-							...f
-							data: f.data.clone()
-							esi:  false
-						}
-						dir:   .tx
-					}
-					seq: r.seq
+fn (mut r Recorder) send_watch(i int, t Target) &TargetWatch {
+	return &TargetWatch{
+		r:      r
+		i:      i
+		t:      t
+		echoes: transport.echoes_own_sends(t.iface)
+	}
+}
+
+// TargetWatch is target `i`'s watch on its wire (transport.SendWatch), held by the registry from
+// watch until its reader ends or the recorder stops, which unregister it: nothing else reaches the
+// recorder through it.
+@[heap]
+struct TargetWatch {
+	r      &Recorder
+	i      int
+	t      Target
+	echoes bool
+}
+
+// before notes a send going to the driver: on a wire that echoes, in the target's ring; elsewhere
+// as a line held until the driver answers.
+fn (w &TargetWatch) before(f transport.CanFrame) u64 {
+	mut r := unsafe { w.r }
+	r.mu.lock()
+	defer {
+		r.mu.unlock()
+	}
+	r.seq++
+	if w.echoes {
+		r.unsettled[r.seq] = false
+		r.missed(r.rings[w.i].note(r.seq, w.t.iface, f, host_ms(), [w.i], w.t.name, false).len)
+	} else {
+		r.lines << Line{
+			e:   canlog.LogEntry{
+				t_s:   f64(time.sys_mono_now()) / 1e9
+				iface: w.t.name
+				// esi is what a receiver read off the wire, not what a sender asked for
+				frame: transport.CanFrame{
+					...f
+					data: f.data.clone()
+					esi:  false
 				}
+				dir:   .tx
 			}
-			return r.seq
-		}
-		after:  fn [mut r, i, t, echoes] (tok u64, out transport.Sent) {
-			r.mu.lock()
-			defer {
-				r.mu.unlock()
-			}
-			if echoes {
-				held := r.unsettled[tok]
-				r.unsettled.delete(tok)
-				if held {
-					r.settle_echo(i, t, tok, out == .refused)
-					r.flush()
-				} else if out == .refused {
-					r.rings[i].forget(tok)
-				}
-				return
-			}
-			for k, l in r.lines {
-				if l.seq == tok {
-					if out == .taken {
-						r.lines[k] = Line{
-							e: l.e
-						}
-					} else {
-						r.lines.delete(k)
-						r.missed(int(out == .unknown)) // perhaps sent, never seen
-					}
-					break
-				}
-			}
-			r.flush()
+			seq: r.seq
 		}
 	}
+	return r.seq
+}
+
+// after is what the driver did with the send `tok` names.
+fn (w &TargetWatch) after(tok u64, out transport.Sent) {
+	mut r := unsafe { w.r }
+	r.mu.lock()
+	defer {
+		r.mu.unlock()
+	}
+	if w.echoes {
+		held := r.unsettled[tok]
+		r.unsettled.delete(tok)
+		if held {
+			r.settle_echo(w.i, w.t, tok, out == .refused)
+			r.flush()
+		} else if out == .refused {
+			r.rings[w.i].forget(tok)
+		}
+		return
+	}
+	for k, l in r.lines {
+		if l.seq == tok {
+			if out == .taken {
+				r.lines[k] = Line{
+					e: l.e
+				}
+			} else {
+				r.lines.delete(k)
+				r.missed(int(out == .unknown)) // perhaps sent, never seen
+			}
+			break
+		}
+	}
+	r.flush()
 }
 
 // settle_echo is what a send on target `i`'s echoing wire, whose note an echo took, came to:

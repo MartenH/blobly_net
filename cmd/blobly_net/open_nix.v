@@ -26,34 +26,21 @@ fn is_wsl() bool {
 // Windows side, through wslview (wslu) or explorer.exe with a wslpath UNC; elsewhere xdg-open, or `open` on macOS.
 // Nothing here WAITS on the GUI thread: xdg-open's generic fallback returns only when the
 // application it launched exits, which for a text editor is the whole edit. A later failure
-// (a nonzero exit) reaches `report` from the reaper thread.
-fn system_open(path string, report fn (string)) (bool, string) {
+// (a nonzero exit) reaches the app's Log from the reaper thread.
+fn system_open(app &App, path string) (bool, string) {
 	if is_wsl() {
 		if exe := os.find_abs_path_of_executable('wslview') {
-			// wslview's verdict comes from the reaper thread; a failure there falls back to
-			// explorer.exe from that thread (codex #307 r18), so a broken wslu is not the end.
-			fallback := fn [path, report] (msg string) {
-				if exe2 := os.find_abs_path_of_executable('explorer.exe') {
-					win := os.exec(['wslpath', '-w', path])
-					if win.exit_code == 0 {
-						launch_detached([exe2, win.output.trim_space()], report) or {
-							report('${msg}; explorer.exe: ${err.msg()}')
-							return
-						}
-						report('${msg}; opened through explorer.exe instead')
-						return
-					}
-				}
-				report(msg)
-			}
-			launch_detached([exe, path], fallback) or { return false, err.msg() }
+			// wslview's verdict comes from the reaper thread; a failure there opens `path`
+			// through explorer.exe from that thread (explorer_fallback), so a broken wslu is
+			// not the end.
+			launch_with_fallback(app, [exe, path], path) or { return false, err.msg() }
 			return true, 'opened ${path} on the Windows side (wslview)'
 		}
 		if exe := os.find_abs_path_of_executable('explorer.exe') {
 			// wslpath is a short synchronous conversion, not the launch
 			win := os.exec(['wslpath', '-w', path])
 			if win.exit_code == 0 {
-				launch_detached([exe, win.output.trim_space()], report) or {
+				launch_detached(app, [exe, win.output.trim_space()]) or {
 					return false, err.msg()
 				}
 				return true, 'opened ${path} on the Windows side (explorer.exe)'
@@ -63,11 +50,26 @@ fn system_open(path string, report fn (string)) (bool, string) {
 	}
 	$if macos {
 		// macOS has no xdg-open; `open` hands the file to its default application
-		launch_detached(['open', path], report) or { return false, err.msg() }
+		launch_detached(app, ['open', path]) or { return false, err.msg() }
 		return true, 'opened ${path} (open)'
 	}
-	launch_detached(['xdg-open', path], report) or { return false, err.msg() }
+	launch_detached(app, ['xdg-open', path]) or { return false, err.msg() }
 	return true, 'opened ${path} (xdg-open)'
+}
+
+// explorer_fallback opens `path` through explorer.exe after a launcher failed with `msg`, and is
+// the line the Log gets: the failure, and what came of the fallback.
+fn explorer_fallback(app &App, path string, msg string) string {
+	if exe := os.find_abs_path_of_executable('explorer.exe') {
+		win := os.exec(['wslpath', '-w', path])
+		if win.exit_code == 0 {
+			launch_detached(app, [exe, win.output.trim_space()]) or {
+				return '${msg}; explorer.exe: ${err.msg()}'
+			}
+			return '${msg}; opened through explorer.exe instead'
+		}
+	}
+	return msg
 }
 
 // launch_detached runs `argv` without waiting for it. Its own fork/exec rather than
@@ -78,8 +80,14 @@ fn system_open(path string, report fn (string)) (bool, string) {
 // close-on-exec, so an editor left open across Stop would otherwise keep a copy of the run's
 // sockets, and a CANsub channel, which admits one client, would refuse the next Start until
 // the editor exited (codex #307 r3). The child is reaped on its own thread: waitpid is where a
-// zombie ends and the exit code becomes known, and a nonzero one reaches `report`.
-fn launch_detached(argv []string, report fn (string)) ! {
+// zombie ends and the exit code becomes known, and a nonzero one reaches the app's Log.
+fn launch_detached(app &App, argv []string) ! {
+	launch_with_fallback(app, argv, '')!
+}
+
+// launch_with_fallback is launch_detached with `fallback`: a path the reaper opens through
+// explorer.exe when the command fails ('' for none).
+fn launch_with_fallback(app &App, argv []string, fallback string) ! {
 	exe := os.find_abs_path_of_executable(argv[0]) or {
 		return error('${argv[0]}: not found on PATH — set the command in Settings ▸ Preferences…')
 	}
@@ -108,10 +116,12 @@ fn launch_detached(argv []string, report fn (string)) ! {
 		C.execv(exe.str, unsafe { &&char(cargs.data) })
 		C._exit(127)
 	}
-	spawn reap(pid, argv[0], report)
+	spawn reap(app, pid, argv[0], fallback)
 }
 
-fn reap(pid int, name string, report fn (string)) {
+// reap waits for the launched child and puts a failure in the app's Log — after trying
+// `fallback` through explorer.exe, when one is given.
+fn reap(app &App, pid int, name string, fallback string) {
 	mut status := i32(0)
 	if C.waitpid(pid, &status, 0) < 0 {
 		return
@@ -119,14 +129,19 @@ fn reap(pid int, name string, report fn (string)) {
 	// WIFSIGNALED / WEXITSTATUS without the macros: a signal sits in the low 7 bits, a normal
 	// exit's code in bits 8..15. A crash is a failure to report too (codex #307 r15).
 	sig := status & 0x7f
-	if sig != 0 {
-		report('${name} was killed by signal ${sig}')
+	code := (status >> 8) & 0xff
+	msg := if sig != 0 {
+		'${name} was killed by signal ${sig}'
+	} else if code != 0 {
+		'${name} exited with ${code}'
+	} else {
+		''
+	}
+	if msg == '' {
 		return
 	}
-	code := (status >> 8) & 0xff
-	if code != 0 {
-		report('${name} exited with ${code}')
-	}
+	mut a := unsafe { app }
+	a.notify(if fallback != '' { explorer_fallback(app, fallback, msg) } else { msg })
 }
 
 // replace_file moves `tmp` over `dst` in one step: rename(2) replaces atomically here.

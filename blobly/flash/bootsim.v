@@ -27,6 +27,15 @@ pub mut:
 	resets        int  // 0x11 requests answered
 }
 
+// BootHalt is what the channel's waits ask, set by stop. Apart from the bootloader, because V keeps
+// what a closure captures for as long as the process runs: the channel's stop captures this alone,
+// so a stopped bootloader, its image and its channel are let go.
+@[heap]
+struct BootHalt {
+mut:
+	asked i64
+}
+
 // BootSim is a simulated bootloader serving its channel on a thread of its own until stopped.
 @[heap]
 pub struct BootSim {
@@ -36,7 +45,7 @@ mut:
 	t       thread
 	rep     BootReport
 	stopped bool
-	halt    i64 // set by stop: the channel's waits end
+	halt    &BootHalt = &BootHalt{} // set by stop: the channel's waits end
 	// the session, as boot/prog.v keeps it
 	session     u8 = 0x01
 	unlocked    bool
@@ -60,10 +69,10 @@ pub fn start_boot_sim(ch isotp.Channel) &BootSim {
 		ch:   ch
 		stop: chan bool{cap: 1}
 	}
-	halt := &b.halt
+	halt := b.halt
 	if mut b.ch is isotp.SoftChannel {
 		b.ch.stop_requested = fn [halt] () bool {
-			return stdatomic.load_i64(halt) != 0
+			return stdatomic.load_i64(&halt.asked) != 0
 		}
 	}
 	b.t = spawn serve_boot(mut b)
@@ -75,7 +84,7 @@ pub fn start_boot_sim(ch isotp.Channel) &BootSim {
 pub fn (mut b BootSim) stop() BootReport {
 	if !b.stopped {
 		b.stopped = true
-		stdatomic.store_i64(&b.halt, 1)
+		stdatomic.store_i64(&b.halt.asked, 1)
 		b.stop <- true
 		b.t.wait()
 		b.rep.image = b.got.clone()

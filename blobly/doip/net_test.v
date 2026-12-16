@@ -786,6 +786,65 @@ fn test_entity_answers_a_functional_target() {
 	}
 }
 
+// TallyHost answers a physical request with 0x01 and a functional one with 0x02, and counts the
+// connections that ended for the entity it was told of.
+@[heap]
+struct TallyHost {
+mut:
+	entity &DoipServer = unsafe { nil }
+	ended  int
+	others int
+}
+
+fn (mut h TallyHost) handle(req []u8) []u8 {
+	return [u8(0x01)]
+}
+
+fn (mut h TallyHost) handle_functional(req []u8) []u8 {
+	return [u8(0x02)]
+}
+
+fn (mut h TallyHost) connection_ended(entity &DoipServer) {
+	if voidptr(entity) == voidptr(h.entity) {
+		h.ended++
+	} else {
+		h.others++
+	}
+}
+
+// An entity serving behind a Host hands it each request by its addressing, and the end of the
+// connection with itself.
+fn test_an_entity_serves_behind_its_host() {
+	mut host := &TallyHost{}
+	mut srv := new_hosted(ServerCfg{ logical_address: 0x1000 }, mut host)
+	host.entity = srv
+	lport := listen_somewhere(mut srv, '127.0.0.1')
+	if lport == 0 {
+		assert false, 'no bindable port in the band'
+		return
+	}
+	spawn serve_until_closed(mut srv)
+	defer {
+		srv.close()
+	}
+	mut ch := open_doip('127.0.0.1', lport, 0x0E80, 0x1000) or {
+		assert false, 'open_doip: ${err}'
+		return
+	}
+	ch.send([u8(0x22)]) or { assert false, 'send: ${err}' }
+	assert ch.recv(2000) or { []u8{} } == [u8(0x01)]
+	ch.send_to(0xE400, [u8(0x3E), 0x00]) or { assert false, 'send_to: ${err}' }
+	assert ch.recv(2000) or { []u8{} } == [u8(0x02)]
+	ch.close()
+	for _ in 0 .. 200 {
+		if host.ended > 0 {
+			break
+		}
+		time.sleep(5 * time.millisecond)
+	}
+	assert host.ended == 1 && host.others == 0
+}
+
 // uds.functional_addressed over a real connection: one entity's answer, the suppressed positive
 // response silent, the ack in front of each skipped.
 fn test_uds_functional_addressed_over_doip() {

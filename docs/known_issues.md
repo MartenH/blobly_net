@@ -69,17 +69,43 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   two bound watch predicates to a snapshot. Spell the alias `:= &app`, or capture `app`.
   `scripts/check_cmds.sh` refuses the copy (`scripts/mut_alias.awk`, fixtures in
   `mut_alias_test.sh`); a snapshot that is meant says so with `// copy:` on its line.
-- 🟡 **Under V3 a closure keeps what it captures for as long as the process runs.** V holds every
-  closure's context in a process-wide table (`g_closure.live`, `vlib/builtin/closure`) and frees
-  one only where the compiler sees its end (a spawned or immediately called closure, a local that
-  does not escape), so a closure stored in a field — or passed as an argument — that
-  captures a handle, or a pointer into one, keeps the handle and all it holds after it is closed.
-  Measured on libblobly (#723, found chasing a Python suite worker that aborted in `bb_bus_open`):
-  a bus closed with a thousand frames queued kept ~200 KB through the stop closures it and its
-  newest-frame view kept. The closures a handle keeps capture a small flag (`Halt`, `NewestHalt`) or a
-  cell the close empties (`UdsReach`, `SenderReach`); `test_a_closed_view_is_let_go` and
-  `test_a_closed_handle_lets_its_queued_frames_go` hold it. A closure made per call still costs its
-  context per call; a UDS request through libblobly grows the process ~1.4 KB, not yet traced.
+- 🟡 **Under V3 a capturing closure keeps what it captures for as long as the process runs.** V
+  holds every closure's context in a process-wide table (`g_closure.live`,
+  `vlib/builtin/closure`) and frees one only where the compiler sees its end: a closure called
+  at once, spawned, a local — or a field of a fresh local aggregate — that does not escape, or
+  one given to `closure.Lifetime`. Every other is kept: one stored in a field, returned, or
+  passed to any ordinary function — a callback given to a `with_x(fn [..] ...)` helper, a
+  capturing `sort_with_compare` comparator — keeps what it captures, a handle or a pointer into
+  one included, after the handle is closed. That is V's design: vlang/v#27445 was closed by
+  vlang/v#27483 (2026-06-19), which made an escaping closure never destroyed, and the only way
+  out V offers is `builtin.closure`'s `Lifetime` API (`frame` / `suspend` / `untracked`), which
+  frees the closures a frame of work made when its owner reclaims them, and so cannot serve a
+  closure freed by a close from another thread. Separately, a runtime bug kept slot 0 of every
+  closure page after the first even for a closure V does release (`closure_is_managed` rejected
+  offset 0 while `closure_alloc` handed slot 0 out): fixed upstream by vlang/v#34415
+  (a9c119a, 2026-12-16), in no released V and not yet in the `.v-version` pin, so until the pin
+  moves past it a closure V does release (called at once, spawned) is still kept now and then,
+  the one that lands in a page's slot 0. Measured on libblobly (#723, found
+  chasing a Python suite worker that aborted in `bb_bus_open`): a bus closed with a thousand
+  frames queued kept ~200 KB through the stop closures it and its newest-frame view kept; and,
+  found in #783, a UDS request through libblobly kept its call's arguments through the callback
+  it was run in, a flash its whole image, and a streamed replay each seek's abandoned reader
+  through its per-pass stop. The shapes used here: per call, no closure — a method, an
+  enter/leave pair (libblobly's `uds_begin` / `end`), an interface the caller implements
+  (`transport.Cancel`, `transport.Opening`, `candb.DatabaseSource`, `project.DatabaseLookup`,
+  Lua's `ReadOps` / `Until`, `watchrule.Binding`), a value in place of a callback
+  (`loadrule.roll`'s `nominal`), and sort elements that carry their own key with a comparator
+  that captures nothing (`mf4.RowKey`, `canlog.TimeKey`, `project.FrameKey`, `odx.LayerKey`,
+  `nm.Ranked`, toporule's `Span`, the Trace Chart's `ThreadLane`); once per object, an interface
+  it is given (`doip.Host`, `uds.KeepAliveReach`, `canlog.Halt`, `transport.SendWatch`) or one
+  closure over a small `@[heap]` cell, never the object — its flags (`Halt`, `NewestHalt`,
+  `BootHalt`, `UdsStop`) or a cell its owner empties (`UdsReach`, `SenderReach`, `CansubCell`,
+  `BusHold`, `WireVoice`), the setter given to `apply_silence` made once per wire or handle
+  (`kvaser_wire_setter`, `pcan_silence_setter`), and a script's flash, replay and recording
+  under `--timeout` all asking the run's one `Env.at_deadline`. `test_a_closed_view_is_let_go`,
+  `test_a_closed_handle_lets_its_queued_frames_go`, `test_a_shared_send_keeps_nothing`,
+  `test_a_wait_keeps_nothing_of_its_cancel`, `test_an_open_keeps_nothing_of_its_opening`,
+  `test_a_stopped_replay_is_let_go` and `chunked_seek_test.v` hold it.
 
 - 🟡 **`-prod` makes a hot loop O(len) per call when the frame holds a pointerful array BY
   VALUE.** **Fixed upstream, and the fix is now in our pin** — see the end of this entry. The

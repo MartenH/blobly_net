@@ -212,19 +212,18 @@ pub fn migrate_legacy_sender_buses(mut p Project, declared int) []string {
 	return notes
 }
 
-// only_row is the index of the ONE channel a predicate matches, or none when no row does or
-// several do.
+// only_row is the index of the ONE channel `m` matches, or none when no row does or several do.
 //
 // WRITTEN TWICE BEFORE THIS, AND WRONG THE SAME WAY BOTH TIMES. The inline version marked
 // "several" with a negative sentinel that the NEXT match then overwrote — `k = if k >= 0 { -2 }
 // else { j }` reads -2 as "not yet set" — so an ODD number of sharers came out as the last one,
 // and a target three rows share was migrated onto whichever happened to be listed last (codex
 // round 8 on #97). A counter cannot be got wrong that way, and the answer is stated once.
-fn only_row(chs []Channel, match_row fn(Channel) bool) ?int {
+fn only_row(chs []Channel, m RowMatch) ?int {
 	mut found := -1
 	mut n := 0
 	for j, c in chs {
-		if match_row(c) {
+		if m.matches(c) {
 			n++
 			if n > 1 {
 				return none
@@ -235,18 +234,31 @@ fn only_row(chs []Channel, match_row fn(Channel) bool) ?int {
 	return if found >= 0 { found } else { none }
 }
 
+// RowMatch is what only_row asks of a channel: its interface, and its name too where `named`.
+struct RowMatch {
+	iface string
+	name  string
+	named bool
+}
+
+fn (m RowMatch) matches(c Channel) bool {
+	return c.iface == m.iface && (!m.named || c.name == m.name)
+}
+
 // only_row_on_iface is the index of the ONE channel on this interface, or none.
 pub fn only_row_on_iface(chs []Channel, iface string) ?int {
-	return only_row(chs, fn [iface] (c Channel) bool {
-		return c.iface == iface
+	return only_row(chs, RowMatch{
+		iface: iface
 	})
 }
 
 // only_row_named is the index of the ONE channel with this name AND interface, or none. Both,
 // because neither identifies a row on its own — the lesson this whole change is about.
 pub fn only_row_named(chs []Channel, name string, iface string) ?int {
-	return only_row(chs, fn [name, iface] (c Channel) bool {
-		return c.name == name && c.iface == iface
+	return only_row(chs, RowMatch{
+		iface: iface
+		name:  name
+		named: true
 	})
 }
 

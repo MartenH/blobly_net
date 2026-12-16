@@ -3,6 +3,7 @@ the coverage of the Lua suites tests/diag_advanced.lua (0x19 01 / 02 / 0A), test
 and blobly/script/records_test.v (0x19 03 / 04 / 06 against CAN2's built-in server), plus answers
 sim-demo never gives, from a fake ECU on an in-process bus."""
 import threading
+import time
 
 import pytest
 
@@ -117,6 +118,27 @@ class TestFunctional:
         rs = can1.uds_functional(0x7DF, ds, b"\x3e\x80", window_ms=300)
         assert [r.outcome for r in rs] == ["silent", "silent"]
         assert ds[0].read_did(0xF190) == b"BLOBLYNETV0SUT001"
+
+    @pytest.mark.parametrize("how", ["close", "cancel"])
+    def test_a_close_or_cancel_of_the_second_target_ends_the_request(self, can1, ds, how):
+        a, b = ds
+
+        def later():  # from another thread, inside the request's 3000 ms window
+            if how == "close":
+                b.close()
+            else:
+                _lib.lib().bb_uds_cancel(b._h)
+        timer = threading.Timer(0.2, later)
+        timer.start()
+        t = time.monotonic()
+        with pytest.raises(blobly.BloblyError) as e:
+            can1.uds_functional(0x7DF, ds, b"\x3e\x80", window_ms=3000)
+        took = time.monotonic() - t
+        timer.join()
+        assert took < 0.6, "the request waited out its window"
+        assert e.value.code == (_lib.BB_ERR_HANDLE if how == "close" else _lib.BB_ERR_CANCELLED)
+        # the first target's stop asks its own handle again, not the closed one's
+        assert a.read_did(0xF190) == b"BLOBLYNETV0SUT001"
 
     def test_what_is_refused(self, sim_demo, can1, ds):
         with can1.uds(tx=0x7E0, rx=0x7E8) as twin, sim_demo.channels.CAN2.uds() as other_row:

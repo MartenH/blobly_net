@@ -266,3 +266,30 @@ fn test_a_stopped_stream_ends_inside_a_tail_with_no_rows() {
 	t.close()
 	assert t.err == '' && t.done == t.size
 }
+
+fn test_a_reordered_log_lets_its_first_rows_go() {
+	$if !gcboehm ? {
+		println('reordered logs: skipped, no Boehm heap in this build')
+		return
+	}
+	// 2000 rows in reverse time order, so every load sorts
+	mut lines := []string{}
+	for i in 0 .. 2000 {
+		lines << '(${2000 - i}.000000) can0 123#0102030405060708'
+	}
+	text := lines.join('\n')
+	for _ in 0 .. 5 {
+		assert parse_log(text).time_ordered().rows.len == 2000
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 100 {
+		l := parse_log(text).time_ordered()
+		assert l.rows[0].t_s == 1.0
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('100 logs reordered: the heap in use grew ${grown / 1024} KiB')
+	// 100 logs' file-order rows weigh 16 MiB: the bound holds none of them
+	assert grown < 2 * 1024 * 1024, '100 reordered logs kept ${grown / 1024} KiB'
+}

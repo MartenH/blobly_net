@@ -385,17 +385,12 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	for w in project.fd_capability_warnings(proj.channels) {
 		o.err('warning: ${w}')
 	}
-	// one opener for the whole run, behind a pointer: a closure copies a struct it captures (maps
-	// included), and the check and the row databases must share this one
-	db_files := &DbFiles{
+	// one opener for the whole run: the check and the row databases share it
+	mut db_files := &DbFiles{
 		err:  o.err
 		said: proj.notes
 	}
-	for w in project.arxml_rate_warnings(proj.channels, os.dir(proj_path), fn [db_files] (ref string) ?candb.Database {
-		mut f := unsafe { db_files }
-		l := f.open(ref) or { return none }
-		return l.db
-	}) {
+	for w in project.arxml_rate_warnings(proj.channels, os.dir(proj_path), mut db_files) {
 		o.err('warning: ${w}')
 	}
 	// NOT someip_endpoint_warnings HERE. That warning is about rows this front end BINDS, and
@@ -416,7 +411,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	mut derived := []candb.Database{}
 	for ci in 0 .. proj.channels.len {
 		if proj.derives_rest(ci) {
-			db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
+			db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), mut db_files)
 			proj.derive_rest(ci, db)
 			derived << db
 		} else {
@@ -443,16 +438,16 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 		}
 		// each FILE asked, as the GUI asks: the merge keeps an id's first definition, which may be
 		// an undeclared copy of the one a later file declares
-		if ch.j1939 || row_sources(ch, os.dir(proj_path), db_files).any(it.j1939_declared()) {
+		if ch.j1939 || row_sources(ch, os.dir(proj_path), mut db_files).any(it.j1939_declared()) {
 			r.j1939_wires[j1939_wire_key(ch)] = true
 		}
 	}
-	r.nm_wires = nm_wires(&desc_sys, proj.channels, os.dir(proj_path), db_files)
+	r.nm_wires = nm_wires(&desc_sys, proj.channels, os.dir(proj_path), mut db_files)
 	for ci, ch in proj.channels {
 		if !ch.enabled {
 			continue
 		}
-		db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), db_files)
+		db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), mut db_files)
 		nodes := ch.all_nodes()
 		for w in project.frame_format_warnings(ch, [db]) {
 			o.err('warning: ${w}')
@@ -460,7 +455,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 		r.chans << Channel{
 			cfg:     ch
 			db:      db
-			sources: row_sources(ch, os.dir(proj_path), db_files)
+			sources: row_sources(ch, os.dir(proj_path), mut db_files)
 			nm:      r.nm_config(ch)
 			row:     ci
 			live:    proj.live_on_wire(ci)
@@ -660,7 +655,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			continue
 		}
 		for s in ch.senders {
-			r.add_gen(ci, s, mut row_dbs, os.dir(proj_path), db_files)
+			r.add_gen(ci, s, mut row_dbs, os.dir(proj_path), mut db_files)
 		}
 	}
 	for mut g in r.gens {
@@ -816,7 +811,7 @@ fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_nam
 	}
 	engine.attach_announcements(anns)
 	engine.attach_track(track)
-	send := sim.sends_on(mut bus)
+	send, mut held := sim.sends_on(mut bus)
 	t0 := time.sys_mono_now()
 	for r.ctl.running {
 		sim.serve_pass(mut engine, mut bus, send, t0, fault_iface, row, chan_name)
@@ -825,6 +820,7 @@ fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_nam
 		}
 	}
 	engine.end_connections(send)
+	held.let_go()
 	// CLOSED FIRST: a shared handle's close books the last gap its cursor lost, and a closed
 	// handle still answers with the wire's totals (codex round 12 on #231).
 	bus.close()
@@ -915,13 +911,7 @@ fn doip_listen(host string, port int, cfg doip.ServerCfg, srv uds.Server) !&doip
 	mut hst := &sim.DoipHost{
 		server: srv
 	}
-	handler := fn [mut hst] (req []u8) []u8 {
-		return hst.handle(req)
-	}
-	mut s := doip.new_server(cfg, handler)
-	hst.entity = s
-	hst.bind_functional(mut s)
-	hst.bind_close(mut s)
+	mut s := hst.entity_for(cfg)
 	s.listen(host, port) or { return error('DoIP listen ${host}:${port} failed: ${err}') }
 	return s
 }
@@ -1022,22 +1012,19 @@ fn (mut r Run) report_diag(what string, d transport.BusDiagnostics) {
 }
 
 // row_db is row `i`'s databases, loaded (and its reader notes printed) once.
-fn row_db(mut cache map[int]candb.Database, chs []project.Channel, i int, proj_dir string, files &DbFiles) candb.Database {
+fn row_db(mut cache map[int]candb.Database, chs []project.Channel, i int, proj_dir string, mut files DbFiles) candb.Database {
 	if db := cache[i] {
 		return db
 	}
-	db := load_channel_db(chs[i], proj_dir, files)
+	db := load_channel_db(chs[i], proj_dir, mut files)
 	cache[i] = db
 	return db
 }
 
 // row_sources is each of a row's databases as the run opened it (DbFiles opens a file once).
-fn row_sources(ch project.Channel, proj_dir string, files &DbFiles) []candb.Database {
-	_, sources, _ := candb.merge_with_sources(ch.databases.map(project.resolve_asset(proj_dir, it)),
-		fn [files] (ref string) !candb.Loaded {
-			mut f := unsafe { files }
-			return f.open(ref)
-		})
+fn row_sources(ch project.Channel, proj_dir string, mut files DbFiles) []candb.Database {
+	refs := ch.databases.map(project.resolve_asset(proj_dir, it))
+	_, sources, _ := candb.merge_through(refs, mut files)
 	return sources
 }
 
@@ -1053,7 +1040,7 @@ pub fn (r &Run) reads_j1939(ch project.Channel) bool {
 
 // nm_wires is every CAN wire's NM configuration (nm.configure): the rows on it, enabled or not,
 // and each one's database files.
-fn nm_wires(sys &sysview.System, chans []project.Channel, proj_dir string, files &DbFiles) map[string]nm.Config {
+fn nm_wires(sys &sysview.System, chans []project.Channel, proj_dir string, mut files DbFiles) map[string]nm.Config {
 	mut rows := map[string][]project.Channel{}
 	mut order := []string{}
 	for ch in chans {
@@ -1071,7 +1058,7 @@ fn nm_wires(sys &sysview.System, chans []project.Channel, proj_dir string, files
 		rs := rows[k] or { continue }
 		mut dbs := []candb.Database{}
 		for ch in rs {
-			dbs << row_sources(ch, proj_dir, files)
+			dbs << row_sources(ch, proj_dir, mut files)
 		}
 		if cfg := nm.configure(sys, rs, dbs) {
 			out[k] = cfg
@@ -1086,23 +1073,15 @@ pub fn (r &Run) nm_config(ch project.Channel) ?nm.Config {
 }
 
 // load_channel_db merges every DBC attached to a channel into one catalog (first definition of
-// an id wins) through candb.merge_files — see the GUI's merge_dbs. Having one merge each is how
+// an id wins) through candb.merge_through — see the GUI's merge_dbs. Having one merge each is how
 // the same project came to mean two different databases.
-fn load_channel_db(ch project.Channel, proj_dir string, files &DbFiles) candb.Database {
+fn load_channel_db(ch project.Channel, proj_dir string, mut files DbFiles) candb.Database {
 	// Resolved against the PROJECT's directory, exactly as the GUI does. runtests.sh changes to
 	// the repository root before running, so a project kept anywhere else had its relative
 	// `databases:` entries opened as written — the load failed, the database came back empty,
 	// and the simulation transmitted nothing with no error anywhere.
-	db, notes := candb.merge_files_report_with(ch.databases.map(project.resolve_asset(proj_dir, it)),
-		fn [files] (ref string) !candb.Loaded {
-			mut f := unsafe { files }
-			l := f.open(ref)!
-			// the records a DBC does not read, unless the load said these (databases_unread)
-			return candb.Loaded{
-				...l
-				notes: l.notes.filter(it !in l.unread || it !in f.said)
-			}
-		})
+	refs := ch.databases.map(project.resolve_asset(proj_dir, it))
+	db, _, notes := candb.merge_through(refs, mut files)
 	// what could not be opened, and what the ARXML reader had to skip: on stderr, because a
 	// refused database otherwise surfaces as failing tests with no line saying why
 	for n in notes {
@@ -1131,7 +1110,25 @@ mut:
 	arxml_failed map[string]string      // by real path: a broken file is read once, not per cluster
 }
 
+// database_at is the database a resolved reference loads, none where it does not
+// (project.DatabaseLookup: the rate check).
+fn (mut f DbFiles) database_at(ref string) ?candb.Database {
+	l := f.opened(ref) or { return none }
+	return l.db
+}
+
+// open is `ref` for a merge (candb.DatabaseSource): as this run opened it, its notes but the
+// records a DBC does not read where the load said them (databases_unread).
 fn (mut f DbFiles) open(ref string) !candb.Loaded {
+	l := f.opened(ref)!
+	return candb.Loaded{
+		...l
+		notes: l.notes.filter(it !in l.unread || it !in f.said)
+	}
+}
+
+// opened is `ref` as this run opened it: once, its failure kept as its outcome.
+fn (mut f DbFiles) opened(ref string) !candb.Loaded {
 	key := candb.canonical_database_ref(ref)
 	if why := f.failed[key] {
 		return error(why)

@@ -370,6 +370,25 @@ fn (mut app App) diag_drop(gen u64, mut h HeldConn, conn diaghold.Conn, why stri
 	return if conn == .closed { 'closed ${h.where}: ${why}' } else { '' }
 }
 
+// DiagOpening is diag_attach's open of a CAN target's tap (transport.Opening): stopped when the
+// holder's token says.
+struct DiagOpening {
+	app   &App
+	iface string
+	phys  string
+	chan  string
+	gen   u64
+	stop  fn () bool @[required]
+}
+
+fn (o &DiagOpening) open() !transport.Bus {
+	return o.app.open_tap_phys(o.iface, o.phys, org_tx, o.chan, o.gen, false, false)
+}
+
+fn (o &DiagOpening) stopped() bool {
+	return o.stop()
+}
+
 // diag_attach opens a CAN target's ISO-TP channel on a tap, held with the connection until it is
 // let go: diag_open's CAN half. The client is new; the P2* the target announced before is
 // loosened into it.
@@ -386,13 +405,16 @@ fn (mut app App) diag_attach(gen u64, mut h HeldConn) ! {
 	// on its own thread, so the token ends a slow open (a CANsub open, or waiting on the wire's
 	// first opener) as it ends every other wait; an open that lands after that is closed
 	//
-	// `app` CAPTURED, which is THIS App. It was `ap := app` captured, and under V3 that local alias
-	// is a COPY: the opener runs on its own thread, so the tap kept a pointer into that thread's
-	// stack, and the next send through it crashed once the thread was gone (the CAN diagnostic
-	// press, an access violation). check_cmds.sh refuses the alias (scripts/mut_alias.awk).
-	bus := transport.open_stoppable(fn [app, iface, phys, t, gen] () !transport.Bus {
-		return app.open_tap_phys(iface, phys, org_tx, t.chan, gen, false, false)
-	}, h.stop)!
+	// `app` is THIS App, never a local alias: under V3 `ap := app` in a `mut` receiver is a COPY,
+	// and the tap the open makes would keep a pointer into it (scripts/mut_alias.awk refuses one).
+	bus := transport.open_stoppable(&DiagOpening{
+		app:   unsafe { app }
+		iface: iface
+		phys:  phys
+		chan:  t.chan
+		gen:   gen
+		stop:  h.stop
+	})!
 	mut sc := isotp.on_bus(bus, phys, t.rx, t.tx, t.ext) or {
 		mut b := bus
 		b.close()

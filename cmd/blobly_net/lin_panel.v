@@ -88,14 +88,6 @@ fn (mut app App) start_lin() {
 	app.mu.unlock()
 }
 
-// lin_rows_fn is what a script asks for the run's LIN rows, at each lin.open.
-fn (app &App) lin_rows_fn() fn () []&lin.Row {
-	return fn [app] () []&lin.Row {
-		mut a := unsafe { app }
-		return a.lin_rows_now()
-	}
-}
-
 // lin_rows_now is the running run's LIN rows that started: what a script's lin.open reaches by
 // name. None while stopped. Any thread.
 fn (mut app App) lin_rows_now() []&lin.Row {

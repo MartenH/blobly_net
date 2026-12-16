@@ -27,6 +27,7 @@ module transport
 import log
 import net.websocket
 import sync
+import sync.stdatomic
 import time
 
 // CansubSpec is a parsed `cansub:` address.
@@ -128,6 +129,74 @@ mut:
 	// Signalled by health_loop as it returns: what close() waits on, bounded (cansub_health_join).
 	health_done chan bool
 	started     bool
+	// what the bus's stop and its silence setters capture, in place of the bus
+	cell &CansubCell = new_cansub_cell()
+}
+
+// CansubCell is what the closures a CANsub bus hands to its requests and to apply_silence capture,
+// made once per bus: V keeps what a closure captures for as long as the process runs, so they
+// capture this and never the bus, which the cell holds only while a reconcile is inside
+// apply_silence.
+@[heap]
+struct CansubCell {
+mut:
+	// set once close() has run; read atomically
+	closed u64
+	mu     sync.Mutex
+	// the bus while `users` reconciles are inside apply_silence, nil once none is
+	bus   &CansubBus = unsafe { nil }
+	users int
+	// the poll thread's readback for its probe, which that thread alone makes
+	pre ?bool
+	// true once close() has run: what the bus's requests ask
+	stop fn () bool = unsafe { nil }
+	// apply_phy_silence for an ordinary reconcile, and for the poll thread's probe
+	set   fn (bool) int = unsafe { nil }
+	probe fn (bool) int = unsafe { nil }
+}
+
+fn new_cansub_cell() &CansubCell {
+	mut c := &CansubCell{}
+	c.stop = fn [c] () bool {
+		return stdatomic.load_u64(&c.closed) != 0
+	}
+	c.set = fn [mut c] (silent bool) int {
+		return c.apply(silent, false)
+	}
+	c.probe = fn [mut c] (silent bool) int {
+		return c.apply(silent, true)
+	}
+	return c
+}
+
+// enter makes `b` the bus the setters reach until the matching leave; a probe (`force`) hands in
+// the poll thread's readback.
+fn (mut c CansubCell) enter(b &CansubBus, force bool, pre ?bool) {
+	c.mu.lock()
+	c.bus = b
+	c.users++
+	if force {
+		c.pre = pre
+	}
+	c.mu.unlock()
+}
+
+fn (mut c CansubCell) leave() {
+	c.mu.lock()
+	c.users--
+	if c.users == 0 {
+		c.bus = unsafe { nil }
+	}
+	c.mu.unlock()
+}
+
+// apply is the bus's apply_phy_silence, called by apply_silence between enter and leave.
+fn (mut c CansubCell) apply(silent bool, force bool) int {
+	c.mu.lock()
+	mut b := c.bus
+	pre := c.pre
+	c.mu.unlock()
+	return b.apply_phy_silence(silent, force, if force { pre } else { none })
 }
 
 // CansubStop carries what the reader thread and the bus both touch. `shared` rather than a plain
@@ -140,10 +209,9 @@ mut:
 	err     string
 	// A write failure: refuses every later send; the reader is unaffected — see fail_send.
 	send_err string
-	// Whether close() has run: its guard, SEPARATE from `running`. A bus that stopped itself
-	// (fail_send) has `running` false and a reader still holding the device's one WebSocket;
-	// guarded on `running`, close() returned at once and the hub admitted a reopen the device
-	// then refused (codex round 3 on #251).
+	// Whether close() has run: its guard. close() alone sets it, together with `running` false and
+	// the cell's `closed`, and nothing else clears `running`: a write failure sets `send_err`
+	// alone, and the reader holds the device's one WebSocket until close().
 	closed bool
 	// What the CONTROLLER was last configured to, which is not the same question as what this
 	// process's silence policy currently says — see reconcile_listen_only.
@@ -221,38 +289,45 @@ fn cansub_ws_logger() &log.Log {
 // repeats it), and the device's small session pool is what those leaks fill: on the bench, four
 // or five failed opens in a row left it answering nothing for a while. So the tries are few.
 fn cansub_ws_connect(url string, deadline time.Time) !&websocket.Client {
-	return cansub_connect_attempts[&websocket.Client](deadline, fn [url] () !&websocket.Client {
-		mut c := websocket.new_client(url, cansub_client_opts())!
-		c.connect()!
-		return c
-	})
-}
-
-// cansub_connect_attempts runs `connect` until it succeeds, giving it another go — at once,
-// there is nothing to wait for — when it failed only because the TLS handshake was
-// interrupted, up to cansub_connect_tries in total and never past `deadline`. Any other error
-// ends it immediately; the last interrupted error is what a caller sees when the tries run out.
-// The connected thing comes back as the RETURN VALUE: a V closure captures by value, so a
-// `mut` capture written inside `connect` would update a copy (the first draft did exactly that
-// and handed back nil).
-// @[markused]: V3 does not count generic call sites (cansub.v, cansub_http.v)
-@[markused]
-fn cansub_connect_attempts[T](deadline time.Time, connect fn () !T) !T {
-	mut last := IError(none)
-	for attempt := 1; attempt <= cansub_connect_tries; attempt++ {
-		c := connect() or {
-			if !cansub_handshake_interrupted(err) {
-				return err
-			}
-			last = err
-			if attempt == cansub_connect_tries || time.now() >= deadline {
-				break
-			}
+	mut tries := CansubAttempts{
+		deadline: deadline
+	}
+	for {
+		c := cansub_ws_try(url) or {
+			tries.failed(err)!
 			continue
 		}
 		return c
 	}
-	return error('${last.msg()} (handshake interrupted on every try)')
+}
+
+// cansub_ws_try is one try of cansub_ws_connect.
+fn cansub_ws_try(url string) !&websocket.Client {
+	mut c := websocket.new_client(url, cansub_client_opts())!
+	c.connect()!
+	return c
+}
+
+// CansubAttempts is the allowance a connect is given: another try — at once, there is nothing to
+// wait for — when a try failed only because the TLS handshake was interrupted, up to
+// cansub_connect_tries in total and never past `deadline`.
+struct CansubAttempts {
+	deadline time.Time
+mut:
+	failures int
+}
+
+// failed takes a try's error and answers none where another try is allowed, else the error to
+// return: any other error at once, as it is; the last interrupted one once the tries or the
+// deadline run out.
+fn (mut a CansubAttempts) failed(err IError) ! {
+	if !cansub_handshake_interrupted(err) {
+		return err
+	}
+	a.failures++
+	if a.failures >= cansub_connect_tries || time.now() >= a.deadline {
+		return error('${err.msg()} (handshake interrupted on every try)')
+	}
 }
 
 // cansub_connect_tries bounds the allowance: a handshake is interrupted by ONE signal, so a second
@@ -588,15 +663,17 @@ fn (mut b CansubBus) reconcile_listen_only(want bool, force bool) ! {
 	// changed behind our back — to PUT. A readback that failed reaches the lock as "not
 	// attempted": a wire we could not read is not written to, and not waited for either.
 	pre := if force { b.phy_listen_only() } else { ?bool(none) }
-	set := fn [mut b, force, pre] (silent bool) int {
-		return b.apply_phy_silence(silent, force, pre)
+	mut cell := b.cell
+	cell.enter(b, force, pre)
+	defer {
+		cell.leave()
 	}
 	if force {
 		// THE POLL THREAD PROBES: the device is asked even when the record says it is already
 		// where the policy wants it, because a REST device can be reconfigured behind our back.
-		apply_silence_probe(b.iface, want, set, cansub_silence_reason)!
+		apply_silence_probe(b.iface, want, cell.probe, cansub_silence_reason)!
 	} else {
-		apply_silence_explained(b.iface, want, set, cansub_silence_reason)!
+		apply_silence_explained(b.iface, want, cell.set, cansub_silence_reason)!
 	}
 }
 
@@ -1012,9 +1089,9 @@ pub fn (b &CansubBus) refusal(frame CanFrame) ?string {
 	return none
 }
 
-pub fn (mut b CansubBus) send(frame CanFrame, commit fn ()) ! {
+pub fn (mut b CansubBus) send(frame CanFrame, mut commit SharedCommit) ! {
 	// EVERYTHING IS DECIDED UNDER THE WRITE LOCK, AND THEN COMMITTED. The hub's token exists
-	// from commit() on and not before, so a refusal here — from state another thread may have
+	// from commit.publish() on and not before, so a refusal here — from state another thread may have
 	// changed a moment ago: a reader that stopped, a write that timed out, a controller the
 	// health thread found silent — is a refusal with no token to mis-match, and a failure
 	// after commit is a failed WRITE with the hub's grace, because the frame may have reached
@@ -1030,7 +1107,7 @@ pub fn (mut b CansubBus) send(frame CanFrame, commit fn ()) ! {
 	if reason := b.refusal(frame) {
 		return not_written(reason)
 	}
-	commit()
+	commit.publish()
 	b.ws.write(cansub_hdlc_wrap(body), .binary_frame) or {
 		// A WRITE THAT FAILED IS THE END OF THIS CONNECTION FOR WRITING. A timed-out write may have
 		// put the frame header or part of the payload on the stream before giving up; the next send
@@ -1058,11 +1135,7 @@ const cansub_health_join = 2 * time.second
 
 // closing is the stop the health thread's requests ask: true once close() has run.
 fn (b &CansubBus) closing() fn () bool {
-	return fn [b] () bool {
-		return !rlock b.stop {
-			b.stop.running
-		}
-	}
+	return b.cell.stop
 }
 
 // How long a health poll may wait for the device. Bounded by what Stop can tolerate rather than by
@@ -1320,6 +1393,7 @@ pub fn (mut b CansubBus) close() {
 		}
 		b.stop.closed = true
 		b.stop.running = false
+		stdatomic.store_u64(&b.cell.closed, 1)
 	}
 	// A FAULT MUST NOT OUTLIVE THE WIRE IT DESCRIBES — and the order here is the whole point.
 	// `running` goes false FIRST, so any reconcile that has not yet taken the wire lock attempts

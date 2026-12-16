@@ -217,15 +217,10 @@ fn (mut app App) open_in_editor(path string) {
 		app.notify('nothing to open yet')
 		return
 	}
-	a := &app
-	report := fn [a] (s string) {
-		mut ap := unsafe { a }
-		ap.notify(s)
-	}
 	argv := prefs.editor_argv(app.prefs.editor, path)
 	if argv.len == 0 {
-		ok, note := system_open(path, report)
-		app.notify(if ok { note } else { note })
+		_, note := system_open(app, path)
+		app.notify(note)
 		return
 	}
 	// A Windows editor reached through WSL interop (`notepad++.exe %s`) cannot read a Linux
@@ -240,7 +235,7 @@ fn (mut app App) open_in_editor(path string) {
 			}
 		}
 	}
-	launch_detached(args, report) or {
+	launch_detached(app, args) or {
 		app.notify('editor: ${err.msg()}')
 		return
 	}

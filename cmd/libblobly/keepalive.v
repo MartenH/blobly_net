@@ -36,34 +36,35 @@ fn (mut hd UdsHandle) stop_keep_alive_held() {
 	}
 }
 
-// keep_alive_host is how a keep-alive reaches handle hd's client: under its `mu`, while it is open
+// HandleReach is how a keep-alive reaches handle hd's client: under its `mu`, while it is open
 // and its connection is there. Through the handle's UdsReach, which the close empties: release and
 // failed run with `mu` held, so only within an acquire that found the handle.
-fn keep_alive_host(hd &UdsHandle) uds.KeepAliveHost {
-	reach := hd.reach
-	return uds.KeepAliveHost{
-		acquire: fn [reach] () ?&uds.Client {
-			mut h := unsafe { reach.hd }
-			if isnil(h) || stdatomic.load_i64(&h.halt.closing) != 0 {
-				return none
-			}
-			h.mu.lock()
-			if stdatomic.load_i64(&h.halt.closing) != 0 || h.lost || h.idle_lost != '' {
-				h.mu.unlock()
-				return none
-			}
-			return &h.conn.cli
-		}
-		release: fn [reach] () {
-			mut h := unsafe { reach.hd }
-			h.mu.unlock()
-		}
-		failed:  fn [reach] (err IError) {
-			mut h := unsafe { reach.hd }
-			if uds.failure_of(err) == .lost {
-				h.mark_lost() // the next call opens the connection again
-			}
-		}
+struct HandleReach {
+	reach &UdsReach
+}
+
+fn (mut r HandleReach) acquire() ?&uds.Client {
+	mut h := unsafe { r.reach.hd }
+	if isnil(h) || stdatomic.load_i64(&h.halt.closing) != 0 {
+		return none
+	}
+	h.mu.lock()
+	if stdatomic.load_i64(&h.halt.closing) != 0 || h.lost || h.idle_lost != '' {
+		h.mu.unlock()
+		return none
+	}
+	return &h.conn.cli
+}
+
+fn (mut r HandleReach) release() {
+	mut h := unsafe { r.reach.hd }
+	h.mu.unlock()
+}
+
+fn (mut r HandleReach) failed(err IError) {
+	mut h := unsafe { r.reach.hd }
+	if uds.failure_of(err) == .lost {
+		h.mark_lost() // the next call opens the connection again
 	}
 }
 
@@ -88,7 +89,9 @@ pub fn bb_uds_keep_alive(u i32, period_ms i32) i32 {
 	if period_ms == 0 {
 		return ok()
 	}
-	ka := uds.keep_alive(int(period_ms), keep_alive_host(hd)) or { return fail(bb_err, err.msg()) }
+	ka := uds.keep_alive_on(int(period_ms), HandleReach{
+		reach: hd.reach
+	}) or { return fail(bb_err, err.msg()) }
 	hd.kmu.lock()
 	hd.ka = ka
 	hd.kmu.unlock()

@@ -16,9 +16,9 @@ mut:
 	// a candump file's hash of the bytes it reads (canlog.LineStream.ident), which appending
 	// keeps, so a file still being recorded is not refused
 	ident() u64
-	// set_stop has the reader end (failure `stopped`) once `stop` answers true, asked as it reads;
+	// set_halt has the reader end (failure `stopped`) once `h` answers true, asked as it reads;
 	// a candump file asks at every chunk, an MF4 stream asks nothing
-	set_stop(stop fn () bool)
+	set_halt(h canlog.Halt)
 	close()
 }
 
@@ -49,7 +49,7 @@ fn (mut m Mf4Rows) ident() u64 {
 	return u64(m.mtime)
 }
 
-fn (mut m Mf4Rows) set_stop(_ fn () bool) {}
+fn (mut m Mf4Rows) set_halt(_ canlog.Halt) {}
 
 fn (mut m Mf4Rows) close() {
 	m.src.close()
@@ -81,8 +81,8 @@ fn (mut l LogRows) ident() u64 {
 	return l.s.ident
 }
 
-fn (mut l LogRows) set_stop(stop fn () bool) {
-	l.s.stop = stop
+fn (mut l LogRows) set_halt(h canlog.Halt) {
+	l.s.halt = h
 }
 
 fn (mut l LogRows) close() {

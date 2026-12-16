@@ -457,9 +457,9 @@ fn test_an_acknowledgement_survives_a_full_receive_queue() {
 	assert b.c.rx.len == bridge_queue_cap
 	// Several sends, none of their acknowledgements consumed before the next: all are kept, in
 	// order, behind the frames already queued.
-	commit := fn () {}
+	mut commit := SharedCommit{}
 	for i in 0 .. 3 {
-		drv.send(CanFrame{ id: 0x7E0, data: [u8(i)] }, commit)!
+		drv.send(CanFrame{ id: 0x7E0, data: [u8(i)] }, mut commit)!
 	}
 	mut acks := []u8{}
 	for {
@@ -697,9 +697,9 @@ fn test_a_reply_never_overtakes_the_acknowledgement_of_its_request() {
 	defer {
 		drv.close()
 	}
-	commit := fn () {}
+	mut commit := SharedCommit{}
 	for _ in 0 .. 20 {
-		drv.send(CanFrame{ id: 0x7E0, data: [u8(0x10)] }, commit)!
+		drv.send(CanFrame{ id: 0x7E0, data: [u8(0x10)] }, mut commit)!
 		first := drv.recv_shared(1000)!
 		second := drv.recv_shared(1000)!
 		assert first.tx_ack && first.frame.id == 0x7E0, 'the reply came first'
@@ -785,8 +785,8 @@ fn test_a_frame_received_before_a_send_comes_before_its_acknowledgement() {
 	}
 	// The pump has taken 0x111 and is stalled before writing it.
 	time.sleep(100 * time.millisecond)
-	commit := fn () {}
-	drv.send(CanFrame{ id: 0x7E0, data: [u8(2)] }, commit)!
+	mut commit := SharedCommit{}
+	drv.send(CanFrame{ id: 0x7E0, data: [u8(2)] }, mut commit)!
 	first := drv.recv_shared(1000)!
 	second := drv.recv_shared(1000)!
 	assert !first.tx_ack && first.frame.id == 0x111, 'the earlier frame came after the acknowledgement'

@@ -543,8 +543,8 @@ fn hub_fake_take(ch chan bool, what string) ! {
 	}
 }
 
-fn (mut d HubFakeDriver) send(frame CanFrame, commit fn ()) ! {
-	commit()
+fn (mut d HubFakeDriver) send(frame CanFrame, mut commit SharedCommit) ! {
+	commit.publish()
 	d.sent <- shared_clone_frame(frame)
 	if d.send_blocking {
 		// A stuck socket write: this send does not return until the test says so.
@@ -1900,4 +1900,67 @@ fn test_a_refusal_before_the_driver_leaves_no_pending_entry() {
 		return
 	}
 	assert false, 'brs without fd was sent'
+}
+
+// DiscardBus takes every frame and hears none, so a send on it costs the hub alone.
+struct DiscardBus {}
+
+fn (mut d DiscardBus) send(_ CanFrame) ! {}
+
+fn (mut d DiscardBus) recv(timeout_ms int) !CanFrame {
+	if timeout_ms > 0 {
+		time.sleep(timeout_ms * time.millisecond)
+	}
+	return error('timeout')
+}
+
+fn (mut d DiscardBus) close() {}
+
+fn (mut d DiscardBus) reconcile_silence(_ bool) ! {}
+
+fn (mut d DiscardBus) health() BusHealth {
+	return .unknown
+}
+
+fn (mut d DiscardBus) diagnostics() BusDiagnostics {
+	return BusDiagnostics{}
+}
+
+fn (mut d DiscardBus) error_counters() ErrorCounters {
+	return ErrorCounters{}
+}
+
+fn discard_make(_ string) !Bus {
+	return &DiscardBus{}
+}
+
+// a send on a shared wire keeps nothing once it returns: V keeps what a closure handed to a
+// function captures for as long as the process runs, so a commit closure made per send kept
+// every send's pending entry
+fn test_a_shared_send_keeps_nothing() {
+	$if !gcboehm ? {
+		println('shared sends: skipped, no Boehm heap in this build')
+		return
+	}
+	mut b := shared_open('hub:keeps-nothing', 'fake:keeps-nothing', discard_make) or { panic(err) }
+	defer {
+		b.close()
+	}
+	f := CanFrame{
+		id:   0x123
+		data: [u8(1), 2, 3, 4, 5, 6, 7, 8]
+	}
+	for _ in 0 .. 1000 {
+		b.send(f) or { panic(err) }
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 20000 {
+		b.send(f) or { panic(err) }
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20000 sends on a shared wire: the heap in use grew ${grown / 1024} KiB')
+	// a send keeps nothing: the bound is under 53 bytes a send, room for the collector's own noise
+	assert grown < 1024 * 1024, '20000 sends kept ${grown / 1024} KiB'
 }

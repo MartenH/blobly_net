@@ -817,6 +817,38 @@ fn test_a_multi_bus_sorted_group_keeps_its_record_order() {
 	assert ifaces.len == 2, 'expected two bus labels, got ${ifaces.keys()}'
 }
 
+fn test_a_loaded_recording_keeps_nothing_behind() {
+	$if !gcboehm ? {
+		println('loaded recordings: skipped, no Boehm heap in this build')
+		return
+	}
+	mut payloads := [][]u8{}
+	mut ids := []u32{}
+	mut buses := []u32{}
+	mut times := []f64{}
+	for i in 0 .. 2000 {
+		payloads << [u8(i), 1, 2, 3, 4, 5, 6, 7]
+		ids << u32(0x100 + i % 64)
+		buses << 0
+		times << f64(i) * 0.001
+	}
+	img := build_mlsd_multibus(payloads, ids, buses, times)
+	for _ in 0 .. 5 {
+		parse_log(img) or { panic(err) }
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 100 {
+		l := parse_log(img) or { panic(err) }
+		assert l.rows.len == 2000
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('100 recordings loaded: the heap in use grew ${grown / 1024} KiB')
+	// 100 recordings' rows and ordinals weigh 17 MiB: the bound holds none of them
+	assert grown < 2 * 1024 * 1024, '100 loaded recordings kept ${grown / 1024} KiB'
+}
+
 // Ordinals must be strictly increasing across the whole file, whatever mix of group kinds it
 // holds. The scale counts RAW records — VLSD payload records and stepped-over ones included —
 // so advancing it by the number of DECODED entries let a later group reuse ordinals an earlier

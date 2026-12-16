@@ -2,6 +2,8 @@ module script
 
 import os
 import time
+import blobly.flash
+import blobly.isotp
 
 fn test_exit_code_precedence() {
 	fail := TestResult{
@@ -288,4 +290,68 @@ fn test_the_deadline_stop_is_built_once() {
 	assert !a()
 	time.sleep(60 * time.millisecond)
 	assert a()
+}
+
+// a replay and a recording started under a deadline give up at the run's one deadline closure,
+// never at one made per start: V keeps what a closure handed to a function captures for as long
+// as the process runs
+fn test_a_replay_and_a_recording_give_up_at_the_one_deadline_stop() {
+	dir := os.join_path(os.temp_dir(), 'blobly_deadline_stop_${os.getpid()}')
+	os.mkdir_all(dir) or { panic(err) }
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	source := os.join_path(dir, 'in.log')
+	os.write_file(source, '(0.000000) can0 100#01\n(0.010000) can0 100#02\n') or { panic(err) }
+	mut env := new_env([ChanInfo{
+		name:  'R'
+		iface: 'inproc:DEADLINESTOP'
+	}]) or { panic(err) }
+	env.on_output = fn (s string) {}
+	defer {
+		env.close()
+	}
+	env.set_deadline(60_000)
+	env.run_source('
+		P = replay.start("R", { source = [[${source}]], paused = true })
+		W = record.start("R", [[${os.join_path(dir, 'out.log')}]])
+	') or { panic(err) }
+	assert env.replays.len == 1 && env.records.len == 1
+	assert voidptr(env.replays[0].give_up) == voidptr(env.at_deadline)
+	assert voidptr(env.records[0].give_up) == voidptr(env.at_deadline)
+	env.run_source('P:stop() W:stop()') or { panic(err) }
+}
+
+struct DeadlineAsks {
+mut:
+	n int
+}
+
+// a flash under a deadline gives up at the run's one deadline closure: a stand-in for it, set
+// after the connection was opened (so nothing of the connection asks it), is what the flash asks
+fn test_a_flash_gives_up_at_the_one_deadline_stop() {
+	wire := 'inproc:DEADLINEFLASH'
+	mut sim := flash.start_boot_sim(isotp.open_software(wire, flash.boot_tx, flash.tester_tx,
+		false) or { panic(err) })
+	image := os.join_path(os.temp_dir(), 'blobly_deadline_flash_${os.getpid()}.bin')
+	os.write_file(image, 'x'.repeat(64)) or { panic(err) }
+	mut env := new_env([ChanInfo{
+		name:  'BOOT'
+		iface: wire
+	}]) or { panic(err) }
+	env.on_output = fn (s string) {}
+	defer {
+		env.close()
+		sim.stop()
+		os.rm(image) or {}
+	}
+	env.run_source('D = uds.open("BOOT", { tx = 0x7B0, rx = 0x7B8 })') or { panic(err) }
+	mut asks := &DeadlineAsks{}
+	env.deadline = time.sys_mono_now() + 60 * u64(time.second)
+	env.at_deadline = fn [mut asks] () bool {
+		asks.n++
+		return false
+	}
+	env.run_source('flash.program(D, { image = [[${image}]], quiet = true })') or { panic(err) }
+	assert asks.n > 0
 }

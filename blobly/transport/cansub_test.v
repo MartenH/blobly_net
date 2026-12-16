@@ -829,14 +829,20 @@ fn test_a_failed_write_stops_the_bus_with_its_reason() {
 	// And a later send is refused BEFORE it commits — so the hub never publishes a token for
 	// it, and no acknowledgement grace exists for a send that was not attempted (codex rounds
 	// 9–17 on #251).
-	mut committed := false
-	b.send(CanFrame{ id: 0x123 }, fn [mut committed] () {
-		committed = true
-	}) or {
+	mut e := &SharedEntry{
+		driver: SharedNoDriver{}
+	}
+	mut commit := SharedCommit{
+		e:     e
+		entry: SharedPendingSend{
+			token: 1
+		}
+	}
+	b.send(CanFrame{ id: 0x123 }, mut commit) or {
 		assert err is NotWritten, 'a refused send must be NotWritten, got ${err}'
 		assert err.msg().contains('write timed out')
 	}
-	assert !committed, 'a refused send must not commit'
+	assert e.pending.len == 0, 'a refused send must not commit'
 	reason := b.refusal(CanFrame{ id: 0x123 }) or {
 		assert false, 'a bus over for writing must refuse'
 		'none'
@@ -865,4 +871,47 @@ fn test_a_failed_write_stops_the_bus_with_its_reason() {
 	assert !rlock r.stop {
 		r.stop.closed
 	}
+}
+
+// a CANsub bus's stop and its silence setters are made once per bus: V keeps what a closure handed
+// to a function captures for as long as the process runs, so asking for the stop or reconciling
+// makes none
+fn test_a_cansub_bus_s_requests_and_reconciles_keep_nothing() {
+	$if !gcboehm ? {
+		println('CANsub closures: skipped, no Boehm heap in this build')
+		return
+	}
+	forget_silence_claims()
+	defer {
+		forget_silence_claims()
+	}
+	iface := 'cansub:AAAA0006/1@500000'
+	mut b := &CansubBus{
+		iface: iface
+		spec:  parse_cansub_iface(iface) or { panic(err) }
+		rx:    chan CansubRecord{cap: 1}
+	}
+	stop := b.closing()
+	assert !stop(), 'a running bus must not stop its requests'
+	// with `running` false a reconcile asks nothing of the device
+	lock b.stop {
+		b.stop.running = false
+	}
+	for _ in 0 .. 1000 {
+		_ := b.closing()
+		b.reconcile_silence(true) or {}
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 20000 {
+		_ := b.closing()
+		b.reconcile_silence(true) or {}
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('20000 stops and reconciles of a CANsub bus: the heap in use grew ${grown / 1024} KiB')
+	assert grown < 1024 * 1024, '20000 stops and reconciles kept ${grown / 1024} KiB'
+	b.reader = spawn fn () {}()
+	b.close()
+	assert stop(), 'a closed bus must stop its requests'
 }

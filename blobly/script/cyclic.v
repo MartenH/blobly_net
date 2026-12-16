@@ -4,6 +4,7 @@
 // its client holds).
 module script
 
+import sync
 import blobly.cyclic
 import blobly.lua
 import blobly.transport
@@ -29,15 +30,11 @@ fn (mut env Env) start_sender(name string, spec cyclic.Spec) !int {
 		return error('"${name}" is a ${k} channel — not a CAN bus; nothing is transmitted on it')
 	}
 	spec.check() or { return error('${name}: ${err.msg()}') }
-	iface := ch.iface
-	row := env.row_of(name)
-	opener := env.opener
 	s := env.cyclic_host.start_cyclic(cyclic.Target{
-		iface: iface
-		row:   row
-		open:  fn [opener, iface, name, row] () !transport.Bus {
-			return transport.row_framed(opener(iface, name)!, iface, row)
-		}
+		iface: ch.iface
+		row:   env.row_of(name)
+		name:  name
+		open:  env.opener
 	}, spec) or { return error('${name}: ${err.msg()}') }
 	env.senders << s
 	return env.senders.len - 1
@@ -178,21 +175,30 @@ fn (mut c UdsConn) keep_alive(ms int) ! {
 	if ms == 0 {
 		return
 	}
-	mu := c.mu
-	cli := c.cli
-	c.ka = uds.keep_alive(ms, uds.KeepAliveHost{
-		acquire: fn [mu, cli] () ?&uds.Client {
-			mut m := unsafe { mu }
-			m.lock()
-			return cli
-		}
-		release: fn [mu] () {
-			mut m := unsafe { mu }
-			m.unlock()
-		}
+	c.ka = uds.keep_alive_on(ms, ConnReach{
+		mu:  c.mu
+		cli: c.cli
 	})!
 	c.ka_ms = ms
 }
+
+// ConnReach is how a connection's keep-alive reaches its client: under the connection's `mu`.
+struct ConnReach {
+mut:
+	mu  &sync.Mutex
+	cli &uds.Client
+}
+
+fn (mut r ConnReach) acquire() ?&uds.Client {
+	r.mu.lock()
+	return r.cli
+}
+
+fn (mut r ConnReach) release() {
+	r.mu.unlock()
+}
+
+fn (mut r ConnReach) failed(_ IError) {}
 
 // stop_keep_alive ends the connection's keep-alive, a failure it had not said kept to be said;
 // the period it had (0: none). A keep-alive still waiting for the lock when the stop's bound

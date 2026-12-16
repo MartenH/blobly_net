@@ -485,3 +485,77 @@ fn test_an_echo_stamped_before_its_send_was_noted_is_still_that_send() {
 	c := r.stop() or { panic(err) }
 	assert c.frames == 1 && c.ours == 1 && c.missed == 0, c.str()
 }
+
+// a recorder is let go once it stops: its watches are the registry's until they are unregistered
+// and hold it through nothing else (V keeps what a closure captures for as long as the process
+// runs, so a watch is no closure)
+fn test_a_stopped_recorder_is_let_go() {
+	$if !gcboehm ? {
+		println('recorder retention: skipped, no Boehm heap in this build')
+		return
+	}
+	path := os.join_path(os.temp_dir(), 'replay_gone_${os.getpid()}.log')
+	defer {
+		os.rm(path) or {}
+	}
+	// a recording whose second channel cannot be opened: its first channel's watch was registered
+	one := fn [path] () {
+		record(path, [Target{
+			name:  'A'
+			iface: 'inproc:RECGONE'
+		}, Target{
+			name:  'B'
+			iface: 'cansub:nochannel'
+		}]) or {
+			assert err.msg().contains('cannot open cansub:nochannel'), err.msg()
+			return
+		}
+		panic('a recording on a channel that cannot be opened started')
+	}
+	for _ in 0 .. 10 {
+		one()
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 200 {
+		one()
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('200 recordings that did not start: the heap in use grew ${grown / 1024} KiB')
+	// a recorder's queue to its writer alone is 40 KiB: the bound holds none of the 200
+	assert grown < 2 * 1024 * 1024, '200 recordings that did not start kept ${grown / 1024} KiB'
+}
+
+// a stopped replay is let go: the wait for room its worker's sends may make keeps no Session
+fn test_a_stopped_replay_is_let_go() {
+	$if !gcboehm ? {
+		println('replay retention: skipped, no Boehm heap in this build')
+		return
+	}
+	db := dbc()
+	// a channel name 64 KiB long: each Session's notes carry it
+	name := 'R'.repeat(64 * 1024)
+	one := fn [db, name] () {
+		mut s := start(demo, [Target{
+			name:  name
+			iface: 'inproc:RPTGONE'
+			db:    db
+		}], speed: 50) or { panic(err) }
+		st := s.stop()
+		assert st.ended
+	}
+	for _ in 0 .. 5 {
+		one()
+	}
+	gc_collect()
+	before := u64(gc_memory_use())
+	for _ in 0 .. 40 {
+		one()
+	}
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('40 replays started and stopped: the heap in use grew ${grown / 1024} KiB')
+	// each Session's notes alone are 64 KiB: the bound holds none of the 40
+	assert grown < 1024 * 1024, '40 replays started and stopped kept ${grown / 1024} KiB'
+}

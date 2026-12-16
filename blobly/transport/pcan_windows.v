@@ -27,6 +27,7 @@ module transport
 
 import sync.stdatomic
 import time
+import sync
 
 #include "pcan_shim.h"
 
@@ -83,6 +84,33 @@ mut:
 	// enough. COUNTED, not silent, and not fatal — see pcan_read_verdict; diagnostics() is how it
 	// reaches the Buses row (#213).
 	overruns u64
+	// set_silent writes the listen-only parameter on this channel (pcan_silence_setter)
+	set_silent fn (bool) int = unsafe { nil }
+}
+
+// PcanSetters holds each channel handle's listen-only setter (pcan_silence_setter).
+struct PcanSetters {
+mut:
+	mu sync.Mutex
+	by map[u16]fn (bool) int
+}
+
+__global pcan_setters = &PcanSetters{}
+
+// pcan_silence_setter is the setter apply_silence calls for channel `ch`: one closure per channel
+// handle for the life of the process, since V keeps every closure handed to a function or kept in
+// a field, with what it captures, and a reconcile runs on every receive.
+fn pcan_silence_setter(ch u16) fn (bool) int {
+	pcan_setters.mu.lock()
+	defer {
+		pcan_setters.mu.unlock()
+	}
+	if ch !in pcan_setters.by {
+		pcan_setters.by[ch] = fn [ch] (silent bool) int {
+			return int(C.ct_pcan_set_silent(ch, if silent { 1 } else { 0 }))
+		}
+	}
+	return pcan_setters.by[ch]
 }
 
 // open_pcan parses `pcan:<channel>[@<bitrate>]`, loads PCANBasic.dll and initializes
@@ -152,9 +180,10 @@ pub fn open_pcan(spec string, iface string) !&PcanBus {
 			note_silence_applied(iface, silent)
 		}
 		return &PcanBus{
-			channel: handle
-			iface:   iface
-			fd:      true
+			channel:    handle
+			iface:      iface
+			fd:         true
+			set_silent: pcan_silence_setter(handle)
 		}
 	}
 	baud := pcan_baud(bitrate)!
@@ -166,8 +195,9 @@ pub fn open_pcan(spec string, iface string) !&PcanBus {
 		note_silence_applied(iface, silent)
 	}
 	return &PcanBus{
-		channel: handle
-		iface:   iface
+		channel:    handle
+		iface:      iface
+		set_silent: pcan_silence_setter(handle)
 	}
 }
 
@@ -181,10 +211,7 @@ pub fn open_pcan(spec string, iface string) !&PcanBus {
 // PCANBasic spells it as a channel PARAMETER (`CAN_SetValue` with `PCAN_LISTEN_ONLY`), which is
 // taken at any time and needs no bus bounce, unlike canlib.
 pub fn (mut b PcanBus) reconcile_silence(want bool) ! {
-	ch := b.channel
-	apply_silence(b.iface, want, fn [ch] (silent bool) int {
-		return int(C.ct_pcan_set_silent(ch, if silent { 1 } else { 0 }))
-	})!
+	apply_silence(b.iface, want, b.set_silent)!
 }
 
 // open_pcan_bus adapts open_pcan to the shared registry's factory signature. It takes the FULL

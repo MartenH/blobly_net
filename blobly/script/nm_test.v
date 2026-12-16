@@ -36,6 +36,45 @@ fn nm_key(v nm.View) string {
 	return s
 }
 
+// recv is the model's next event: a frame, or a read that found nothing; the reference listener
+// is fed it first and its reading recorded as made.
+fn (mut x NmModel) recv(ms int) !transport.CanFrame {
+	ev := x.evs[x.i]
+	x.i++
+	x.t = ev.t
+	if ev.frame {
+		x.ref.feed(ev.id, false, false, ev.data, ev.t)
+	} else {
+		x.ref.idle(ev.t)
+	}
+	x.produced << nm_key(x.ref.reading())
+	if !ev.frame {
+		return error('timeout')
+	}
+	return transport.CanFrame{
+		id:   ev.id
+		data: ev.data
+	}
+}
+
+fn (mut x NmModel) frame(f transport.CanFrame) {
+	x.lis.feed(f.id, f.extended, f.rtr, f.data, x.t)
+}
+
+fn (mut x NmModel) idle() {
+	x.lis.idle(x.t)
+}
+
+fn (mut x NmModel) expired() bool {
+	return false
+}
+
+// holds records the reading offered; the wait is met once every event is read.
+fn (mut x NmModel) holds(v nm.View) bool {
+	x.offered << nm_key(v)
+	return x.i >= x.evs.len
+}
+
 fn nm_events(n int) []NmEv {
 	ids := [u32(0x511), 0x513, 0x515, 0x522, 0x100]
 	cbvs := [u8(0), nm.cbv_ready_to_sleep, nm.cbv_active_wakeup, nm.cbv_repeat_request, nm.cbv_pn_info]
@@ -68,7 +107,7 @@ fn nm_events(n int) []NmEv {
 
 // Every reading a wait's listener makes — after each frame, and after each read that found
 // nothing — is offered to the wait's predicate, whatever the timeout and however close the
-// events: read_loop and nm_asks (what nm_read asks with) over synthetic events, the listener's
+// events: read_loop and NmAsks (what nm_read asks with) over synthetic events, the listener's
 // readings against a reference listener fed the same events.
 fn test_an_nm_wait_offers_every_reading_its_listener_makes() {
 	for seed in 0 .. 400 {
@@ -80,44 +119,12 @@ fn test_an_nm_wait_offers_every_reading_its_listener_makes() {
 			lis: nm.new_listener(cfg)
 			ref: nm.new_listener(cfg)
 		}
-		ops := ReadOps{
-			recv:    fn [m] (ms int) !transport.CanFrame {
-				mut x := unsafe { m }
-				ev := x.evs[x.i]
-				x.i++
-				x.t = ev.t
-				if ev.frame {
-					x.ref.feed(ev.id, false, false, ev.data, ev.t)
-				} else {
-					x.ref.idle(ev.t)
-				}
-				x.produced << nm_key(x.ref.reading())
-				if !ev.frame {
-					return error('timeout')
-				}
-				return transport.CanFrame{
-					id:   ev.id
-					data: ev.data
-				}
-			}
-			frame:   fn [m] (f transport.CanFrame) {
-				mut x := unsafe { m }
-				x.lis.feed(f.id, f.extended, f.rtr, f.data, x.t)
-			}
-			idle:    fn [m] () {
-				mut x := unsafe { m }
-				x.lis.idle(x.t)
-			}
-			expired: fn () bool {
-				return false
-			}
+		mut done := NmAsks{
+			lis: m.lis
+			ask: m
 		}
-		held := read_loop(ops, time.sys_mono_now() + u64(10 * time.second), true, 100, nm_asks(m.lis,
-			fn [m] (v nm.View) bool {
-			mut x := unsafe { m }
-			x.offered << nm_key(v)
-			return x.i >= x.evs.len // every event read: the wait is met
-		})) or { panic(err) }
+		held := read_loop(mut m, time.sys_mono_now() + u64(10 * time.second), true, 100, mut
+			done) or { panic(err) }
 		assert held
 		assert m.offered == m.produced, 'seed ${seed}, timeout ${timeout} ms: ${m.produced.len} readings made, ${m.offered.len} offered'
 	}
@@ -234,4 +241,43 @@ fn test_nm_release_acts_on_the_row_own_nodes_only() {
 struct RunFlag {
 mut:
 	on bool
+}
+
+// an NM or J1939 wait keeps nothing once it returns: V keeps what a closure passed to another
+// function captures for as long as the process runs
+fn test_a_wait_keeps_nothing_once_it_returns() {
+	$if !gcboehm ? {
+		println('wait retention: skipped, no Boehm heap in this build')
+		return
+	}
+	mut env := new_env([
+		ChanInfo{
+			name:  'body'
+			iface: 'inproc:NMWAITGONE'
+			nm:    nm.Config{
+				lo:         0x500
+				hi:         0x53F
+				timeout_ms: 100
+			}
+		},
+	]) or { panic(err) }
+	env.on_output = fn (s string) {}
+	defer { env.close() }
+	waits := '
+		test("waits", function()
+			for i = 1, 2000 do
+				nm.expect_asleep("body", 0)
+				j1939.messages("body", 0)
+			end
+		end)
+	'
+	env.run_source(waits)!
+	gc_collect()
+	before := u64(gc_memory_use())
+	env.run_source(waits)!
+	gc_collect()
+	grown := i64(u64(gc_memory_use()) - before)
+	println('2000 NM and J1939 waits: the heap in use grew ${grown / 1024} KiB')
+	assert env.passed() == 2, env.results.filter(!it.ok).map(it.msg).str()
+	assert grown < 256 * 1024, '2000 NM and J1939 waits kept ${grown / 1024} KiB'
 }
