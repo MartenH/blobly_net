@@ -20,27 +20,47 @@ __global (
 // where it carries none (a software bus) — so an unstamped frame's time is when THIS reader read
 // it, and two readers of one such frame each have their own.
 pub fn received_at(f CanFrame, host_ns i64) i64 {
-	if f.placed_ns != 0 {
-		return f.placed_ns // placed once at ingress, the same for every reader
-	}
+	return received_times(f, host_ns).at
+}
+
+// RxTimes is a received frame's place (`at`, received_at's answer) and its STEADY time: on the
+// same host timeline, but placed by its clock domain's first frame of the run, so the difference
+// between two frames' steady times in one domain is exactly the difference between their raw
+// stamps (timebase.Domain.steady). A cadence is measured on `steady`, a frame is placed beside
+// others by `at`; for a frame with no stamp, or one on the host clock, they are one time.
+pub struct RxTimes {
+pub:
+	at     i64
+	steady i64
+}
+
+// received_times is received_at with the frame's steady time beside it, under one lock.
+pub fn received_times(f CanFrame, host_ns i64) RxTimes {
 	host_clock := on_host_clock(f.hw_domain)
+	// placed once at ingress, the same for every reader
+	if f.placed_ns != 0 {
+		return RxTimes{f.placed_ns, if f.steady_ns != 0 { f.steady_ns } else { f.placed_ns }}
+	}
 	if t := timebase.unestimated(f.hw_domain, f.hw_ns, host_ns, host_clock) {
-		return t // no estimate to read: no lock to take
+		return RxTimes{t, t} // no estimate to read: no lock to take
 	}
-	mut t := host_ns
+	mut at := host_ns
+	mut st := host_ns
 	lock rx_clock {
-		t = rx_clock.p.place(f.hw_domain, f.hw_ns, host_ns, host_clock)
+		at, st = rx_clock.p.place_steady(f.hw_domain, f.hw_ns, host_ns, host_clock)
 	}
-	return t
+	return RxTimes{at, st}
 }
 
 // placed_at_ingress is a received frame with its place fixed (`placed_ns`) by the backend's own
 // prompt receipt `host_ns`, before any reader has it queued: every reader then gives it that time,
 // and a reader's delay never reaches the estimate.
 pub fn placed_at_ingress(f CanFrame, host_ns i64) CanFrame {
+	t := received_times(f, host_ns)
 	return CanFrame{
 		...f
-		placed_ns: received_at(f, host_ns)
+		placed_ns: t.at
+		steady_ns: t.steady
 	}
 }
 

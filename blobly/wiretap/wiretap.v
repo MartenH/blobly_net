@@ -64,6 +64,9 @@ struct Provisional {
 	t_ms    f64  // when the echo was read
 	first   bool // this claim was the first on the record
 	esi     bool // the received frame's, which echo identity leaves out
+	// the received frame's receive stamp, which echo identity leaves out too (CanFrame.hw_ns)
+	hw_ns     i64
+	hw_domain string
 mut:
 	ctx u64 // the caller's identity for what it did with the echo (attach)
 }
@@ -76,7 +79,7 @@ pub:
 	monitor int
 	t_ms    f64
 	iface   string             // the wire, as wire_key spells it
-	frame   transport.CanFrame // as received, ESI included
+	frame   transport.CanFrame // as received, ESI and the receive stamp included
 	ctx     u64                // as attached to the refused send's claim, else none_ctx
 	first   bool               // the refused send's claim was the first on it
 	done    bool               // the refused send was accounted for at note() (Claim.done)
@@ -371,11 +374,13 @@ pub fn (mut r Ring) claim_noted_by(monitor int, iface string, f transport.CanFra
 			r.items[i].claimed << monitor
 			if p.open {
 				pv := Provisional{
-					monitor: monitor
-					t_ms:    t_ms
-					first:   first
-					esi:     f.esi
-					ctx:     none_ctx
+					monitor:   monitor
+					t_ms:      t_ms
+					first:     first
+					esi:       f.esi
+					hw_ns:     f.hw_ns
+					hw_domain: f.hw_domain
+					ctx:       none_ctx
 				}
 				if !p.has_prov0 {
 					r.items[i].prov0 = pv
@@ -562,7 +567,9 @@ pub fn (mut r Ring) refuse(seq u64) []Reclaim {
 			iface:   p.iface
 			frame:   transport.CanFrame{
 				...f
-				esi: pv.esi
+				esi:       pv.esi
+				hw_ns:     pv.hw_ns
+				hw_domain: pv.hw_domain
 			}
 			ctx:     pv.ctx
 			first:   pv.first

@@ -68,7 +68,7 @@ fn C.ct_vector_load() int
 fn C.ct_vector_open(u32, u32, int, &i32, &u64, &voidptr, &u64, int, u32, u32, u32, u32, u32, u32, u32, u32, u32, &u32) int
 fn C.ct_vector_write(int, u64, u32, u8, &u8, int, int) int
 fn C.ct_vector_write_fd(int, u64, u32, u8, &u8, int, int, int, int, &u8) int
-fn C.ct_vector_read(int, voidptr, &u32, &u8, &u8, &i32, &i32, int, &i32, int, &i32, &i32, &i32, &i32, &i32, u32, &i32) int
+fn C.ct_vector_read(int, voidptr, &u32, &u8, &u8, &i32, &i32, int, &i32, int, &i32, &i32, &i32, &i32, &i32, u32, &i32, &u64) int
 fn C.ct_vector_close(int, u64, u64, voidptr)
 fn C.ct_vector_present(u32) int
 fn C.ct_vector_diag() int
@@ -111,6 +111,8 @@ mut:
 	// health() only REQUESTS a report; the reply rides the queue the reader is already
 	// emptying — the drain-and-hunt alternative lost data frames mid-run (self-review).
 	last_chip int = -1
+	// the clock domain of this port's receive stamps (vector_clock_domain), set once at open
+	domain string
 }
 
 // open_vector parses `vector:<channel>[@<bitrate>][,<option>...]`, loads vxlapi64.dll, resolves the
@@ -264,7 +266,18 @@ pub fn open_vector(spec string) !&VectorBus {
 		notify: notify
 		silent: s.silent
 		fd:     s.fd
+		domain: vector_stamp_domain(s.channel, vector_device_of(s.channel), s.fd)
 	}
+}
+
+// vector_device_of is the device an application channel is assigned to, or none where that cannot
+// be read now.
+fn vector_device_of(app_channel int) ?VectorDevice {
+	hw, assigned := vector_assignment(app_channel) or { return none }
+	if !assigned {
+		return none
+	}
+	return VectorDevice{hw.hw_type, hw.hw_index}
 }
 
 pub fn (mut b VectorBus) send(f CanFrame) ! {
@@ -403,6 +416,7 @@ pub fn (mut b VectorBus) recv(timeout_ms int) !CanFrame {
 	mut isfd := i32(0)
 	mut brs := i32(0)
 	mut esi := i32(0)
+	mut stamp := u64(0)
 	pfd := if b.fd { 1 } else { 0 }
 	started := time.sys_mono_now()
 	mut skipped := 0
@@ -413,7 +427,7 @@ pub fn (mut b VectorBus) recv(timeout_ms int) !CanFrame {
 		mut skips := i32(0)
 		mut overruns := i32(0)
 		r = C.ct_vector_read(b.port, b.notify, &id, &ln, &data[0], &ext, &rtr, timeout_ms, &chip,
-			pfd, &isfd, &brs, &esi, &errs, &skips, vector_overrun_mask(b.fd), &overruns)
+			pfd, &isfd, &brs, &esi, &errs, &skips, vector_overrun_mask(b.fd), &overruns, &stamp)
 		if chip >= 0 {
 			b.last_chip = chip
 		}
@@ -449,14 +463,18 @@ pub fn (mut b VectorBus) recv(timeout_ms int) !CanFrame {
 	for i in 0 .. int(ln) {
 		out[i] = data[i]
 	}
+	// THE DEVICE'S OWN RECEIVE TIME (#149): a foreign clock, placed by transport.received_at. A
+	// stamp of 0 is none, never a time.
 	return CanFrame{
-		id:       id & 0x1FFF_FFFF
-		extended: ext != 0
-		rtr:      rtr != 0
-		fd:       isfd != 0
-		brs:      brs != 0
-		esi:      esi != 0
-		data:     out
+		id:        id & 0x1FFF_FFFF
+		extended:  ext != 0
+		rtr:       rtr != 0
+		fd:        isfd != 0
+		brs:       brs != 0
+		esi:       esi != 0
+		data:      out
+		hw_ns:     i64(stamp)
+		hw_domain: if stamp != 0 { b.domain } else { '' }
 	}
 }
 

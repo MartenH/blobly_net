@@ -58,6 +58,7 @@ mut:
 	ring    [slots]Slot
 	newest  i64 // the most recent slot delivered into
 	offset  i64 // the minimum over the live slots: what map() adds
+	anchor  i64 // the first frame's gap, never moved: what steady() adds
 	n       u64
 }
 
@@ -75,6 +76,9 @@ pub fn (mut d Domain) observe(hw_ns i64, host_ns i64) {
 	if !d.started || s > d.newest {
 		// the first frame, or the window slid: recompute from what is still inside — at most ten
 		// times a second per domain, so the per-frame cost stays O(1)
+		if !d.started {
+			d.anchor = gap
+		}
 		d.started = true
 		d.newest = s
 		d.put(s, gap)
@@ -93,6 +97,19 @@ pub fn (d &Domain) map(hw_ns i64) ?i64 {
 		return none
 	}
 	return hw_ns + d.offset
+}
+
+// steady places a hardware stamp on the host's timeline by the domain's FIRST observation, which no
+// later frame moves: the difference between two steady times of one domain is exactly the
+// difference between their raw stamps. It is what a cadence within a domain is measured on — `map`
+// moves whenever the estimate does, so two frames mapped at different moments can come out closer
+// together, or in the other order, than their stamps say (#149, codex on #353). Off the host clock
+// by the first frame's delivery delay and by the drift since; none before anything was observed.
+pub fn (d &Domain) steady(hw_ns i64) ?i64 {
+	if !d.started {
+		return none
+	}
+	return hw_ns + d.anchor
 }
 
 // observed is how many frames this domain has been fed.
@@ -161,6 +178,24 @@ pub fn (mut p Placer) place(domain string, hw_ns i64, host_ns i64, host_clock bo
 	}
 	d.observe(hw_ns, host_ns)
 	return d.map(hw_ns) or { host_ns }
+}
+
+// place_steady is `place` and the frame's steady time together (Domain.steady): for a frame with no
+// stamp, or one already on the host clock, the two are the same time.
+pub fn (mut p Placer) place_steady(domain string, hw_ns i64, host_ns i64, host_clock bool) (i64, i64) {
+	t := p.place(domain, hw_ns, host_ns, host_clock)
+	if domain == '' || host_clock {
+		return t, t
+	}
+	d := p.domains[domain] or { return t, t }
+	return t, d.steady(hw_ns) or { t }
+}
+
+// steady is the steady time of a stamp in a domain already observed (Domain.steady), without
+// observing it: for a frame placed earlier, at ingress. None for a domain not observed this run.
+pub fn (p &Placer) steady(domain string, hw_ns i64) ?i64 {
+	d := p.domains[domain] or { return none }
+	return d.steady(hw_ns)
 }
 
 // unestimated is a frame's place where no domain's estimate is needed: its receipt when it has no

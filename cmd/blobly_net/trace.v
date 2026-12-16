@@ -16,7 +16,13 @@ import tracecolor
 
 struct TraceRow {
 	t_ms f64
-	ch   string
+	// How far the frame's STEADY time lies from t_ms (transport.RxTimes): 0 for a frame with no
+	// receive stamp or one on the host clock, and for every row written at emit. Within one foreign
+	// clock domain, t_ms + stamp_d differ by exactly the raw stamps' difference, where t_ms moves
+	// with the domain's estimate — so the `cycle (ms)` column is measured on it and the row is
+	// placed by t_ms (#149).
+	stamp_d f64
+	ch      string
 	// TX | TX-S | REP | RX. The old `dir` answered "did I press send", never "whose frame is
 	// this" — and our own sends come back to the monitor, so they landed in the same RX pile as
 	// the device under test's. TX-S is still a TX: the simulation is us. REP is the one that is
@@ -786,8 +792,12 @@ fn (mut app App) settle_echo_locked(rc wiretap.Reclaim, emit_rec u64) bool {
 				k := gkey_frame(org_rx, c.name, dest, rc.frame)
 				disp, reading := app.j1939_frame_locked(dest, dest, rc.frame, app.lookup_name_on(dest,
 					rc.frame.id, rc.frame.extended))
+				// placed as rx_loop places every received row: by its receive stamp, read when the
+				// echo was (#149)
+				rt := transport.received_times(rc.frame, i64(app.t0_ns) + i64(rc.t_ms * 1_000_000.0))
 				app.push_row_locked(TraceRow{
-					t_ms:    rc.t_ms
+					t_ms:    f64(rt.at - i64(app.t0_ns)) / 1_000_000.0
+					stamp_d: f64(rt.steady - rt.at) / 1_000_000.0
 					ch:      c.name
 					origin:  org_rx
 					id:      rc.frame.id

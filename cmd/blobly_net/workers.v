@@ -931,8 +931,11 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// THE ROW'S TIME: the frame's own receive stamp (#149), except for our own echo — its row was
 		// written at emit on host time, and a transfer it completes follows that row. Placed for EVERY
 		// frame, echoes and paused ones included, so a foreign clock's estimate keeps learning.
-		placed := transport.received_at(f, i64(host_ns))
+		rt := transport.received_times(f, i64(host_ns))
+		placed := rt.at
 		row_t_ms := if ours { t_ms } else { f64(placed - i64(a.t0_ns)) / 1_000_000.0 }
+		// the row's cadence on its raw stamps (TraceRow.stamp_d): none for our own echo's row
+		row_stamp_d := if ours { 0.0 } else { f64(rt.steady - rt.at) / 1_000_000.0 }
 		// The recording follows the WIRE, so its order is observation order — the only order
 		// that is actually true. Our own frame is written HERE, when it comes back, under the
 		// channel of the row it confirmed: recording at emit instead let a fast responder's
@@ -1045,6 +1048,7 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 			disp, reading := a.j1939_frame_locked(want_dest, want_dest, f, name)
 			a.push_row_locked(TraceRow{
 				t_ms:    row_t_ms
+				stamp_d: row_stamp_d
 				ch:      chname
 				origin:  org_rx
 				id:      f.id
@@ -1069,8 +1073,8 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// like a frame: not while paused.
 		if tp_done.len > 0 {
 			// at the completing frame's own time, so the message never lands after its last packet
-			a.j1939_push_tp_locked(tp_done, tp_ch, want_dest, want_dest, row_t_ms, tp_origin, false,
-				!a.paused, !a.paused, 0)
+			a.j1939_push_tp_locked(tp_done, tp_ch, want_dest, want_dest, row_t_ms, row_stamp_d,
+				tp_origin, false, !a.paused, !a.paused, 0)
 		}
 		// A TraceRsp (per core) reports the capture state + freeze CAUSE — the only way to tell a
 		// trigger-frozen dump from a manual stop. Update it even while the table is paused: the

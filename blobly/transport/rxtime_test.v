@@ -156,3 +156,50 @@ fn test_the_in_process_bus_clears_a_placement_with_the_stamp() {
 	f := rx.recv(1000) or { panic(err) }
 	assert f.placed_ns == 0
 }
+
+// A cadence is the raw stamps' (#149): a late first frame and a prompt second are 10 ms apart on
+// the wire, `at` puts them 5 ms apart as the estimate moves under them, `steady` 10 ms.
+fn test_a_steady_time_keeps_the_raw_cadence_while_the_placement_moves() {
+	reset_receive_clock()
+	f1 := CanFrame{
+		hw_ns:     10_000_000
+		hw_domain: 'rxtime-steady'
+	}
+	f2 := CanFrame{
+		hw_ns:     20_000_000
+		hw_domain: 'rxtime-steady'
+	}
+	r1 := received_times(f1, 1_016_000_000) // delivered 6 ms after the wire
+	r2 := received_times(f2, 1_021_000_000) // delivered 1 ms after
+	assert r1.at == r1.steady
+	assert r2.at - r1.at == 5_000_000
+	assert r2.steady - r1.steady == 10_000_000
+	assert received_at(f2, 1_021_000_000) == r2.at
+}
+
+fn test_a_frame_on_the_host_clock_or_unstamped_has_one_time() {
+	k := received_times(CanFrame{ hw_ns: 7_000_000, hw_domain: socketcan_domain }, 9_000_000)
+	assert k.at == 7_000_000 && k.steady == 7_000_000
+	u := received_times(CanFrame{}, 9_000_000)
+	assert u.at == 9_000_000 && u.steady == 9_000_000
+}
+
+// A frame placed at ingress keeps its place AND its steady time, both fixed then: read after a
+// Start reset the clock and the domain was seen again, it still has its own run's.
+fn test_a_frame_placed_at_ingress_keeps_the_steady_time_of_its_run() {
+	reset_receive_clock()
+	a := placed_at_ingress(CanFrame{ hw_ns: 50_000_000, hw_domain: 'rxtime-ing2' }, 2_070_000_000)
+	b := placed_at_ingress(CanFrame{ hw_ns: 60_000_000, hw_domain: 'rxtime-ing2' }, 2_060_100_000)
+	ra := received_times(a, 5_000_000_000)
+	rb := received_times(b, 5_000_000_000)
+	assert ra.at == a.placed_ns && rb.at == b.placed_ns
+	assert rb.steady - ra.steady == 10_000_000
+	reset_receive_clock()
+	placed_at_ingress(CanFrame{ hw_ns: 90_000_000, hw_domain: 'rxtime-ing2' }, 9_000_000_000)
+	rc := received_times(b, 5_000_000_000)
+	assert rc.at == rb.at && rc.steady == rb.steady
+	// an unstamped frame placed at ingress: one time
+	u := placed_at_ingress(CanFrame{}, 7_000_000)
+	ru := received_times(u, 8_000_000)
+	assert ru.at == 7_000_000 && ru.steady == 7_000_000
+}

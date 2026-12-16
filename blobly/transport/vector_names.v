@@ -933,3 +933,67 @@ const vector_can_queue_overflow = u32(0x100)
 pub fn vector_overrun_mask(fd bool) u32 {
 	return if fd { vector_can_queue_overflow } else { vector_event_flag_overrun }
 }
+
+// vector_clock_domain is the clock domain (CanFrame.hw_domain, #149) of the receive stamps of the
+// ports of one PROTOCOL on one Vector device. The device is (hwType, hwIndex), whose channels stamp
+// with the device's clock, so a delta between two of them — a gateway's latency across CH1 and CH3
+// — is a raw-stamp delta: measured for two ports of one channel (identical stamps), across two
+// channels assumed. The protocol is part of it because the two read different fields — a classic
+// port XLevent.timeStamp, a CAN-FD port XLcanRxEvent.timeStampSync — and nothing measured says the
+// two share a zero; two domains are placed against each other by estimate, which costs a classic
+// row and an FD row of one device the exact delta and nothing more. Spelled like the device part
+// of transport.physical_wire_key's `vector-hw:` triple.
+pub fn vector_clock_domain(hw_type int, hw_index int, fd bool) string {
+	return 'vector-hw:${hw_type}:${hw_index}/${vector_protocol_word(fd)}'
+}
+
+fn vector_protocol_word(fd bool) string {
+	return if fd { 'fd' } else { 'classic' }
+}
+
+// VectorDevice is the device an application channel was read to be assigned to.
+pub struct VectorDevice {
+pub:
+	hw_type  int
+	hw_index int
+}
+
+// The device each application channel was last read to be assigned to (vector_stamp_domain).
+__global (
+	vector_devices shared VectorDevices
+)
+
+struct VectorDevices {
+mut:
+	by_channel map[int]VectorDevice
+}
+
+// vector_stamp_domain is the clock domain of an open port's receive stamps: by the device `read`
+// found application channel `app_channel` assigned to, which it remembers; where the read failed —
+// XL's generic error, so a passing failure looks like any other — by the device the channel was
+// last read to have, so a port opened in that moment does not split one clock into two domains;
+// and with neither, the channel's own (`vector:<n>/…`), which no other channel shares, so nothing
+// is compared across channels on a guess. A channel read to another device takes that one: an
+// assignment moved between runs is followed.
+pub fn vector_stamp_domain(app_channel int, read ?VectorDevice, fd bool) string {
+	mut dev := VectorDevice{}
+	mut known := false
+	if d := read {
+		dev = d
+		known = true
+		lock vector_devices {
+			vector_devices.by_channel[app_channel] = d
+		}
+	} else {
+		rlock vector_devices {
+			if d := vector_devices.by_channel[app_channel] {
+				dev = d
+				known = true
+			}
+		}
+	}
+	if !known {
+		return 'vector:${app_channel}/${vector_protocol_word(fd)}'
+	}
+	return vector_clock_domain(dev.hw_type, dev.hw_index, fd)
+}
