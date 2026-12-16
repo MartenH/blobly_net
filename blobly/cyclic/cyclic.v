@@ -149,12 +149,23 @@ pub:
 	running   bool
 }
 
+// SenderReach is how a sender's transfer asks whether to stop: V keeps what a closure captures for
+// as long as the process runs, so the transfer's stop closure captures this, never the sender. It
+// holds the sender only while a wire has it (from `join` until the wire lets it go), so a sender
+// stopped, or refused before it was sent, is let go with its spec and frame.
+@[heap]
+struct SenderReach {
+mut:
+	s &Sender = unsafe { nil }
+}
+
 @[heap]
 pub struct Sender {
 	iface string // the wire it is sent on, and the row it is sent as ('' none)
 	row   string
 mut:
 	mu      sync.Mutex
+	reach   &SenderReach = &SenderReach{} // for its transfer's stop, until its wire lets it go
 	spec    Spec
 	wire    &Wire = unsafe { nil }
 	stamper sim.E2eStamper     // the loop's alone
@@ -189,9 +200,10 @@ pub fn new_sender(spec Spec, iface string, row string) !&Sender {
 	if spec.by_message && spec.e2e && spec.message.e2e_declared() {
 		s.windows = sim.declared_windows(spec.message)!
 	}
-	s.tp.stop_by(fn [s] () bool {
-		mut me := unsafe { s }
-		return me.stopping()
+	reach := s.reach
+	s.tp.stop_by(fn [reach] () bool {
+		mut me := unsafe { reach.s }
+		return isnil(me) || me.stopping()
 	})
 	return s
 }
@@ -209,8 +221,14 @@ fn (mut s Sender) stopping() bool {
 pub fn (mut s Sender) join(mut w Wire) ! {
 	s.mu.lock()
 	s.wire = w
+	s.reach.s = s // its transfer asks it from here until the wire lets it go
 	s.mu.unlock()
-	w.add(s)!
+	w.add(s) or {
+		s.mu.lock()
+		s.reach.s = unsafe { nil }
+		s.mu.unlock()
+		return err
+	}
 }
 
 // start sends `spec` on `bus`, which the sender owns from here (closed when its loop ends, and on
@@ -282,6 +300,8 @@ fn (mut s Sender) quit(mut bus transport.Bus) {
 fn (mut s Sender) let_go(failure string) {
 	s.mu.lock()
 	s.out = false
+	// its transfer is asked nothing more: the wire's loop, which asks it, let it go
+	s.reach.s = unsafe { nil }
 	if failure != '' {
 		s.error = failure
 	}

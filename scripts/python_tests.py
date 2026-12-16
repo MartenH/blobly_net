@@ -27,6 +27,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PYTEST = ["pytest==9.1.1", "pytest-xdist==3.8.0"]
 WORKERS = "4"  # the CI runners' cores
 STEP_TIMEOUT_S = 900
+# --capture=sys on Linux: what the engine writes to fd 2 is not captured, so a native abort's own
+# message reaches the log (captured by fd, it went with the worker that died). Not on Windows,
+# where execnet points a worker's fd 2 at NUL: there fd capture keeps it in a failed test's report.
+CAPTURE = ["--capture=sys"] if sys.platform.startswith("linux") else []
+SUITE = ["-m", "pytest", "-v", *CAPTURE, "-n", WORKERS, "python/tests"]
 
 
 def venv_python(env_dir):
@@ -68,12 +73,12 @@ def run(interpreter, lib, wheel):
         ok = True
         if lib:
             env = dict(base, BLOBLY_LIB=os.path.abspath(lib))
-            ok &= step("source tree", [py, "-I", "-m", "pytest", "-v", "-n", WORKERS, "python/tests"], env)
+            ok &= step("source tree", [py, "-I", *SUITE], env)
         if wheel:
             if not step("install the wheel", pip + [os.path.abspath(wheel)], base):
                 return False
             env = dict(base, BLOBLY_TEST_INSTALLED="1")
-            ok &= step("installed wheel", [py, "-I", "-m", "pytest", "-v", "-n", WORKERS, "python/tests"], env)
+            ok &= step("installed wheel", [py, "-I", *SUITE], env)
     return ok
 
 

@@ -10,6 +10,7 @@
 #
 #   V=/path/to/v             the compiler (default: `v` on PATH)
 #   CHECK_OS="linux windows macos" targets to check (default: all three)
+#   CHECK_JOBS=N             checks at once (default: one per core, at most 8)
 set -u
 V="${V:-v}"
 targets="${CHECK_OS:-linux windows macos}"
@@ -21,17 +22,37 @@ MINGW* | MSYS* | CYGWIN*) VMODULES="$(cygpath -m "$PWD/vmodules")" ;;
 *) VMODULES="$PWD/vmodules" ;;
 esac
 export VMODULES
+jobs="${CHECK_JOBS:-}"
+if [ -z "$jobs" ]; then
+	jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
+	[ "$jobs" -le 8 ] || jobs=8
+fi
+case "$jobs" in
+0* | *[!0-9]*) echo "check_cmds: CHECK_JOBS is a number above 0, not '$jobs'" >&2; exit 2 ;;
+esac
+out="$(mktemp -d)" || exit 2
+trap 'rm -rf "$out"' EXIT
+trap 'exit 130' INT TERM # dash runs no EXIT trap for a signal
+export V out
+# one check: its output into a file, and a second file only where it passed
+for d in cmd/*/; do
+	for os in $targets; do printf '%s %s\n' "$os" "${d%/}"; done
+done | xargs -n 2 -P "$jobs" sh -c '
+	log="$out/$(basename "$2").$1"
+	"$V" -os "$1" -enable-globals -path "@vlib|libs|@vmodules" -check "$2" >"$log" 2>&1 && : >"$log.ok"
+	exit 0' check
 fail=0
 n=0
+# judged by what each check left, so one that never ran is a failure too
 for d in cmd/*/; do
 	d="${d%/}"
 	for os in $targets; do
 		n=$((n + 1))
-		if out="$("$V" -os "$os" -enable-globals -path '@vlib|libs|@vmodules' -check "$d" 2>&1)"; then
-			:
-		else
+		log="$out/$(basename "$d").$os"
+		if [ ! -e "$log.ok" ]; then
 			fail=$((fail + 1))
-			printf 'FAIL %s (-os %s)\n%s\n' "$d" "$os" "$out"
+			printf 'FAIL %s (-os %s)\n' "$d" "$os"
+			cat "$log"
 		fi
 	done
 done

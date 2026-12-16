@@ -112,12 +112,12 @@ pub fn bb_flash_program(u i32, image &u8, n i32, opts &C.bb_flash_opts, out &C.b
 			hd.conn.cli.state = uds.ConnState{}
 			hd.fmu.lock()
 			hd.flashing = false
-			stdatomic.store_i64(&hd.cancel, 0)
+			stdatomic.store_i64(&hd.halt.cancel, 0)
 			hd.fmu.unlock()
 		}
-		cancel := &hd.cancel
-		cancelled := fn [cancel] (err IError) IError {
-			if stdatomic.load_i64(cancel) != 0 {
+		halt := hd.halt
+		cancelled := fn [halt] (err IError) IError {
+			if stdatomic.load_i64(&halt.cancel) != 0 {
 				return flash.Failed{
 					text: 'flash cancelled (bb_flash_cancel or bb_uds_cancel): ${err}'
 				}
@@ -130,7 +130,7 @@ pub fn bb_flash_program(u i32, image &u8, n i32, opts &C.bb_flash_opts, out &C.b
 			progress: o.progress
 			ctx:      o.ctx
 			quiet:    o.quiet != 0
-			cancel:   &hd.cancel
+			cancel:   &hd.halt.cancel
 		}
 		mut ch := hd.conn.ch
 		sink.note('${hd.row_name} 0x${ch.tx_id:X}/0x${ch.rx_id:X} @0x${o.base.hex()}, sw_version ${o.sw_version}')
@@ -142,7 +142,7 @@ pub fn bb_flash_program(u i32, image &u8, n i32, opts &C.bb_flash_opts, out &C.b
 			on_exchange: hd.conn.cli.on_exchange // the handle's last exchange is the session's
 		}, mut sink) or {
 			e := cancelled(err)
-			if e is flash.Failed && stdatomic.load_i64(cancel) != 0 {
+			if e is flash.Failed && stdatomic.load_i64(&halt.cancel) != 0 {
 				hd.mark_lost() // a DoIP read it cut may have left the stream mid-message
 			}
 			return e
@@ -174,7 +174,7 @@ pub fn bb_flash_cancel(u i32) i32 {
 	}
 	hd.fmu.lock()
 	if hd.flashing {
-		stdatomic.store_i64(&hd.cancel, 1)
+		stdatomic.store_i64(&hd.halt.cancel, 1)
 	}
 	hd.fmu.unlock()
 	return ok()

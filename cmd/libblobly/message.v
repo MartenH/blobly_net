@@ -96,12 +96,12 @@ pub fn bb_message_send(h i32, row i32, m i32, p &C.bb_payload, timeout_ms i32) i
 		hd.leave()
 	}
 	// a cancel asked before this send is not this send's
-	stdatomic.store_i64(&hd.cancel, 0)
+	stdatomic.store_i64(&hd.halt.cancel, 0)
 	// as the row it is attached to, framed for that row and the wire in one policy read (framing.v)
 	mut bus := transport.Bus(hd.bus)
 	j1939.send_message_within(mut bus, transport.CanFrame{ ...frame, row: hd.row }, msg.j1939,
 		int(timeout_ms), hd.send_stop) or {
-		if stdatomic.load_i64(&hd.cancel) != 0 {
+		if stdatomic.load_i64(&hd.halt.cancel) != 0 {
 			return fail(bb_err_cancelled, 'send: cancelled: ${err.msg()}')
 		}
 		if err is j1939.ConnError && err.end == .timeout {
@@ -117,7 +117,7 @@ pub fn bb_message_send(h i32, row i32, m i32, p &C.bb_payload, timeout_ms i32) i
 @[export: 'bb_message_cancel']
 pub fn bb_message_cancel(h i32) i32 {
 	mut hd := enter(h) or { return fail(bb_err_handle, 'no open bus handle ${h}') }
-	stdatomic.store_i64(&hd.cancel, 1)
+	stdatomic.store_i64(&hd.halt.cancel, 1)
 	hd.leave()
 	return ok()
 }

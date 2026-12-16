@@ -13,10 +13,11 @@ import blobly.udsconn
 @[heap]
 struct IsotpHandle {
 mut:
-	ch      &isotp.SoftChannel
-	users   i64
-	closing i64
-	data    []u8 // the last message received, for bb_isotp_data
+	ch    &isotp.SoftChannel
+	users i64
+	// `closing`: bb_isotp_close has begun; the channel's stop_requested captures this alone (Halt)
+	halt &Halt = &Halt{}
+	data []u8 // the last message received, for bb_isotp_data
 }
 
 __global (
@@ -44,9 +45,9 @@ pub fn bb_isotp_open(r i32, tx i64, rx i64, out &C.bb_uds_target) i32 {
 	mut hd := &IsotpHandle{
 		ch: c
 	}
-	closing := &hd.closing
-	c.stop_requested = fn [closing] () bool {
-		return stdatomic.load_i64(closing) != 0
+	halt := hd.halt
+	c.stop_requested = fn [halt] () bool {
+		return stdatomic.load_i64(&halt.closing) != 0
 	}
 	bb_mu.lock()
 	h := bb_isotp_next
@@ -76,7 +77,7 @@ fn with_isotp(h i32, call fn (mut hd IsotpHandle) i32) i32 {
 	defer {
 		stdatomic.add_i64(&hd.users, -1)
 	}
-	if stdatomic.load_i64(&hd.closing) != 0 {
+	if stdatomic.load_i64(&hd.halt.closing) != 0 {
 		return fail(bb_err_handle, 'the ISO-TP handle was closed')
 	}
 	return call(mut hd)
@@ -170,7 +171,7 @@ pub fn bb_isotp_close(h i32) i32 {
 	}
 	bb_isotp.delete(int(h))
 	bb_mu.unlock()
-	stdatomic.store_i64(&hd.closing, 1)
+	stdatomic.store_i64(&hd.halt.closing, 1)
 	for stdatomic.load_i64(&hd.users) > 0 {
 		time.sleep(time.millisecond)
 	}

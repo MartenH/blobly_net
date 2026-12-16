@@ -69,6 +69,17 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   two bound watch predicates to a snapshot. Spell the alias `:= &app`, or capture `app`.
   `scripts/check_cmds.sh` refuses the copy (`scripts/mut_alias.awk`, fixtures in
   `mut_alias_test.sh`); a snapshot that is meant says so with `// copy:` on its line.
+- 🟡 **Under V3 a closure keeps what it captures for as long as the process runs.** V holds every
+  closure's context in a process-wide table (`g_closure.live`, `vlib/builtin/closure`) and frees
+  one only where the compiler sees its end (a spawned or immediately called closure, a local that
+  does not escape), so a closure stored in a field — or passed as an argument — that
+  captures a handle, or a pointer into one, keeps the handle and all it holds after it is closed.
+  Measured on libblobly (#723, found chasing a Python suite worker that aborted in `bb_bus_open`):
+  a bus closed with a thousand frames queued kept ~200 KB through the stop closures it and its
+  newest-frame view kept. The closures a handle keeps capture a small flag (`Halt`, `NewestHalt`) or a
+  cell the close empties (`UdsReach`, `SenderReach`); `test_a_closed_view_is_let_go` and
+  `test_a_closed_handle_lets_its_queued_frames_go` hold it. A closure made per call still costs its
+  context per call; a UDS request through libblobly grows the process ~1.4 KB, not yet traced.
 
 - 🟡 **`-prod` makes a hot loop O(len) per call when the frame holds a pointerful array BY
   VALUE.** **Fixed upstream, and the fix is now in our pin** — see the end of this entry. The
