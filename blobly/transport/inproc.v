@@ -136,6 +136,7 @@ pub fn (mut b InprocBus) send(frame CanFrame) ! {
 	f.hw_ns = 0
 	f.hw_domain = ''
 	f.placed_ns = 0
+	f.steady_ns = 0
 	// UNDER the registry's read lock, and through a push that either lands the frame or reports
 	// the queue full, taking the subscriber's queue lock only for a slot's copy (or the ring's
 	// growth, once per size), so nothing here waits for a subscriber to read while holding the

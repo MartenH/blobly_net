@@ -731,12 +731,26 @@ fn test_vector_open_note_is_the_last_open_of_that_channel() {
 	assert vector_open_note('vector:7') == none, 'an open that got the full queue clears it'
 }
 
-// One device, one clock: every channel of a VN1630A stamps in one domain, and another device —
-// another hwIndex of the type, or another type — in its own. The spelling is the device part of a
-// physical wire's `vector-hw:<type>:<index>:<channel>`.
-fn test_vector_clock_domain_is_the_device() {
-	assert vector_clock_domain(57, 0) == 'vector-hw:57:0'
-	assert vector_clock_domain(57, 1) != vector_clock_domain(57, 0)
-	assert vector_clock_domain(1, 0) != vector_clock_domain(57, 0)
-	assert 'vector-hw:57:0:2'.starts_with(vector_clock_domain(57, 0) + ':')
+// One device, one clock per protocol: the classic ports of a VN1630A stamp in one domain and its
+// CAN-FD ports in another (two XL fields), and another device — another hwIndex of the type, or
+// another type — in its own.
+fn test_vector_clock_domain_is_the_device_and_protocol() {
+	assert vector_clock_domain(57, 0, true) == 'vector-hw:57:0/fd'
+	assert vector_clock_domain(57, 0, false) == 'vector-hw:57:0/classic'
+	assert vector_clock_domain(57, 1, true) != vector_clock_domain(57, 0, true)
+	assert vector_clock_domain(1, 0, true) != vector_clock_domain(57, 0, true)
+}
+
+// A failed assignment read takes the device the channel was last read to have, so one clock is
+// not split into two domains by a passing failure; a channel never read has its own; a channel read
+// to another device follows it.
+fn test_vector_stamp_domain_remembers_the_device() {
+	ch := 4711 // a channel no other test reads
+	assert vector_stamp_domain(ch, none, true) == 'vector:4711/fd'
+	assert vector_stamp_domain(ch, VectorDevice{57, 0}, true) == 'vector-hw:57:0/fd'
+	assert vector_stamp_domain(ch, none, true) == 'vector-hw:57:0/fd'
+	assert vector_stamp_domain(ch, none, false) == 'vector-hw:57:0/classic'
+	assert vector_stamp_domain(ch, VectorDevice{57, 1}, true) == 'vector-hw:57:1/fd'
+	assert vector_stamp_domain(ch, none, true) == 'vector-hw:57:1/fd'
+	assert vector_stamp_domain(ch + 1, none, true) == 'vector:4712/fd'
 }

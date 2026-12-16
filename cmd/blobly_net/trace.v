@@ -792,8 +792,12 @@ fn (mut app App) settle_echo_locked(rc wiretap.Reclaim, emit_rec u64) bool {
 				k := gkey_frame(org_rx, c.name, dest, rc.frame)
 				disp, reading := app.j1939_frame_locked(dest, dest, rc.frame, app.lookup_name_on(dest,
 					rc.frame.id, rc.frame.extended))
+				// placed as rx_loop places every received row: by its receive stamp, read when the
+				// echo was (#149)
+				rt := transport.received_times(rc.frame, i64(app.t0_ns) + i64(rc.t_ms * 1_000_000.0))
 				app.push_row_locked(TraceRow{
-					t_ms:    rc.t_ms
+					t_ms:    f64(rt.at - i64(app.t0_ns)) / 1_000_000.0
+					stamp_d: f64(rt.steady - rt.at) / 1_000_000.0
 					ch:      c.name
 					origin:  org_rx
 					id:      rc.frame.id

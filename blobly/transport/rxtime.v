@@ -39,14 +39,7 @@ pub fn received_times(f CanFrame, host_ns i64) RxTimes {
 	host_clock := on_host_clock(f.hw_domain)
 	// placed once at ingress, the same for every reader
 	if f.placed_ns != 0 {
-		if f.hw_domain == '' || host_clock {
-			return RxTimes{f.placed_ns, f.placed_ns}
-		}
-		mut st := f.placed_ns
-		rlock rx_clock {
-			st = rx_clock.p.steady(f.hw_domain, f.hw_ns) or { f.placed_ns }
-		}
-		return RxTimes{f.placed_ns, st}
+		return RxTimes{f.placed_ns, if f.steady_ns != 0 { f.steady_ns } else { f.placed_ns }}
 	}
 	if t := timebase.unestimated(f.hw_domain, f.hw_ns, host_ns, host_clock) {
 		return RxTimes{t, t} // no estimate to read: no lock to take
@@ -63,9 +56,11 @@ pub fn received_times(f CanFrame, host_ns i64) RxTimes {
 // prompt receipt `host_ns`, before any reader has it queued: every reader then gives it that time,
 // and a reader's delay never reaches the estimate.
 pub fn placed_at_ingress(f CanFrame, host_ns i64) CanFrame {
+	t := received_times(f, host_ns)
 	return CanFrame{
 		...f
-		placed_ns: received_at(f, host_ns)
+		placed_ns: t.at
+		steady_ns: t.steady
 	}
 }
 

@@ -266,19 +266,18 @@ pub fn open_vector(spec string) !&VectorBus {
 		notify: notify
 		silent: s.silent
 		fd:     s.fd
-		domain: vector_domain_of(s.channel)
+		domain: vector_stamp_domain(s.channel, vector_device_of(s.channel), s.fd)
 	}
 }
 
-// vector_domain_of is the clock domain of an open application channel's receive stamps: its
-// device's (vector_clock_domain), or the application channel's own where the assignment cannot be
-// read — a domain no other channel shares, so nothing is compared across channels on a guess.
-fn vector_domain_of(app_channel int) string {
-	hw, assigned := vector_assignment(app_channel) or { return 'vector:${app_channel}' }
+// vector_device_of is the device an application channel is assigned to, or none where that cannot
+// be read now.
+fn vector_device_of(app_channel int) ?VectorDevice {
+	hw, assigned := vector_assignment(app_channel) or { return none }
 	if !assigned {
-		return 'vector:${app_channel}'
+		return none
 	}
-	return vector_clock_domain(hw.hw_type, hw.hw_index)
+	return VectorDevice{hw.hw_type, hw.hw_index}
 }
 
 pub fn (mut b VectorBus) send(f CanFrame) ! {

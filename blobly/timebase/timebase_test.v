@@ -261,7 +261,6 @@ fn test_the_placer_keeps_each_domain_apart_and_forgets_them_on_reset() {
 	assert p.place('a', 1 * sec, 50 * sec, false) == 50 * sec
 }
 
-
 // The codex finding on #353, as a test: a late first frame sets the estimate, a prompt one lowers
 // it, and the two frames' MAPPED times come out 5.1 ms apart though their stamps are 10 ms apart.
 // Their steady times are 10 ms apart, as the stamps are.
