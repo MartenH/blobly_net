@@ -2618,6 +2618,27 @@ fn test_the_schemas_a_description_is_merged_by_are_its_inputs() {
 		os.symlink(target, other)!
 		assert arxml_fingerprint(mf)! != linked
 	}
+	// one schema named by `schema`, or by a schema directory that is that file, is an input too
+	one := os.join_path(dir, 'xsd', 'r', 'LAX.Xsd')
+	for key in ['schema', 'schema_dir'] {
+		os.write_file(mf, 'paths = ["net/"]\n${key} = "xsd/r/LAX.Xsd"\n')!
+		assert arxml_inputs([mf])!.deps.map(os.file_name(it)) == ['sys.arxmodel.toml', 'LAX.Xsd'], key
+		before := arxml_fingerprint(mf)!
+		os.write_file(one, os.read_file(one)! + '\n')!
+		assert arxml_fingerprint(mf)! != before, key
+	}
+	// and a read under it that fails on an import no read has found yet is not cached: repaired,
+	// it is read again
+	os.write_file(mf, 'paths = ["net/"]\nschema = "xsd/r/LAX.Xsd"\n')!
+	late := os.join_path(dir, 'other', 'L.xsd')
+	os.write_file(late, '<broken')!
+	os.write_file(one, lax_schema.replace('IMPORT', '<xsd:import namespace="urn:late" schemaLocation="../../other/L.xsd"/>'))!
+	if _, _ := load_arxml_content(mf) {
+		assert false, 'read with its import broken'
+	}
+	os.write_file(late, '<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:late"/>')!
+	fixed, _ := load_arxml_content(mf)!
+	assert fixed.clusters.len == 1
 	// and the configuration naming the schema directory is one
 	cfg_home := os.join_path(dir, 'cfg')
 	os.mkdir_all(os.join_path(cfg_home, 'arxmodel'))!
