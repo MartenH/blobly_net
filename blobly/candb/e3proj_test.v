@@ -88,9 +88,11 @@ fn test_a_file_that_is_not_an_e3_project_is_refused() {
 }
 
 // A list written at its key's own indentation (PyYAML's default, so E3's) reads like an indented one.
-fn test_compact_sequences_are_indented() {
-	assert indent_compact_sequences('a:\n  b:\n  - x\n  # c\n  - y\n  c: 1\nd:\n- z\ne: 2\n') == 'a:\n  b:\n    - x\n    # c\n    - y\n  c: 1\nd:\n  - z\ne: 2\n'
-	assert indent_compact_sequences('a:\n  - x\n') == 'a:\n  - x\n'
+fn test_compact_sequences_read_like_indented_ones() {
+	compact := e3_doc('a:\n  b:\n  - x\n  # c\n  - y\n  c: 1\nd:\n- z\ne: 2\n')!
+	indented := e3_doc('a:\n  b:\n    - x\n    # c\n    - y\n  c: 1\nd:\n  - z\ne: 2\n')!
+	assert compact.to_json() == indented.to_json()
+	assert compact.to_json() == '{"a":{"b":["x","y"],"c":1},"d":["z"],"e":2}'
 }
 
 // An E3 project is a database reference like a model file: its selection is the input set, the

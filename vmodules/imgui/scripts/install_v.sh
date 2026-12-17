@@ -7,8 +7,9 @@
 #
 # <ref> is a full commit hash or a branch name (master). V bootstraps from a C snapshot
 # of itself (github.com/vlang/vc); a commit of V is built from the snapshot made from
-# that commit when vc has one (its subject names the V commit), so an older V does not
-# depend on the newest snapshot still being able to compile it. Prints the V commit.
+# that commit when vc has one (its subject names the V commit), else from the newest
+# snapshot made before it, so an older V does not depend on the newest snapshot still
+# being able to compile it. Prints the V commit.
 #
 # Environment:
 #   V_URL   the V remote (default https://github.com/vlang/v)
@@ -41,7 +42,9 @@ if [ -n "$VC_SHA" ]; then
 	echo "vc snapshot $VC_SHA (made from V $SHA)"
 	git -C "$DEST/vc" -c advice.detachedHead=false checkout -q "$VC_SHA"
 else
-	echo "vc has no snapshot of V $SHA yet; using the newest one, $(git -C "$DEST/vc" rev-parse HEAD)"
+	VC_SHA="$(git -C "$DEST/vc" log -1 --format=%H --before="$(git -C "$DEST" log -1 --format=%cI)")"
+	echo "vc has no snapshot of V $SHA; using the newest one made before it, $VC_SHA"
+	git -C "$DEST/vc" -c advice.detachedHead=false checkout -q "$VC_SHA"
 fi
 
 # `make` would update vc to its newest snapshot; fetch tcc on its own, then build with

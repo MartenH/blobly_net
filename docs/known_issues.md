@@ -22,14 +22,15 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   The GUI's trace ring did it on every trim (`for r in app.trace[..drop]` before the delete):
   ~120 MB/s of its 180 at 18 simulated buses, and two to three collections a second. Walk an
   array you trim by index.
-- 🔴 **A local named `near`, `far` or `small` breaks the Windows build, and only there.** V3
-  emits a V local under its own name unless it is a C keyword (`naming.reserved_words`), and
-  `<windows.h>` defines `near` and `far` as empty macros (`small` as `char`), so `near := ...`
-  becomes `bool = ...` and mingw stops with `expected identifier or '(' before '=' token` deep in
-  `src.c`. Linux, and `check_cmds.sh`'s `-os windows -check`, never see it: nothing compiles the C
-  against windows.h but the mingw jobs. Hit by #725 (`near`, `far`). Name a local anything else.
-  Fixed upstream (vlang/v#31065 renames `near` and `far`, commit d79bf76 `small`), after the
-  pinned V: this entry goes with the next joint `.v-version` bump.
+- 🟢 **A local named `near`, `far` or `small` broke the Windows build, and only there (pin
+  `5f7d4d0`).** V3 emitted a V local under its own name unless it was a C keyword
+  (`naming.reserved_words`), and `<windows.h>` defines `near` and `far` as empty macros (`small`
+  as `char`), so `near := ...` became `bool = ...` and mingw stopped with `expected identifier or
+  '(' before '=' token` deep in `src.c`. Linux, and `check_cmds.sh`'s `-os windows -check`, never
+  saw it: nothing compiles the C against windows.h but the mingw jobs. Hit by #725 (`near`,
+  `far`). Fixed upstream (vlang/v#31065 renames `near` and `far`, commit d79bf76 `small`); the
+  pins since `26dcf9e` emit all three as `__v3_internal_symbol_macro_<name>` (checked on
+  `26dcf9e` and `a9c119a` with a mingw cross-build).
 - 🟢 **V3 does not embed a `$embed_file` outside `-prod`.** The generated C carries the build
   machine's ABSOLUTE path and `.uncompressed = NULL`; `.data()` reads that file at run time and
   **panics** when it is missing (`-d embed_only` does not change it; `-prod` does embed). On the
@@ -82,10 +83,10 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   frees the closures a frame of work made when its owner reclaims them, and so cannot serve a
   closure freed by a close from another thread. Separately, a runtime bug kept slot 0 of every
   closure page after the first even for a closure V does release (`closure_is_managed` rejected
-  offset 0 while `closure_alloc` handed slot 0 out): fixed upstream by vlang/v#34415
-  (a9c119a, 2026-12-16), in no released V and not yet in the `.v-version` pin, so until the pin
-  moves past it a closure V does release (called at once, spawned) is still kept now and then,
-  the one that lands in a page's slot 0. Measured on libblobly (#723, found
+  offset 0 while `closure_alloc` handed slot 0 out, so a closure V does release — called at
+  once, spawned — was still kept now and then, the one that landed in a page's slot 0): fixed
+  upstream by vlang/v#34415 (a9c119a, 2026-12-16), which reserves slot 0 on every page, and in
+  the `.v-version` pin since `a9c119a`. Measured on libblobly (#723, found
   chasing a Python suite worker that aborted in `bb_bus_open`): a bus closed with a thousand
   frames queued kept ~200 KB through the stop closures it and its newest-frame view kept; and,
   found in #783, a UDS request through libblobly kept its call's arguments through the callback
@@ -232,7 +233,7 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
   by value (`transport.copied`) or reading it from its owner rather than through a local copy;
   `allocated_bytes` tests (`blobly/wiretap/bench_test.v`, `blobly/*/alloc_test.v`,
   `blobly/headless/send_alloc_test.v`) pin what is left in bytes.
-- 🟡 **A local that `chan.try_pop` writes into is moved to the heap (pin `26dcf9e`).**
+- 🟡 **A local that `chan.try_pop` writes into is moved to the heap (pins `26dcf9e` and `a9c119a`).**
   `mut f := T{}` then `ch.try_pop(mut f)` makes V allocate `f` on the heap where it is declared,
   one allocation of the element per call: the transform treats a struct local passed to a
   `voidptr` parameter as escaping (callback userdata), and `try_pop`'s destination is one. A plain
@@ -434,7 +435,7 @@ Status key: 🔴 open · 🟡 worked around · 🟢 fixed, kept for the reason �
 - 🟡 **V will NOT self-compile on the Windows runner — CI must DOWNLOAD a prebuilt V.**
   `makev.bat` hangs at `Compiling v_stage.exe`, independent of bootstrap compiler, final compiler,
   disk and Defender (every combination timed out at up to 90 min; the same build is ~100 s
-  locally). And there's no fallback: V's newest *release* (0.5.2) is not the V3 this repo is pinned to. So `windows.yml` downloads a zipped V from this repo's
+  locally). And there's no fallback: V's newest *release* (0.5.3) is not the V3 commit this repo is pinned to. So `windows.yml` downloads a zipped V from this repo's
   **`v-toolchain`** release. **If that release or its asset disappears, the Windows job breaks** —
   re-mint the asset whenever the V pin moves, with `scripts/mint_windows_v.sh`: it cross-builds
   the pinned V3 for Windows from Linux (mingw-w64) and zips it with its checkout. V3 bakes the

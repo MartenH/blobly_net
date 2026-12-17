@@ -255,7 +255,8 @@ fn test_senders_of_one_source_address_on_a_wire_take_turns() {
 		})
 		time.sleep(time.millisecond)
 	}
-	assert th.wait() == ''
+	send_err := th.wait()
+	assert send_err == ''
 	mut got := []transport.CanFrame{}
 	for _ in 0 .. a.len + b.len {
 		got << rx.recv(500) or { panic(err) }

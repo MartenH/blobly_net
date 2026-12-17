@@ -49,8 +49,8 @@ and weekly:
 
 | V | commit | |
 |---|---|---|
-| pinned | V 0.5.2 [`26dcf9e`](https://github.com/vlang/v/commit/26dcf9e474007a845354d4c428431639796864dd) (2026-12-02) | the version v-imgui is developed with |
-| master | the newest commit at the time of each CI run; last tested locally: V 0.5.2 [`26dcf9e`](https://github.com/vlang/v/commit/26dcf9e474007a845354d4c428431639796864dd) (2026-12-02) | |
+| pinned | V 0.5.3 [`a9c119a`](https://github.com/vlang/v/commit/a9c119a22676dc2a9994c3d84cba1f9eaf250754) (2026-12-16) | the version v-imgui is developed with |
+| master | the newest commit at the time of each CI run; last tested locally: V 0.5.3 [`a9c119a`](https://github.com/vlang/v/commit/a9c119a22676dc2a9994c3d84cba1f9eaf250754) (2026-12-16) | |
 
 The same code works with both: there are no version-specific branches. Other recent V
 versions probably work too; older ones may lack what the generated binding relies on.
@@ -63,7 +63,7 @@ which is how CI installs both.
 |---|---|---|---|---|---|
 | Linux x86-64 | gcc/g++ | the system's (apt packages), linked dynamically | 3.0, GLSL 130 | `linux-x86_64` (built on Ubuntu 22.04) | CI (Ubuntu 24.04, Mesa llvmpipe under xvfb) and locally (Ubuntu 24.04, WSLg) |
 | Windows x86-64 | MinGW-w64 gcc with the UCRT runtime ([MSYS2](https://www.msys2.org) UCRT64) | bundled: built from pinned sources into static libraries | 3.0, GLSL 130 | `windows-x86_64-mingw-ucrt` | CI (`windows-2025`, Mesa llvmpipe for Windows) and locally (Windows 11, MSYS2 gcc 16, a GPU) |
-| macOS arm64 (Apple silicon, macOS 11+) | Apple clang (Xcode command line tools) | bundled, as on Windows | 3.2 core, GLSL 150 | `macos-arm64` | CI only (`macos-14`): there is no maintainer Mac, and the runner has no accelerated OpenGL, so the host tests are skipped there (see [CI](#ci)) |
+| macOS arm64 (Apple silicon, macOS 11+) | Apple clang (Xcode command line tools) | bundled, as on Windows | 3.2 core, GLSL 150 | `macos-arm64` | CI only (`macos-15`): there is no maintainer Mac, and the runner has no accelerated OpenGL, so the host tests are skipped there (see [CI](#ci)) |
 
 - **Windows:** only MinGW-w64 gcc with UCRT is supported, the compiler V users on Windows
   use with `-cc gcc` (MSVC, clang and the older msvcrt MinGW are not: the static
@@ -890,7 +890,7 @@ request and weekly (so that a V master change that breaks v-imgui shows up), for
   (its MinGW build, llvmpipe, `GALLIUM_DRIVER=llvmpipe`) for OpenGL 3+, then `make`, `make test` with
   the host tests required, `make examples`, checks that the examples import no MinGW
   DLL (`objdump -p`), and runs them with only the Windows directories on the `PATH`.
-- **macOS** (`macos-14`, arm64, Apple clang): builds V, then `make`, `make test`,
+- **macOS** (`macos-15`, arm64, Apple clang): builds V, then `make`, `make test`,
   `make examples` and runs the examples. GLFW on macOS only accepts a
   hardware-accelerated OpenGL renderer, and the runners are virtual machines without
   one (`NSGL: Failed to find a suitable pixel format`). `scripts/macos_gl_probe.c`

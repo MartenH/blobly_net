@@ -272,7 +272,8 @@ fn test_send_connection_on_a_bus() {
 		ch <- false
 	}(mut peer, ch)
 	send_connection(mut tx, prop_cfg(), 0, unsafe { nil })!
-	assert <-ch
+	delivered := <-ch
+	assert delivered
 	t0 := time.ticks()
 	send_connection(mut tx, prop_cfg(), 100, unsafe { nil }) or {
 		assert err is ConnError && (err as ConnError).end == .timeout, err.msg()
