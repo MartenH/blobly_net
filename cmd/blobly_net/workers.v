@@ -1012,9 +1012,12 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		// zero and a request on a protected id was labelled !CRC — or, repeated, !CNT stalled.
 		// A verdict about bytes that were never sent says nothing about the sender. Nor a CAN TP
 		// transport frame: the message it is a piece of is verified whole, below.
-		if !f.rtr && !ours && !ctp_part {
+		mut ctp_ver := ''
+		if !f.rtr && !ours {
 			if k := verifiers.resolve(a.dbs_for_dest(iface), f.id, f.extended) {
-				if mut ver := verifiers.by_key[k] {
+				if ctp_part {
+					ctp_ver = k
+				} else if mut ver := verifiers.by_key[k] {
 					v := ver.check(f.data)
 					verifiers.by_key[k] = ver
 					viol = v.str()
@@ -1081,14 +1084,10 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 			if p := ctp_take(mut ctp, f, t_ms) {
 				ctp_done = p.clone()
 				ctp_whole = true
-				if !ours {
-					if k := verifiers.resolve(a.dbs_for_dest(iface), f.id, f.extended) {
-						if mut ver := verifiers.by_key[k] {
-							v := ver.check(ctp_done)
-							verifiers.by_key[k] = ver
-							ctp_viol = v.str()
-						}
-					}
+				if mut ver := verifiers.by_key[ctp_ver] {
+					v := ver.check(ctp_done)
+					verifiers.by_key[ctp_ver] = ver
+					ctp_viol = v.str()
 				}
 			}
 		}

@@ -1401,6 +1401,7 @@ fn (mut l LoadedDbs) database_at(ref string) ?candb.Database {
 
 fn (mut app App) rebuild_from_proj() {
 	app.diag_sys_key = '' // which system.toml applies follows the project's databases
+	old_ctp := app.ctp_sig() // what the databases carry by CAN TP, before they are replaced
 	// THE PRECONDITION ABOVE IS NOW TRUE, AND SAYS SO IF IT IS NOT. Every caller here has always
 	// asked `app.running` before rebuilding, and until #107 that flag was false for the whole
 	// window in which stop()'s workers were still leaving — so "stopped" meant "still being
@@ -1803,7 +1804,11 @@ fn (mut app App) rebuild_from_proj() {
 		// (codex). Start clears both unconditionally, for the same reason.
 		app.j1939_obs = map[string]&J1939Obs{}
 	}
-	reload := if gate_moved && app.j1939_override == .follow && app.viewing_rec != '' {
+	// and where what the databases carry by CAN TP moved: a row's part in a transfer was
+	// stamped under the old reading (cantp.v)
+	ctp_moved := old_ctp != app.ctp_sig()
+	reload := if app.viewing_rec != ''
+		&& ((gate_moved && app.j1939_override == .follow) || ctp_moved) {
 		app.viewing_rec_path
 	} else {
 		''

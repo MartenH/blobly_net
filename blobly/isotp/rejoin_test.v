@@ -89,6 +89,7 @@ fn test_a_frame_is_the_transports_where_its_identity_is() {
 	assert !r.part(transport.CanFrame{ id: 0x230, extended: true, data: [u8(0x03), 1, 2, 3] })
 	assert !r.part(transport.CanFrame{ id: 0x230, fd: true, data: [u8(0x03), 1, 2, 3] })
 	assert !r.part(log_frame(0x230, []u8{}))
+	assert !r.part(transport.CanFrame{ id: 0x230, rtr: true, data: []u8{len: 8} })
 	// asking takes nothing: the transfer still begins with its First Frame
 	got, _, _ := r.take(log_frame(0x230, [u8(0x21), 1, 2, 3]), 0)
 	assert got == .piece && r.begun == 0
@@ -109,4 +110,7 @@ fn test_a_transport_frame_in_words() {
 	assert frame_words([u8(0x00), 1, 2]) == 'no ISO-TP frame'
 	assert frame_words([u8(0x3F), 0, 0]) == 'no ISO-TP frame'
 	assert frame_words([u8(0x40), 0, 0]) == 'no ISO-TP frame'
+	// nor a First Frame no receiver takes: of a length a Single Frame holds, or a short frame
+	assert frame_words([u8(0x10), 5, 1, 2, 3, 4, 5, 6]) == 'no ISO-TP frame'
+	assert frame_words([u8(0x10), 100, 1, 2]) == 'no ISO-TP frame'
 }

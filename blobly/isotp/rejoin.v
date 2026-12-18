@@ -4,8 +4,8 @@ import blobly.transport
 
 // rejoin.v — the messages a log of a bus carries by ISO-TP on identities its reader states,
 // rejoined a frame at a time in the log's order: a recording's (restbus) and a rest bus's track
-// file's (project.Track.rejoined). Classic frames only: a CAN-FD frame on such an identity is
-// the message itself, as a CAN-FD bus carries it.
+// file's (project.Track.rejoined). Classic data frames only: a CAN-FD frame on such an
+// identity is the message itself, as a CAN-FD bus carries it, and a remote frame carries nothing.
 
 // Rejoined is what a frame is to the transport on its bus.
 pub enum Rejoined {
@@ -66,7 +66,7 @@ pub fn (r &Rejoiner) idle() bool {
 // that carries a message (a First, Consecutive or Single Frame) or that Flow Control comes on.
 // What `take` answers piece, whole or flow to, asked without taking the frame.
 pub fn (r &Rejoiner) part(f transport.CanFrame) bool {
-	if r.idle() || f.fd || f.data.len == 0 || f.data.len > 8 {
+	if r.idle() || f.fd || f.rtr || f.data.len == 0 || f.data.len > 8 {
 		return false
 	}
 	k := rejoin_key(f.id, f.extended)
@@ -87,6 +87,11 @@ pub fn frame_words(data []u8) string {
 		}
 		1 {
 			n, _ := first_frame_length(data) or { return 'no ISO-TP frame' }
+			// what a receiver takes as one (Incoming.feed): a whole frame, of a message no
+			// Single Frame holds
+			if n <= 7 || data.len != 8 {
+				return 'no ISO-TP frame'
+			}
 			return 'First Frame of ${n} bytes'
 		}
 		2 {
@@ -120,7 +125,7 @@ pub fn frame_words(data []u8) string {
 // too late: the log's receiver decided how long to wait (it may have answered WAIT), and the
 // next transfer begins with a First Frame whatever became of this one.
 pub fn (mut r Rejoiner) take(f transport.CanFrame, t_ms f64) (Rejoined, []u8, f64) {
-	if r.idle() || f.fd || f.data.len == 0 || f.data.len > 8 {
+	if r.idle() || f.fd || f.rtr || f.data.len == 0 || f.data.len > 8 {
 		return Rejoined.other, []u8{}, t_ms
 	}
 	k := rejoin_key(f.id, f.extended)

@@ -45,6 +45,31 @@ fn (app &App) ctp_new(gate string) &CtpObs {
 	}
 }
 
+// ctp_sig is what the wires' CAN TP readings are made from, as one text: the identities each
+// database carries a message on and which databases each wire reads through; '' where no
+// database carries any. A recording on screen is read again when it moves (rebuild_from_proj),
+// since a row's part is stamped when the row is made.
+fn (app &App) ctp_sig() string {
+	mut carried := []string{}
+	for di, db in app.dbs {
+		for m in db.messages {
+			if m.tp.carried {
+				carried << '${di}:${m.id}:${m.ext}:${m.tp.fc_id}:${m.tp.fc_ext}'
+			}
+		}
+	}
+	if carried.len == 0 {
+		return ''
+	}
+	mut wires := app.wire_dbs.keys()
+	wires.sort()
+	mut sig := carried.join(',')
+	for w in wires {
+		sig += '|${w}=${app.wire_dbs[w]}'
+	}
+	return sig
+}
+
 // ctp_obs_locked is a live wire's CAN TP reading, made on first use. On the app and by wire,
 // like the J1939 listener: a reader handed to a sibling row keeps the transfer in progress.
 // Caller holds app.mu.
