@@ -61,9 +61,15 @@ fn test_what_a_rejoiner_leaves_alone() {
 	assert got == .other
 	whole, payload, began := r.take(log_frame(0x230, frames[1]), 1004)
 	assert whole == .whole && payload == long_payload(12) && began == 1000.0
+	// a transfer its receiver held with WAIT ends whole, however long it took
+	r.take(log_frame(0x230, frames[0]), 5000)
+	r.take(log_frame(0x231, [u8(0x31), 0, 0]), 5800)
+	r.take(log_frame(0x231, [u8(0x30), 0, 0]), 6600)
+	held, _, held_began := r.take(log_frame(0x230, frames[1]), 6610)
+	assert held == .whole && held_began == 5000.0
 	// a transfer another First Frame takes the place of was begun and is not whole
 	r.take(log_frame(0x230, frames[0]), 2000)
 	r.take(log_frame(0x230, frames[0]), 2100)
 	r.take(log_frame(0x230, frames[1]), 2101)
-	assert r.begun == 3 && r.whole == 2
+	assert r.begun == 4 && r.whole == 3
 }

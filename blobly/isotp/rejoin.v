@@ -64,7 +64,9 @@ pub fn (r &Rejoiner) idle() bool {
 
 // take reads frame `f`, logged at `t_ms`: what it is, and for the frame that completes a message
 // the message's payload and when its transfer began. A frame out of sequence gives its transfer
-// up, as a receiver does; the frames of a transfer cut short are pieces of nothing.
+// up, as a receiver does; the frames of a transfer cut short are pieces of nothing. No frame is
+// too late: the log's receiver decided how long to wait (it may have answered WAIT), and the
+// next transfer begins with a First Frame whatever became of this one.
 pub fn (mut r Rejoiner) take(f transport.CanFrame, t_ms f64) (Rejoined, []u8, f64) {
 	if r.idle() || f.fd || f.data.len == 0 || f.data.len > 8 {
 		return Rejoined.other, []u8{}, t_ms
@@ -78,7 +80,7 @@ pub fn (mut r Rejoiner) take(f transport.CanFrame, t_ms f64) (Rejoined, []u8, f6
 		// a Flow Control identity that is no carried message's own carries nothing else
 		return if k in r.flows { Rejoined.flow } else { Rejoined.other }, []u8{}, t_ms
 	}
-	took := r.open[i].rx.feed(f.data, t_ms)
+	took := r.open[i].rx.feed(f.data, 0)
 	if pci == 1 && took.fc.len > 0 && r.open[i].rx.receiving() {
 		r.open[i].start_ms = t_ms
 		r.begun++
