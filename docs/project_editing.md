@@ -29,6 +29,12 @@ with no `project:` key, a channel with no name or a non-numeric bitrate all pars
 defaulted. The channel count is shown because it is the number that reveals an edit which quietly
 emptied something.
 
+**A key given twice, or anything after the first document, is refused with its line.** A
+mapping that names one key twice, a second YAML document (a `---` after the first, a trailing one
+included) or content after a `...` stops a project from loading — `yaml: duplicate mapping key
+'bitrate' on line 6` — and leaves a `learned:` file unapplied, with that reason in the load notes.
+An older build took the last value, merged the documents or read past the `...` without a word.
+
 **An unknown key is said, not refused.** Every section of a `.blobnet` has one list of the keys it
 may carry (`blobly/project/keys.v`: the top level, `project:`, a CAN, DoIP or SOME/IP row and its
 `timing:`, `replay:`, `nm:`, `diagnostics:`, `verify:`, `simulation:` nodes with their `signals:`,

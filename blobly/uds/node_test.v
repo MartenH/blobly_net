@@ -94,7 +94,8 @@ fn test_joiners_arriving_together_share_one_open() {
 		spawn join_in(bus, mut c, mut mu, out)
 	}
 	for _ in 0 .. 4 {
-		assert <-out == 'ok'
+		joined := <-out
+		assert joined == 'ok'
 	}
 	assert c.n == 1, 'four nodes starting together opened the wire ${c.n} times'
 	time.sleep(150 * time.millisecond)

@@ -110,7 +110,7 @@ pub fn parse_e3proj(text string, dir0 string) !E3Project {
 }
 
 fn e3_doc(text string) !yaml.Doc {
-	return yaml.parse_text(indent_compact_sequences(text)) or { error('not YAML: ${err}') }
+	return yaml.parse_text(text) or { error('not YAML: ${err}') }
 }
 
 // e3_ecu is RootSelections.EcuInstance's path: a string, or the older `{path, ar_item}` mapping.
@@ -122,50 +122,6 @@ fn e3_ecu(doc yaml.Doc) string {
 		map[string]yaml.Any { (inst['ar_item'] or { yaml.Any('') }).string() }
 		else { '' }
 	}
-}
-
-// indent_compact_sequences indents a block sequence written at its key's own indentation (`k:`
-// then `- v` beneath it at the same column, which PyYAML and so E3 write) by two spaces, since
-// vlib's yaml reads only the indented form. Remove once .v-version is past vlang/v#31969.
-fn indent_compact_sequences(text string) string {
-	mut lines := text.split_into_lines()
-	for i in 0 .. lines.len {
-		// a key with nothing after it but, perhaps, a comment
-		t := lines[i].all_before(' #').trim_space()
-		if !t.ends_with(':') || t.starts_with('-') || t.starts_with('#') {
-			continue
-		}
-		ind := e3_indent(lines[i])
-		mut j := i + 1
-		for j < lines.len && e3_ignorable(lines[j]) {
-			j++
-		}
-		if j >= lines.len || e3_indent(lines[j]) != ind || !e3_item(lines[j]) {
-			continue
-		}
-		for k in i + 1 .. lines.len {
-			l := lines[k]
-			if !e3_ignorable(l) && (e3_indent(l) < ind || (e3_indent(l) == ind && !e3_item(l))) {
-				break
-			}
-			lines[k] = '  ' + l
-		}
-	}
-	return lines.join('\n') + '\n'
-}
-
-fn e3_indent(l string) int {
-	return l.len - l.trim_left(' ').len
-}
-
-fn e3_ignorable(l string) bool {
-	t := l.trim_space()
-	return t == '' || t.starts_with('#')
-}
-
-fn e3_item(l string) bool {
-	t := l.trim_space()
-	return t == '-' || t.starts_with('- ')
 }
 
 // e3_list is a FileSelections list as absolute, normalised paths; an absent key is empty.

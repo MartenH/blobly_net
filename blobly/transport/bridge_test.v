@@ -494,8 +494,10 @@ fn test_records_from_a_previous_open_of_a_channel_are_dropped() {
 	s.dispatch(BridgeRecord{ kind: .opened, gen: 7 })!
 	s.dispatch(BridgeRecord{ kind: .frame, gen: 7, frame: CanFrame{ id: 0x333 } })!
 	assert c.rx.len == 2
-	assert (<-c.rx).frame.id == 0x222
-	assert (<-c.rx).frame.id == 0x333
+	first := <-c.rx
+	second := <-c.rx
+	assert first.frame.id == 0x222
+	assert second.frame.id == 0x333
 	assert c.opened.len == 1
 	st := rlock c.st {
 		c.st

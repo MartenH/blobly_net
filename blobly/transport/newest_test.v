@@ -395,7 +395,8 @@ fn test_a_settle_ends_when_its_view_is_closed() {
 	closed := spawn fn (mut v NewestView) {
 		v.close() // waits for the held reader
 	}(mut v)
-	assert settled.wait(), 'a settle on a view being closed said its reader was behind'
+	settle_ok := settled.wait()
+	assert settle_ok, 'a settle on a view being closed said its reader was behind'
 	hb.gate.close()
 	closed.wait()
 }

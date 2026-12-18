@@ -94,7 +94,8 @@ fn test_a_stated_29_bit_width_opens_29_bit() {
 	}, 'CAN1', Carrier{})!
 	mut c := open(t, 'CAN1', wire, Carrier{}, opener)!
 	assert c.cli.read_data_by_identifier(0xF190)!.bytestr() == 'BLOBLYNETV0SUT001'
-	assert <-d29
+	served := <-d29
+	assert served
 	c.ch.close()
 	// nothing reached the 11-bit server on the same numbers
 	e11.recv(0) or {
@@ -180,7 +181,8 @@ fn test_open_reaches_the_ecu_on_the_rows_bus() {
 	mut c := open(t, 'CAN1', 'inproc:UDSCONN', Carrier{}, opener)!
 	assert c.ch.tx_id == 0x7E0 && c.ch.rx_id == 0x7E8
 	assert c.cli.read_data_by_identifier(0xF190)!.bytestr() == 'BLOBLYNETV0SUT001' // multi-frame
-	assert <-done
+	served := <-done
+	assert served
 	c.ch.close()
 }
 
@@ -350,7 +352,8 @@ fn test_a_raw_isotp_channel_carries_whole_messages() {
 	mut want := [u8(0x62), 0xF1, 0x90]
 	want << 'BLOBLYNETV0SUT001'.bytes()
 	assert c.recv(2000)! == want
-	assert <-done
+	served := <-done
+	assert served
 	c.close()
 	open_isotp(t, 'CAN9', 'vcan99', fn (iface string, name string) !transport.Bus {
 		return error('no such device')

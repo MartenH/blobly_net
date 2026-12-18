@@ -694,7 +694,8 @@ fn test_shared_hub_skips_tx_ack_for_its_sender_only() {
 		data: [u8(4), 5, 6]
 	}
 	sender.send(frame)!
-	assert (<-hub_fake.sent).data == frame.data
+	sent := <-hub_fake.sent
+	assert sent.data == frame.data
 	hub_fake.rx <- HubFakeItem{
 		ingress: SharedIngress{
 			frame:  frame
@@ -1861,8 +1862,10 @@ fn test_reopen_waits_until_the_previous_physical_close_finishes() {
 			assert false, 'new generation did not open after close completed'
 		}
 	}
-	assert <-closed
-	assert <-reopened
+	old_closed := <-closed
+	new_opened := <-reopened
+	assert old_closed
+	assert new_opened
 	assert hub_fake_opens == 2
 	assert hub_fake_closes == 2
 }
