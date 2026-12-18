@@ -123,24 +123,12 @@ fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) []string {
 			msgs[idx].tp.stmin = b
 		}
 	}
-	// the frame each carried message names answers it: the first to name it, the rest said
-	for i in 0 .. msgs.len {
-		if !msgs[i].tp.carried {
-			continue
+	if default_fc != '' {
+		if _, _ := tp_frame_id(default_fc) {
+			notes << 'BA_DEF_DEF_ CanTpFcFrameId ${default_fc} is a CAN id: one Flow Control frame for every message that states none is not read'
 		}
-		j := by_id[raw_id(msgs[i].tp.fc_id, msgs[i].tp.fc_ext)] or { continue }
-		if j == i {
-			notes << '${msgs[i].name}: CanTpFcFrameId names the message itself; no frame answers it'
-			continue
-		}
-		if msgs[j].tp.answers {
-			notes << '${msgs[i].name}: its CanTpFcFrameId names ${msgs[j].name}, which answers 0x${msgs[j].tp.data_id:X} already; a simulated node answers that message alone'
-			continue
-		}
-		msgs[j].tp.answers = true
-		msgs[j].tp.data_id = msgs[i].id
-		msgs[j].tp.data_ext = msgs[i].ext
 	}
+	notes << tp_link(mut msgs)
 	// a message with a part in CAN TP takes the file's default for what it does not state
 	for name in ['CanTpBs', 'CanTpSTmin'] {
 		text := c.defaults[name] or { continue }
@@ -158,6 +146,40 @@ fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) []string {
 				m.tp.stmin = b
 			}
 		}
+	}
+	return notes
+}
+
+// tp_link marks, in `msgs`, the frame each carried message names as answering it — the first
+// to name it — and returns a note per message that names itself or a frame that answers another
+// already. Run where a file is read and where files are merged (merge_dbs), since a message and
+// its Flow Control frame may be in two files of one bus.
+fn tp_link(mut msgs []Message) []string {
+	mut notes := []string{}
+	mut at := map[u32]int{}
+	for i, m in msgs {
+		if raw_id(m.id, m.ext) !in at {
+			at[raw_id(m.id, m.ext)] = i
+		}
+	}
+	for i in 0 .. msgs.len {
+		if !msgs[i].tp.carried {
+			continue
+		}
+		j := at[raw_id(msgs[i].tp.fc_id, msgs[i].tp.fc_ext)] or { continue }
+		if j == i {
+			notes << '${msgs[i].name}: CanTpFcFrameId names the message itself; no frame answers it'
+			continue
+		}
+		if msgs[j].tp.answers {
+			if msgs[j].tp.data_id != msgs[i].id || msgs[j].tp.data_ext != msgs[i].ext {
+				notes << '${msgs[i].name}: its CanTpFcFrameId names ${msgs[j].name}, which answers 0x${msgs[j].tp.data_id:X} already; a simulated node answers that message alone'
+			}
+			continue
+		}
+		msgs[j].tp.answers = true
+		msgs[j].tp.data_id = msgs[i].id
+		msgs[j].tp.data_ext = msgs[i].ext
 	}
 	return notes
 }

@@ -173,3 +173,43 @@ fn test_a_frame_past_eight_bytes_is_not_read() {
 	took := r.feed(long, 1)
 	assert !took.done && took.dropped == '' && r.receiving()
 }
+
+// A frame that comes after its deadline is no part of the transfer, whether or not a poll came
+// between.
+fn test_a_late_frame_is_no_answer() {
+	mut o := outgoing(bytes_of(16), 'm') or { panic(err) }
+	o.start(0)
+	o.flow([u8(0x30), 0, 0, 0, 0, 0, 0, 0], 2000)
+	assert o.end() == .failed && o.detail.contains('no Flow Control')
+	mut r := Incoming{}
+	r.feed([u8(0x10), 16, 1, 2, 3, 4, 5, 6], 0)
+	late := r.feed([u8(0x21), 1, 2, 3, 4, 5, 6, 7], 2000)
+	assert !late.done && late.dropped.contains('stopped') && !r.receiving()
+}
+
+// A Consecutive Frame that is not the last carries seven bytes.
+fn test_a_short_consecutive_frame_gives_the_transfer_up() {
+	mut r := Incoming{}
+	r.feed([u8(0x10), 20, 1, 2, 3, 4, 5, 6], 0)
+	short := r.feed([u8(0x21), 7], 1)
+	assert short.dropped.contains('a Consecutive Frame of 2 bytes') && !r.receiving()
+	// the last one may be as short as what is left
+	r.feed([u8(0x10), 8, 1, 2, 3, 4, 5, 6], 2)
+	last := r.feed([u8(0x21), 7, 8], 3)
+	assert last.done && last.payload == [u8(1), 2, 3, 4, 5, 6, 7, 8]
+}
+
+// Where writing a frame took time, the separation counts from when it was out; and a message
+// one of whose frames the bus did not take ends there.
+fn test_wrote_and_abort() {
+	mut o := outgoing(bytes_of(30), 'm') or { panic(err) }
+	o.start(0)
+	o.flow([u8(0x30), 0, 5, 0, 0, 0, 0, 0], 1)
+	assert o.poll(1).len == 1
+	o.wrote(9)
+	assert o.poll(13).len == 0 && o.due_ms() or { -1.0 } == 14.0
+	assert o.poll(14).len == 1
+	o.abort('the bus did not take it')
+	assert o.end() == .failed && o.detail == 'the bus did not take it'
+	assert o.poll(100).len == 0
+}

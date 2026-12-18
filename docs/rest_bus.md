@@ -455,7 +455,9 @@ The simulated nodes play both ends, with nothing in the project:
   E2E and the cycle are the message's own, as for any message; only its way onto the bus
   differs. With no Flow Control within a second the message ends at its First Frame, said once
   (`Body_Status: no Flow Control within 1000 ms of its First Frame`); its next cycle starts
-  again. A cycle that comes while the one before is still going out is left out.
+  again. A cycle that comes while the one before is still going out is left out; a change
+  that would send it waits until that one has ended. A frame of it the bus does not take ends
+  it, said once.
 - **A node answers.** The message a `CanTpFcFrameId` names is that Flow Control's frame, and the
   node the database gives it to answers every First Frame of the message it belongs to — the
   ECU under test's too, which is the point: with nobody answering, each of its long messages

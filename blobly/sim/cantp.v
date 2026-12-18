@@ -13,6 +13,7 @@ module sim
 import blobly.candb
 import blobly.isotp
 import blobly.transport
+import time
 
 // CtpTx is a carried message one of the engine's nodes is sending.
 struct CtpTx {
@@ -64,7 +65,7 @@ fn cantp_frame(id u32, ext bool, data []u8) transport.CanFrame {
 // the period's message not sent — while the one before is still going out, or where `send`
 // refused the frame.
 fn (mut e Engine) cantp_emit(f transport.CanFrame, msg candb.Message, send fn (f transport.CanFrame) bool) bool {
-	if e.ctp_tx.any(it.id == f.id && it.ext == f.extended) {
+	if e.cantp_sending(f.id, f.extended) {
 		return false
 	}
 	mut out := isotp.outgoing(f.data, msg.name) or {
@@ -146,7 +147,8 @@ fn (mut e Engine) cantp_read(f transport.CanFrame) {
 			}
 			e.cantp_took(k, e.ctp_rx[k].rx.feed(f.data, e.now_ms))
 		}
-		0x20 {
+		0x00, 0x20 {
+			// a Consecutive Frame of the reception in progress, or a Single Frame in its place
 			k := e.cantp_receiving(f.id, f.extended)
 			if k >= 0 {
 				e.cantp_took(k, e.ctp_rx[k].rx.feed(f.data, e.now_ms))
@@ -154,6 +156,11 @@ fn (mut e Engine) cantp_read(f transport.CanFrame) {
 		}
 		else {}
 	}
+}
+
+// cantp_sending is whether a carried message on `id` is still going out.
+fn (e &Engine) cantp_sending(id u32, ext bool) bool {
+	return e.ctp_tx.any(it.id == id && it.ext == ext)
 }
 
 // cantp_receiving is the index of the reception in progress on `id`, -1 for none.
@@ -171,6 +178,11 @@ fn (e &Engine) cantp_receiving(id u32, ext bool) int {
 fn (mut e Engine) cantp_took(k int, took isotp.Took) {
 	r := e.ctp_rx[k]
 	if took.fc.len > 0 {
+		// its node answers none under a drop fault, one armed since the transfer began too
+		e.cantp_answerer(r.id, r.ext) or {
+			e.ctp_rx.delete(k)
+			return
+		}
 		e.ctp_out << cantp_frame(r.fc_id, r.fc_ext, took.fc)
 	}
 	if took.dropped != '' {
@@ -211,11 +223,22 @@ fn (mut e Engine) step_cantp(send fn (f transport.CanFrame) bool) {
 	e.ctp_out = []
 	e.cantp_send(made, send)
 	for k := 0; k < e.ctp_tx.len; k++ {
-		for data in e.ctp_tx[k].out.poll(e.now_ms) {
-			cf := cantp_frame(e.ctp_tx[k].id, e.ctp_tx[k].ext, data)
-			if send(cf) && e.ctp_tx[k].local {
-				e.ctp_local << cf
+		due := e.ctp_tx[k].out.poll(e.now_ms)
+		if due.len > 0 {
+			// the clock moves on by the time the writes took, and the separation counts from then
+			t0 := time.sys_mono_now()
+			for data in due {
+				cf := cantp_frame(e.ctp_tx[k].id, e.ctp_tx[k].ext, data)
+				if !send(cf) {
+					e.ctp_tx[k].out.abort('the bus did not take one of its Consecutive Frames')
+					break
+				}
+				if e.ctp_tx[k].local {
+					e.ctp_local << cf
+				}
 			}
+			e.now_ms += f64(time.sys_mono_now() - t0) / 1_000_000.0
+			e.ctp_tx[k].out.wrote(e.now_ms)
 		}
 		end := e.ctp_tx[k].out.end()
 		if end == .open {

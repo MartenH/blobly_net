@@ -798,6 +798,10 @@ fn (mut m SimMessage) step_change(now_ms f64, mut e Engine, ecu string, send fn 
 		|| now_ms + 1e-6 < f64(m.msg.start_delay_ms) {
 		return
 	}
+	// a change of a message still going out by CAN TP is sent once that transfer has ended
+	if e.cantp_sending(m.msg.id, m.msg.ext) {
+		return
+	}
 	m.emit(now_ms, mut e, ecu, send)
 	m.ev.left--
 	mut gap := if m.ev.left > 0 { m.msg.cycle_fast_ms } else { 0 }

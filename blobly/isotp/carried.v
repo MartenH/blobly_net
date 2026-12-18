@@ -97,6 +97,10 @@ pub fn (mut o Outgoing) flow(data []u8, now_ms f64) {
 	if o.state != .awaiting {
 		return
 	}
+	if now_ms >= o.until_ms {
+		o.late()
+		return
+	}
 	fc := parse_flow_control(data) or { return }
 	match fc.status {
 		.cts {
@@ -130,16 +134,50 @@ fn (mut o Outgoing) fail(why string) {
 	o.detail = why
 }
 
+// late ends the message whose Flow Control did not come in time.
+fn (mut o Outgoing) late() {
+	o.fail('no Flow Control within ${fc_timeout_ms} ms of ${if o.sent <= 8 {
+		'its First Frame'
+	} else {
+		'a block'
+	}}')
+}
+
+// abort ends the message for `why`: a frame `poll` gave that the bus did not take, the last one
+// included.
+pub fn (mut o Outgoing) abort(why string) {
+	if o.state != .failed {
+		o.fail(why)
+	}
+}
+
+// wrote is told when the frames `poll` gave were out: where writing them took time (a tenth of a
+// millisecond, STmin's own scale, or more), the separation and the wait for a Flow Control count
+// from then, not from when they were asked for.
+pub fn (mut o Outgoing) wrote(now_ms f64) {
+	if !o.cfs || now_ms - o.last_ms < 0.1 {
+		return
+	}
+	o.last_ms = now_ms
+	match o.state {
+		.sending {
+			if o.gap_ms > 0 {
+				o.next_ms = now_ms + o.gap_ms
+			}
+		}
+		.awaiting {
+			o.until_ms = now_ms + fc_timeout_ms
+		}
+		else {}
+	}
+}
+
 // poll is the Consecutive Frames due at `now_ms`, in order — one where the receiver asked for a
 // separation, carried_burst at most where it asked for none — and ends the message where its
 // Flow Control did not come in time.
 pub fn (mut o Outgoing) poll(now_ms f64) [][]u8 {
 	if o.state == .awaiting && now_ms >= o.until_ms {
-		o.fail('no Flow Control within ${fc_timeout_ms} ms of ${if o.sent <= 8 {
-			'its First Frame'
-		} else {
-			'a block'
-		}}')
+		o.late()
 		return [][]u8{}
 	}
 	if o.state != .sending || now_ms + 1e-6 < o.next_ms {
@@ -259,12 +297,22 @@ pub fn (mut r Incoming) feed(data []u8, now_ms f64) Took {
 			if !r.active {
 				return Took{}
 			}
+			if now_ms >= r.until_ms {
+				return Took{
+					dropped: r.stopped()
+				}
+			}
 			if data[0] & 0x0F != r.seq {
 				return Took{
 					dropped: r.give_up('Consecutive Frame ${data[0] & 0x0F} came where ${r.seq} was due')
 				}
 			}
 			left := r.total - r.data.len
+			if data.len - 1 < left && data.len < 8 {
+				return Took{
+					dropped: r.give_up('a Consecutive Frame of ${data.len} bytes came with ${left} still to come')
+				}
+			}
 			n := if data.len - 1 < left { data.len - 1 } else { left }
 			r.data << data[1..1 + n]
 			r.seq = (r.seq + 1) & 0x0F
@@ -314,6 +362,11 @@ pub fn (mut r Incoming) poll(now_ms f64) string {
 	if !r.active || now_ms < r.until_ms {
 		return ''
 	}
+	return r.stopped()
+}
+
+// stopped gives the transfer up whose next Consecutive Frame did not come in time.
+fn (mut r Incoming) stopped() string {
 	return r.give_up('its Consecutive Frames stopped for ${cr_timeout_ms} ms')
 }
 

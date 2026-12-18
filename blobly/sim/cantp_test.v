@@ -298,3 +298,74 @@ fn test_faults_and_values_on_a_flow_control_frame() {
 	}
 	assert false, 'a refusal was owed'
 }
+
+// A Consecutive Frame the bus does not take ends its message, said once.
+fn test_a_refused_consecutive_frame_ends_the_message() {
+	mut e := tp_engine(['Body'])
+	e.due_frames(0)
+	e.on_frame(fc_frame(0x211, 0, 0))
+	mut out := &FrameBox{}
+	e.step(1, fn [mut out] (f transport.CanFrame) bool {
+		out.frames << f
+		return f.id != 0x210
+	})
+	assert on_id(out.frames, 0x210).len == 1, 'nothing more of it after the frame refused'
+	assert e.ctp_tx.len == 0
+	assert e.take_notes() == ['Body_Status: the bus did not take one of its Consecutive Frames']
+}
+
+// A drop fault armed while a reception is going on keeps its next Flow Control back too, and a
+// Single Frame on the id ends the reception in progress.
+fn test_a_reception_in_progress_ends() {
+	mut e := tp_engine(['Body'])
+	e.due_frames(0)
+	ff := transport.CanFrame{
+		id:   0x220
+		data: [u8(0x10), 30, 1, 2, 3, 4, 5, 6]
+	}
+	e.on_frame(ff)
+	assert on_id(e.due_frames(1), 0x221) == ['3002050000000000']
+	for mut m in e.ecus[0].messages {
+		if m.msg.name == 'Ecu_Request_FC' {
+			m.fault = Fault{
+				kind: .drop
+			}
+		}
+	}
+	for seq in [u8(0x21), 0x22] {
+		e.on_frame(transport.CanFrame{
+			id:   0x220
+			data: [seq, 1, 2, 3, 4, 5, 6, 7]
+		})
+	}
+	assert on_id(e.due_frames(2), 0x221).len == 0 && e.ctp_rx.len == 0
+	for mut m in e.ecus[0].messages {
+		m.fault = Fault{}
+	}
+	e.on_frame(ff)
+	assert e.ctp_rx.len == 1
+	e.on_frame(transport.CanFrame{
+		id:   0x220
+		data: [u8(0x01), 9, 0, 0, 0, 0, 0, 0]
+	})
+	assert e.ctp_rx.len == 0
+}
+
+// A change of a message still going out is sent once that transfer has ended.
+fn test_a_change_waits_for_the_transfer_before_it() {
+	db := candb.parse_dbc('BU_: A B\nBO_ 768 Ev: 12 A\n SG_ S : 0|8@1+ (1,0) [0|255] "" B\nBO_ 769 Ev_FC: 8 B\n SG_ T : 0|8@1+ (1,0) [0|255] "" A\nBA_DEF_ BO_ "GenMsgSendType" ENUM "cyclic","spontaneous";\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "GenMsgSendType" BO_ 768 1;\nBA_ "CanTpFcFrameId" BO_ 768 769;\n') or {
+		panic(err)
+	}
+	mut e := Engine{
+		ecus: [ecu_from_dbc(db, 'A')]
+	}
+	e.due_frames(0)
+	e.ecus[0].messages[0].set = [SetValue{'S', 1.0}]
+	assert on_id(e.due_frames(10), 0x300) == ['100c010000000000']
+	// changed again while the first still awaits its Flow Control: nothing yet
+	e.ecus[0].messages[0].set = [SetValue{'S', 2.0}]
+	assert on_id(e.due_frames(30), 0x300).len == 0
+	e.on_frame(fc_frame(0x301, 0, 0))
+	got := on_id(e.due_frames(40), 0x300)
+	assert got == ['2100000000000000', '100c020000000000'], 'the rest of the first, then the change'
+}

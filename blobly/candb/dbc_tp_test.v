@@ -101,3 +101,23 @@ fn test_written_back() {
 		assert tp_msg(back, m.name).tp == m.tp, m.name
 	}
 }
+
+// A carried message and its Flow Control frame in two files of one bus are linked where the
+// files are merged; and a default that is a CAN id is said, not read.
+fn test_linked_across_merged_files() {
+	data := parse_dbc('BU_: A\nBO_ 256 Long: 16 A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 256 257;\n') or {
+		panic(err)
+	}
+	flow := parse_dbc('BU_: B\nBO_ 257 Long_FC: 8 B\n') or { panic(err) }
+	assert !tp_msg(flow, 'Long_FC').tp.answers
+	both := merge_dbs([data, flow])
+	fc := tp_msg(both, 'Long_FC')
+	assert fc.tp.answers && fc.tp.data_id == 256 && fc.tp.flow_only()
+	odd := parse_dbc('BU_: A\nBO_ 256 Long: 16 A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_DEF_DEF_ "CanTpFcFrameId" 513;\n') or {
+		panic(err)
+	}
+	assert !tp_msg(odd, 'Long').tp.carried
+	assert odd.read_notes == [
+		'BA_DEF_DEF_ CanTpFcFrameId 513 is a CAN id: one Flow Control frame for every message that states none is not read',
+	]
+}
