@@ -23,6 +23,7 @@ pub:
 	data  []u8
 	to    int = -1 // a rejoined J1939 transfer: the address it went to (0xFF: every node); else -1
 	tp    bool     // a rejoined CAN TP transfer: its message's payload whole
+	fd    bool     // recorded as a CAN-FD frame (one past 8 bytes is one whatever this says)
 }
 
 // Track is a row's recorded occurrences in time order, and the time they span.
@@ -51,6 +52,7 @@ pub fn track_of(text string, span_s f64) (Track, int) {
 			id:    e.frame.id
 			ext:   e.frame.extended
 			data:  e.frame.data
+			fd:    e.frame.fd
 		}
 	}
 	// a log is in time order as a rule; one that is not is ordered by time, then by line
@@ -99,7 +101,7 @@ pub fn (t Track) to_log(bus string) string {
 			frame: transport.CanFrame{
 				id:       f.id
 				extended: f.ext
-				fd:       f.data.len > 8
+				fd:       f.fd || f.data.len > 8
 				data:     f.data
 			}
 		}))
@@ -144,7 +146,7 @@ fn (t Track) rejoined_tp(db candb.Database) (Track, int) {
 		got, payload, began_ms := r.take(transport.CanFrame{
 			id:       f.id
 			extended: f.ext
-			fd:       f.data.len > 8
+			fd:       f.fd || f.data.len > 8
 			data:     f.data
 		}, f.at_ms)
 		match got {

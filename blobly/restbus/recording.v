@@ -255,6 +255,7 @@ fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
 					id:    to.as_id
 					ext:   to.as_ext
 					data:  s.raw.frame(0).data.clone()
+					fd:    s.raw.frame(0).fd
 				}
 			}
 		}
