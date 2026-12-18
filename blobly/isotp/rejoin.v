@@ -57,6 +57,16 @@ pub fn (r &Rejoiner) carries(id u32, ext bool) bool {
 	return rejoin_key(id, ext) in r.carried
 }
 
+// told is the identities the rejoiner was told, as one text: equal for two rejoiners that read
+// a bus alike.
+pub fn (r &Rejoiner) told() string {
+	mut carried := r.carried.keys()
+	carried.sort()
+	mut flows := r.flows.keys()
+	flows.sort()
+	return '${carried}/${flows}'
+}
+
 // idle is whether the rejoiner was told no identity: every frame is then what it is.
 pub fn (r &Rejoiner) idle() bool {
 	return r.open.len == 0 && r.flows.len == 0

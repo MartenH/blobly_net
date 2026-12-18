@@ -90,6 +90,13 @@ fn test_a_frame_is_the_transports_where_its_identity_is() {
 	assert !r.part(transport.CanFrame{ id: 0x230, fd: true, data: [u8(0x03), 1, 2, 3] })
 	assert !r.part(log_frame(0x230, []u8{}))
 	assert !r.part(transport.CanFrame{ id: 0x230, rtr: true, data: []u8{len: 8} })
+	// two rejoiners told the same identities, in any order, read a bus alike
+	mut other := Rejoiner{}
+	other.answers_on(0x231, false)
+	other.carry(0x230, false)
+	assert other.told() == r.told() && Rejoiner{}.told() != r.told()
+	other.carry(0x240, false)
+	assert other.told() != r.told()
 	// asking takes nothing: the transfer still begins with its First Frame
 	got, _, _ := r.take(log_frame(0x230, [u8(0x21), 1, 2, 3]), 0)
 	assert got == .piece && r.begun == 0

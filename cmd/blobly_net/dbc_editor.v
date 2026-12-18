@@ -311,7 +311,6 @@ fn (mut app App) dbc_refresh_trace_names() {
 	// editor selection (codex on #329). The cached cells carry the old names and go too.
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
-	app.ctp = map[string]&CtpObs{} // an id edit moves which identities carry a message
 	for i, r in app.trace {
 		if nr := app.renamed_row(r) {
 			app.trace[i] = nr
@@ -384,6 +383,10 @@ fn (mut app App) mark_dirty(di int) {
 	// frames back at it, the exact failure the census exists to prevent (codex #135 r1)
 	app.mu.lock()
 	app.replay_scans.clear()
+	// and which identities carry a message by CAN TP may have moved (cantp.v). Here, at an
+	// edit, and not where the trace's names are refreshed: selecting a message refreshes them
+	// too, and would drop the transfers in progress on every wire.
+	app.ctp = map[string]&CtpObs{}
 	app.mu.unlock()
 }
 
@@ -545,6 +548,7 @@ fn draw_dbc_editor(mut app App) {
 			app.cancel_pending_bit_edit()
 			app.mu.lock()
 			app.dbs[di] = db
+			app.ctp = map[string]&CtpObs{} // the file's CAN TP identities are back (cantp.v)
 			app.mu.unlock()
 			app.dbc_ed.dirty.delete(dbc_path)
 			app.dbc_ed.msg = -1

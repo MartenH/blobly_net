@@ -45,29 +45,23 @@ fn (app &App) ctp_new(gate string) &CtpObs {
 	}
 }
 
-// ctp_sig is what the wires' CAN TP readings are made from, as one text: the identities each
-// database carries a message on and which databases each wire reads through; '' where no
-// database carries any. A recording on screen is read again when it moves (rebuild_from_proj),
-// since a row's part is stamped when the row is made.
+// ctp_sig is the CAN TP reading of every wire as one text — the identities each wire's
+// databases carry a message on and their Flow Control comes on, as the wire reads them, and
+// those of a recorded bus on no wire, read through every database — '' where none carries any.
+// A recording on screen is read again when it moves (rebuild_from_proj), since a row's part is
+// stamped when the row is made.
 fn (app &App) ctp_sig() string {
-	mut carried := []string{}
-	for di, db in app.dbs {
-		for m in db.messages {
-			if m.tp.carried {
-				carried << '${di}:${m.id}:${m.ext}:${m.tp.fc_id}:${m.tp.fc_ext}'
-			}
-		}
-	}
-	if carried.len == 0 {
-		return ''
-	}
 	mut wires := app.wire_dbs.keys()
 	wires.sort()
-	mut sig := carried.join(',')
+	wires << '' // no configured wire: every database (frame_db_indices)
+	mut sig := ''
+	mut any := false
 	for w in wires {
-		sig += '|${w}=${app.wire_dbs[w]}'
+		rx := app.ctp_new(w).rx
+		any = any || !rx.idle()
+		sig += '|${w}=${rx.told()}'
 	}
-	return sig
+	return if any { sig } else { '' }
 }
 
 // ctp_obs_locked is a live wire's CAN TP reading, made on first use. On the app and by wire,
