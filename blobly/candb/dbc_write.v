@@ -405,7 +405,7 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 	// the bus's rates and type (dbc_bus.v), likewise
 	bus_defs, bus_defaults, bus_vals := bus_records(db.bus)
 	// a message's part in CAN TP (dbc_tp.v), likewise
-	tp_defs, tp_defaults, tp_vals := tp_records(msgs)
+	tp_defs, tp_defaults, tp_vals := tp_records(msgs, db.tp)
 	for a in attrs {
 		b << 'BA_DEF_ ${a.scope} "${a.name}" ${a.typ};'
 	}

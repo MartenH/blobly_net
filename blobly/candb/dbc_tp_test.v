@@ -31,8 +31,7 @@ fn test_a_carried_message_and_the_frame_that_answers_it() {
 	assert short.tp.carried && short.tp.fc_id == 0x241
 }
 
-// a message's own block size and STmin, else the file's default, for a message with a part in
-// CAN TP alone
+// a message's own block size and STmin, else the file's default
 fn test_block_size_and_stmin() {
 	db := tp_demo()
 	assert tp_msg(db, 'Ecu_Request_FC').tp.bs == 2 && tp_msg(db, 'Ecu_Request_FC').tp.stmin == 5
@@ -44,7 +43,7 @@ fn test_block_size_and_stmin() {
 	assert tp_msg(with, 'Body_Status_FC').tp.bs == 255
 	assert tp_msg(with, 'Body_Status').tp.bs == 255
 	assert tp_msg(with, 'Ecu_Request_FC').tp.bs == 2
-	assert tp_msg(with, 'Body_Tick').tp.bs == 0
+	assert tp_msg(with, 'Body_Tick').tp.bs == 255
 }
 
 // an extended Flow Control id is the DBC's raw id with bit 31; the default that is no id states
@@ -91,12 +90,17 @@ fn test_written_back() {
 	for m in db.messages {
 		assert tp_msg(again, m.name).tp == m.tp, m.name
 	}
-	// the file's default becomes each message's own value
+	// the file's default stays the default: no record for a message that has it
 	text := os.read_file(os.join_path(@VMODROOT, 'dbc', 'cantp_demo.dbc')) or { panic(err) }
 	with := parse_dbc(text.replace('BA_DEF_DEF_ "CanTpBs" 0;', 'BA_DEF_DEF_ "CanTpBs" 255;')) or {
 		panic(err)
 	}
+	assert with.tp.bs == 255 && tp_msg(with, 'Body_Tick').tp.bs == 255
+	assert with.to_dbc().contains('BA_DEF_DEF_ "CanTpBs" 255;')
+	assert with.to_dbc().contains('BA_ "CanTpBs" BO_ 545 2;')
+	assert !with.to_dbc().contains('BA_ "CanTpBs" BO_ 256 ')
 	back := parse_dbc(with.to_dbc()) or { panic(err) }
+	assert back.tp == with.tp
 	for m in with.messages {
 		assert tp_msg(back, m.name).tp == m.tp, m.name
 	}
@@ -108,11 +112,15 @@ fn test_linked_across_merged_files() {
 	data := parse_dbc('BU_: A\nBO_ 256 Long: 16 A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 256 257;\n') or {
 		panic(err)
 	}
-	flow := parse_dbc('BU_: B\nBO_ 257 Long_FC: 8 B\n') or { panic(err) }
+	flow := parse_dbc('BU_: B\nBO_ 257 Long_FC: 8 B\nBA_DEF_ BO_ "CanTpBs" INT 0 255;\nBA_DEF_ BO_ "CanTpSTmin" INT 0 255;\nBA_DEF_DEF_ "CanTpBs" 2;\nBA_DEF_DEF_ "CanTpSTmin" 5;\n') or {
+		panic(err)
+	}
 	assert !tp_msg(flow, 'Long_FC').tp.answers
 	both := merge_dbs([data, flow])
 	fc := tp_msg(both, 'Long_FC')
 	assert fc.tp.answers && fc.tp.data_id == 256 && fc.tp.flow_only()
+	// with the block size and STmin its own file gives it
+	assert fc.tp.bs == 2 && fc.tp.stmin == 5
 	odd := parse_dbc('BU_: A\nBO_ 256 Long: 16 A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_DEF_DEF_ "CanTpFcFrameId" 513;\n') or {
 		panic(err)
 	}

@@ -158,6 +158,19 @@ fn (mut e Engine) cantp_read(f transport.CanFrame) {
 	}
 }
 
+// cantp_dropped is whether the Flow Control frame on `id` is under a drop fault.
+fn (e &Engine) cantp_dropped(id u32, ext bool) bool {
+	for ecu in e.ecus {
+		for j in 0 .. ecu.messages.len {
+			m := &ecu.messages[j]
+			if m.msg.tp.answers && m.msg.id == id && m.msg.ext == ext && m.fault.kind == .drop {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cantp_sending is whether a carried message on `id` is still going out.
 fn (e &Engine) cantp_sending(id u32, ext bool) bool {
 	return e.ctp_tx.any(it.id == id && it.ext == ext)
@@ -197,6 +210,10 @@ fn (mut e Engine) cantp_took(k int, took isotp.Took) {
 // awaits for that message to read at the next step.
 fn (mut e Engine) cantp_send(frames []transport.CanFrame, send fn (f transport.CanFrame) bool) {
 	for f in frames {
+		// queued a step ago: a drop fault armed since holds it back too
+		if e.cantp_dropped(f.id, f.extended) {
+			continue
+		}
 		if send(f) && e.ctp_tx.any(it.fc_id == f.id && it.fc_ext == f.extended) {
 			e.ctp_local << f
 		}
@@ -211,6 +228,10 @@ fn (mut e Engine) step_cantp(send fn (f transport.CanFrame) bool) {
 	if e.ctp_tx.len == 0 && e.ctp_rx.len == 0 && e.ctp_out.len == 0 && e.ctp_local.len == 0 {
 		return
 	}
+	// the clock moves on by the time this step's writes take, all of them: a Consecutive Frame's
+	// separation counts from when it was out
+	t0 := time.sys_mono_now()
+	began_ms := e.now_ms
 	read := e.ctp_out
 	e.ctp_out = []
 	local := e.ctp_local
@@ -225,8 +246,6 @@ fn (mut e Engine) step_cantp(send fn (f transport.CanFrame) bool) {
 	for k := 0; k < e.ctp_tx.len; k++ {
 		due := e.ctp_tx[k].out.poll(e.now_ms)
 		if due.len > 0 {
-			// the clock moves on by the time the writes took, and the separation counts from then
-			t0 := time.sys_mono_now()
 			for data in due {
 				cf := cantp_frame(e.ctp_tx[k].id, e.ctp_tx[k].ext, data)
 				if !send(cf) {
@@ -237,7 +256,7 @@ fn (mut e Engine) step_cantp(send fn (f transport.CanFrame) bool) {
 					e.ctp_local << cf
 				}
 			}
-			e.now_ms += f64(time.sys_mono_now() - t0) / 1_000_000.0
+			e.now_ms = began_ms + f64(time.sys_mono_now() - t0) / 1_000_000.0
 			e.ctp_tx[k].out.wrote(e.now_ms)
 		}
 		end := e.ctp_tx[k].out.end()

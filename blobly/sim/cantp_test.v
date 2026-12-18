@@ -197,6 +197,22 @@ fn test_a_dropped_flow_control_frame_answers_nothing() {
 	})
 	assert on_id(e.due_frames(1), 0x221).len == 0
 	assert e.ctp_rx.len == 0
+	// armed between the First Frame and the step that would send its Flow Control: held back too
+	for mut m in e.ecus[0].messages {
+		m.fault = Fault{}
+	}
+	e.on_frame(transport.CanFrame{
+		id:   0x220
+		data: [u8(0x10), 12, 1, 2, 3, 4, 5, 6]
+	})
+	for mut m in e.ecus[0].messages {
+		if m.msg.name == 'Ecu_Request_FC' {
+			m.fault = Fault{
+				kind: .drop
+			}
+		}
+	}
+	assert on_id(e.due_frames(2), 0x221).len == 0
 }
 
 // On a row that goes out CAN-FD the message is the one frame it is.
@@ -365,6 +381,8 @@ fn test_a_change_waits_for_the_transfer_before_it() {
 	// changed again while the first still awaits its Flow Control: nothing yet
 	e.ecus[0].messages[0].set = [SetValue{'S', 2.0}]
 	assert on_id(e.due_frames(30), 0x300).len == 0
+	// and the loop sleeps until the transfer's own deadline, not on the change it owes
+	assert e.next_due_ms() or { -1.0 } == 1010.0
 	e.on_frame(fc_frame(0x301, 0, 0))
 	got := on_id(e.due_frames(40), 0x300)
 	assert got == ['2100000000000000', '100c020000000000'], 'the rest of the first, then the change'

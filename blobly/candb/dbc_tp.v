@@ -18,8 +18,16 @@ pub mut:
 	answers  bool // a message of the file names this one's id as its CanTpFcFrameId
 	data_id  u32  // that message's id: the one whose First Frames this frame answers
 	data_ext bool
-	bs    u8 // CanTpBs: a message's own value, else for a carried or answering one the file's default
+	bs    u8 // CanTpBs: the message's own value, else the file's default
 	stmin u8 // CanTpSTmin, the STmin byte, likewise
+}
+
+// TpDefaults is a file's own defaults of CanTpBs and CanTpSTmin, which every message of it that
+// states none has, kept so a Save writes them back as the defaults they were.
+pub struct TpDefaults {
+pub mut:
+	bs    u8
+	stmin u8
 }
 
 // flow_only is whether the message is a Flow Control frame and nothing else: it answers another
@@ -89,9 +97,12 @@ fn tp_byte(text string) ?u8 {
 }
 
 // resolve sets what the records say on `msgs` (indexed as `by_id`, by raw DBC id), and returns a
-// note per value it could not read and per Flow Control id two messages name.
-fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) []string {
+// note per value it could not read and per Flow Control id two messages name, and the file's
+// defaults. Every message takes the defaults, whatever its part in CAN TP: the message that
+// makes it a Flow Control frame may be in another file of its bus (tp_link at the merge).
+fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) ([]string, TpDefaults) {
 	mut notes := []string{}
+	mut defaults := TpDefaults{}
 	mut own := map[string]bool{} // '<index> <attribute>': the message states it
 	default_fc := c.defaults['CanTpFcFrameId'] or { '' }
 	for line in c.lines {
@@ -129,15 +140,20 @@ fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) []string {
 		}
 	}
 	notes << tp_link(mut msgs)
-	// a message with a part in CAN TP takes the file's default for what it does not state
+	// a message takes the file's default for what it does not state
 	for name in ['CanTpBs', 'CanTpSTmin'] {
 		text := c.defaults[name] or { continue }
 		b := tp_byte(text) or {
 			notes << 'BA_DEF_DEF_ ${name} ${text} is not a number 0..255; not read'
 			continue
 		}
+		if name == 'CanTpBs' {
+			defaults.bs = b
+		} else {
+			defaults.stmin = b
+		}
 		for i, mut m in msgs {
-			if (!m.tp.carried && !m.tp.answers) || own['${i} ${name}'] {
+			if own['${i} ${name}'] {
 				continue
 			}
 			if name == 'CanTpBs' {
@@ -147,7 +163,7 @@ fn (c TpAttrs) resolve(mut msgs []Message, by_id map[u32]int) []string {
 			}
 		}
 	}
-	return notes
+	return notes, defaults
 }
 
 // tp_link marks, in `msgs`, the frame each carried message names as answering it — the first
@@ -185,9 +201,9 @@ fn tp_link(mut msgs []Message) []string {
 }
 
 // tp_records is the CAN TP attributes as the writer declares them — the definitions, the
-// defaults and the values — each attribute only where a message states it. The defaults state
-// nothing (no Flow Control frame, 0), so every value is a message's own.
-fn tp_records(msgs []Message) ([]string, []string, []string) {
+// defaults and the values. No Flow Control frame is the default, so each id is a message's own;
+// the block size and STmin keep the file's defaults `d`, a record for each message that differs.
+fn tp_records(msgs []Message, d TpDefaults) ([]string, []string, []string) {
 	mut defs := []string{}
 	mut defaults := []string{}
 	mut vals := []string{}
@@ -201,20 +217,20 @@ fn tp_records(msgs []Message) ([]string, []string, []string) {
 			}
 		}
 	}
-	if msgs.any(it.tp.bs != 0) {
+	if d.bs != 0 || msgs.any(it.tp.bs != 0) {
 		defs << 'BA_DEF_ BO_ "CanTpBs" INT 0 255;'
-		defaults << 'BA_DEF_DEF_ "CanTpBs" 0;'
+		defaults << 'BA_DEF_DEF_ "CanTpBs" ${d.bs};'
 		for m in msgs {
-			if m.tp.bs != 0 {
+			if m.tp.bs != d.bs {
 				vals << 'BA_ "CanTpBs" BO_ ${raw_id(m.id, m.ext)} ${m.tp.bs};'
 			}
 		}
 	}
-	if msgs.any(it.tp.stmin != 0) {
+	if d.stmin != 0 || msgs.any(it.tp.stmin != 0) {
 		defs << 'BA_DEF_ BO_ "CanTpSTmin" INT 0 255;'
-		defaults << 'BA_DEF_DEF_ "CanTpSTmin" 0;'
+		defaults << 'BA_DEF_DEF_ "CanTpSTmin" ${d.stmin};'
 		for m in msgs {
-			if m.tp.stmin != 0 {
+			if m.tp.stmin != d.stmin {
 				vals << 'BA_ "CanTpSTmin" BO_ ${raw_id(m.id, m.ext)} ${m.tp.stmin};'
 			}
 		}

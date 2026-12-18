@@ -877,7 +877,9 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 					any = true
 				}
 			}
-			if m.ev.left > 0 {
+			// a change waiting for its message's CAN TP transfer is sent when that ends, which
+			// cantp_due wakes the loop for
+			if m.ev.left > 0 && !e.cantp_sending(m.msg.id, m.msg.ext) {
 				due := math.max(math.max(m.ev.next_ms, m.ev.hold_ms), f64(m.msg.start_delay_ms))
 				if !any || due < next {
 					next = due

@@ -43,6 +43,8 @@ pub mut:
 	nm DbcNm
 	// what a DBC states about its bus: its rates and bus type (dbc_bus.v). The file's own, as `nm`
 	bus DbcBus
+	// its own defaults of CanTpBs and CanTpSTmin, which a Save writes back (dbc_tp.v)
+	tp TpDefaults
 	// every other record the reader does not take, by kind with its count (`SIG_VALTYPE_ × 3`,
 	// `attribute "GenSigTimeoutTime" × 40`), in file order; said by open_database and save_drops
 	unread []string
@@ -687,7 +689,8 @@ pub fn parse_dbc(text string) !Database {
 		out[out.len - 1].place_e2e(mut places, mb.e2e_bits)
 	}
 	e2e_unread << places.unused()
-	read_notes << tp_attrs.resolve(mut out, by_id)
+	tp_notes, tp_defaults := tp_attrs.resolve(mut out, by_id)
+	read_notes << tp_notes
 	return Database{
 		messages:   out
 		nodes:      nodes
@@ -696,6 +699,7 @@ pub fn parse_dbc(text string) !Database {
 		e2e_placed: places.placed
 		nm:         nm
 		bus:        bus
+		tp:         tp_defaults
 		unread:     unread.lines()
 	}
 }
