@@ -1,6 +1,6 @@
 # A rest bus from the databases and a recording — design
 
-> Status: phases 0 to 3 are built. Of phase 4, a J1939 Request is answered; the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
+> Status: phases 0 to 3 are built. Of phase 4, a J1939 Request is answered and messages longer than a frame are carried by CAN TP, sent, answered and read from a recording; the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
 > Each phase records here what it shipped when it lands.
 
 ## Why
