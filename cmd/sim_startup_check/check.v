@@ -132,9 +132,10 @@ fn main() {
 			if !runnable && i < engine.ecus.len {
 				runnable = engine.ecus[i].rules.len > 0
 				for m in engine.ecus[i].messages {
-					// an NM message is the node's announcement (sim.unsent_note's rule), and
-					// a J1939 one is sent when a Request asks for it
-					if m.sends() || m.msg.nm || m.on_request() {
+					// an NM message is the node's announcement (sim.unsent_note's rule), a
+					// J1939 one is sent when a Request asks for it, and a CAN TP Flow Control
+					// frame when a First Frame does
+					if m.sends() || m.msg.nm || m.on_request() || m.msg.tp.flow_only() {
 						runnable = true
 						break
 					}

@@ -1,0 +1,26 @@
+# Messages carried by CAN TP — zero drivers, no hardware.
+#
+# One classic in-process CAN bus whose database (dbc/cantp_demo.dbc) gives four messages more
+# bytes than a classic frame holds and says how they cross it: `CanTpFcFrameId` on a message
+# names the id its receiver's Flow Control comes on. The project names the ECU under test
+# (`under_test: [Ecu]`), so Body and Dash are simulated:
+#   - Body sends Body_Status (16 bytes) as a First Frame, and the Consecutive Frames once the
+#     ECU's Flow Control clears them;
+#   - Body answers the First Frames of the ECU's own Ecu_Request with Flow Control;
+#   - Dash sends Dash_Info to Body, both simulated, so the whole exchange is on the bus;
+#   - Dash_Short fits a Single Frame.
+# On a bench, change `adapter:` / `address:` to the adapter (docs/rest_bus.md says how).
+#
+# tests/cantp.lua runs against it, playing the ECU.
+project:
+  name: Messages carried by CAN TP
+  version: 15
+  under_test: [Ecu]
+
+buses:
+  - name: CAN1
+    adapter: virtual
+    address: CANTP_DEMO
+    builtin_uds: false
+    databases:
+      - ../dbc/cantp_demo.dbc

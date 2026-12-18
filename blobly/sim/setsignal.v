@@ -268,6 +268,9 @@ fn (t FaultTarget) settable(node string, msg string, signal string) ![]candb.Sig
 	if ms.any(t.announces_on(node, it)) {
 		return error('"${msg}" is the frame "${node}" announces NM on, sent as its NM PDU — a value set on it would change nothing')
 	}
+	if ms.any(it.tp.flow_only()) {
+		return error('"${msg}" is a CAN TP Flow Control frame, which "${node}" sends as its answer to a First Frame — a value set on it would change nothing')
+	}
 	prot := t.protection(node, msg)
 	if signal != '' && prot.any(it.counter == signal || it.crc == signal) {
 		return error('"${signal}" on "${msg}" is stamped by its E2E protection, which overwrites a value set on it')

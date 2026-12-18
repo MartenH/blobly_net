@@ -176,6 +176,17 @@ and need extracting again.
    decided after phases 0–3 show what is still missing. One answer is built: a J1939 Request is
    answered by the simulated node that sends the group asked for
    ([j1939.md](j1939.md#a-request-for-a-parameter-group)).
+   *Measured:* a rest bus created from a recording was run and recorded, and held against the
+   recording message by message. What was missing first was not a rule to find: the messages
+   longer than a frame, which a classic bus carries by CAN TP. The simulated nodes sent none of
+   theirs, and answered none of the ECU under test's, each of which ends at its First Frame
+   with no Flow Control.
+   *Built:* that answer ([rest_bus.md](rest_bus.md#messages-longer-than-a-frame-can-tp)): a
+   DBC's `CanTpFcFrameId` is read, a simulated node sends such a message as a First Frame and
+   the Consecutive Frames its receiver's Flow Control clears, and the node the database gives a
+   Flow Control frame answers the First Frames of its message, the ECU under test's included.
+   *Not yet:* the coverage report, the extract and the track read those transport frames as
+   frames of the message.
 
 ## What stays out
 

@@ -56,6 +56,9 @@ pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal 
 		return error('"${node}" does not send "${msg}" on ${t.channel}')
 	}
 	t.announced_refusal(node, m[0], k)!
+	if k != .drop && m[0].tp.flow_only() {
+		return error('"${msg}" is a CAN TP Flow Control frame, which "${node}" sends as its answer to a First Frame — only drop applies to it (the node then answers none)')
+	}
 	all := t.protection(node, msg)
 	mut prot := all.clone()
 	mut group := ''
@@ -168,7 +171,9 @@ pub:
 // a frame it announces NM on, drop alone, since the announcement goes out in its place.
 pub fn fault_offer(node project.NodeCfg, msg candb.Message, prot []E2e, anns []nm.Announce) FaultOffer {
 	mut kinds := [FaultKind.none_, .drop]
-	if announced_frame(anns, node.name, msg) {
+	// a frame the node announces NM on, or answers a CAN TP First Frame with, is not built from
+	// its signals: drop alone
+	if announced_frame(anns, node.name, msg) || msg.tp.flow_only() {
 		return FaultOffer{
 			kinds: kinds
 		}
