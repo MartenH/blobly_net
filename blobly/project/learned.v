@@ -257,6 +257,14 @@ fn populated(m candb.Message, still []string) []candb.E2eDecl {
 	return out
 }
 
+// by_transport is whether a recording's frames on message `m`'s id are CAN TP's and not the
+// message (candb.CanTp: it is carried, or it is a Flow Control frame). What a recording taught
+// such a message was read from those frames, so none of it is applied (onto), and it is said
+// (unapplied).
+fn by_transport(m candb.Message) bool {
+	return m.tp.carried || m.tp.answers
+}
+
 // onto is message `m` as the profile has it sent: on the learned cycle — one whose send type
 // says it is sent on an event alone, or not at all, sent on the cycle too — each signal the
 // entry names, that can take one (takes), starting at the learned value (clamped to what the
@@ -264,6 +272,9 @@ fn populated(m candb.Message, still []string) []candb.E2eDecl {
 // the entry says is not populated, so nothing stamps it, and marked as sent by the row's track
 // where the entry says so (candb.Message.by_track).
 fn (lm LearnedMsg) onto(m candb.Message) candb.Message {
+	if by_transport(m) {
+		return m
+	}
 	mut sigs := m.signals.clone()
 	for v in lm.values {
 		for j, s in sigs {
@@ -341,9 +352,14 @@ fn names_listed(names []string) string {
 pub fn (l Learned) unapplied(db candb.Database) []string {
 	mut notes := []string{}
 	mut gone := []string{}
+	mut tp := []string{}
 	for lm in l.messages {
 		m := db.message_named(lm.message) or {
 			gone << lm.message
+			continue
+		}
+		if by_transport(m) {
+			tp << lm.message
 			continue
 		}
 		mut missing := []string{}
@@ -374,6 +390,9 @@ pub fn (l Learned) unapplied(db candb.Database) []string {
 		if unknown.len > 0 {
 			notes << '${lm.message} declares no protected window ${names_listed(unknown)}'
 		}
+	}
+	if tp.len > 0 {
+		notes << '${names_listed(tp)} ${if tp.len == 1 { 'crosses' } else { 'cross' }} the bus by CAN TP: what the recording taught ${if tp.len == 1 { 'it' } else { 'them' }} was read from transport frames and is not applied'
 	}
 	if gone.len > 0 {
 		notes.prepend('the databases define no message ${names_listed(gone)}')

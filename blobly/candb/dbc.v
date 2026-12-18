@@ -43,6 +43,8 @@ pub mut:
 	nm DbcNm
 	// what a DBC states about its bus: its rates and bus type (dbc_bus.v). The file's own, as `nm`
 	bus DbcBus
+	// its own defaults of CanTpBs and CanTpSTmin, which a Save writes back (dbc_tp.v)
+	tp TpDefaults
 	// every other record the reader does not take, by kind with its count (`SIG_VALTYPE_ × 3`,
 	// `attribute "GenSigTimeoutTime" × 40`), in file order; said by open_database and save_drops
 	unread []string
@@ -517,6 +519,7 @@ pub fn parse_dbc(text string) !Database {
 	mut send := SendAttrs{} // the send attributes and start values, resolved after the loop
 	mut nm_attrs := NmAttrs{} // the NM attributes, likewise
 	mut bus_attrs := BusAttrs{} // the bus's rates and type
+	mut tp_attrs := TpAttrs{} // a message's part in CAN TP
 	mut e2e_unread := []string{}
 	mut unread := Unread{}
 
@@ -545,7 +548,8 @@ pub fn parse_dbc(text string) !Database {
 		} else if line.starts_with('BU_:') {
 			// BU_: NodeA NodeB …  — the declared ECU nodes
 			nodes = line[4..].fields()
-		} else if send.take(line) || nm_attrs.take(line) || bus_attrs.take(line) {
+		} else if send.take(line) || nm_attrs.take(line) || bus_attrs.take(line)
+			|| tp_attrs.take(line) {
 			// read below, once every message, signal and enum is known
 		} else if line.starts_with('BA_ "GenMsgCycleTime"') {
 			apply_cycle_time(mut msgs, by_id, line)
@@ -685,6 +689,8 @@ pub fn parse_dbc(text string) !Database {
 		out[out.len - 1].place_e2e(mut places, mb.e2e_bits)
 	}
 	e2e_unread << places.unused()
+	tp_notes, tp_defaults := tp_attrs.resolve(mut out, by_id)
+	read_notes << tp_notes
 	return Database{
 		messages:   out
 		nodes:      nodes
@@ -693,6 +699,7 @@ pub fn parse_dbc(text string) !Database {
 		e2e_placed: places.placed
 		nm:         nm
 		bus:        bus
+		tp:         tp_defaults
 		unread:     unread.lines()
 	}
 }

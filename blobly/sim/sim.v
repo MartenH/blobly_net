@@ -222,6 +222,9 @@ pub fn (m SimMessage) on_request() bool {
 // row's track holds (candb.Message.by_track), or on a change of a generator of it that moves
 // with time, where a change of that signal sends it (step_change).
 pub fn (m SimMessage) sends() bool {
+	if m.msg.tp.flow_only() {
+		return false // a Flow Control frame: an answer, never sent on its own
+	}
 	if m.period_ms > 0 || m.msg.by_track {
 		return true
 	}
@@ -408,6 +411,13 @@ pub mut:
 	// and the ones it made of frames it read (on_frame), which the next step sends
 	local  []transport.CanFrame
 	answer []transport.CanFrame
+	// CAN TP (cantp.v): the carried messages its nodes are sending and the ones they answer with
+	// Flow Control, the Flow Controls made of frames read (on_frame), which the next step sends,
+	// and its own frames a message between two of its nodes has yet to read
+	ctp_tx    []CtpTx
+	ctp_rx    []CtpRx
+	ctp_out   []transport.CanFrame
+	ctp_local []transport.CanFrame
 	// the clock of the last step, which on_frame reads
 	now_ms f64
 	// why a message is never sent, said once per message (take_notes), and which were said
@@ -441,7 +451,8 @@ struct LastSent {
 }
 
 // carried is an engine with no nodes that carries on this one's transfers — its BAMs, the
-// connections it sends and answers and their frames its own have yet to read — and what it has
+// connections it sends and answers and their frames its own have yet to read, its CAN TP
+// messages — and what it has
 // said, for a simulation rebuilt mid-run, whose nodes the caller then adds: a rebuild neither cuts
 // a transfer short on the wire nor says a note again.
 pub fn (e &Engine) carried() Engine {
@@ -453,6 +464,10 @@ pub fn (e &Engine) carried() Engine {
 		answers: e.answers
 		local:   e.local
 		answer:  e.answer
+		ctp_tx:    e.ctp_tx
+		ctp_rx:    e.ctp_rx
+		ctp_out:   e.ctp_out
+		ctp_local: e.ctp_local
 		now_ms:  e.now_ms
 		said:    e.said
 	}
@@ -584,11 +599,16 @@ mut:
 pub fn (mut e Engine) step(now_ms f64, send fn (f transport.CanFrame) bool) {
 	e.now_ms = now_ms
 	e.carry_local(send)
+	e.step_cantp(send)
 	e.step_track(now_ms, send)
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			mut m := &e.ecus[i].messages[j]
 			if e.ecus[i].announces(m.msg.id, m.msg.ext) {
+				continue
+			}
+			// a Flow Control frame is sent as the answer to a First Frame alone (cantp.v)
+			if m.msg.tp.flow_only() {
 				continue
 			}
 			if m.asked >= 0 && !e.waits(*m) {
@@ -778,6 +798,10 @@ fn (mut m SimMessage) step_change(now_ms f64, mut e Engine, ecu string, send fn 
 		|| now_ms + 1e-6 < f64(m.msg.start_delay_ms) {
 		return
 	}
+	// a change of a message still going out by CAN TP is sent once that transfer has ended
+	if e.cantp_sending(m.msg.id, m.msg.ext) {
+		return
+	}
 	m.emit(now_ms, mut e, ecu, send)
 	m.ev.left--
 	mut gap := if m.ev.left > 0 { m.msg.cycle_fast_ms } else { 0 }
@@ -798,7 +822,8 @@ pub fn since_ms(t0_ns u64) f64 {
 }
 
 // next_due_ms is when the engine's next cyclic message, track occurrence, change send's next repetition, answer
-// to a J1939 Request, NM announcement, BAM frame (its pacer's) or connection frame (one step holds for the next) is due
+// to a J1939 Request, NM announcement, BAM frame (its pacer's), connection frame (one step holds for the next) or
+// CAN TP frame (cantp_due) is due
 // on its clock, or none. A released announcement is not due: it sends nothing until a request.
 pub fn (e &Engine) next_due_ms() ?f64 {
 	mut next := 0.0
@@ -819,10 +844,19 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 			any = true
 		}
 	}
+	if due := e.cantp_due() {
+		if !any || due < next {
+			next = due
+			any = true
+		}
+	}
 	// by reference: a message carries its whole database message, which a copy per pass would copy
 	for ecu in e.ecus {
 		for j in 0 .. ecu.messages.len {
 			m := &ecu.messages[j]
+			if m.msg.tp.flow_only() {
+				continue
+			}
 			// a Request's answer is due now, unless it waits for a connection to end
 			if m.asked >= 0 && !e.waits(*m) && (!any || e.now_ms < next) {
 				next = e.now_ms
@@ -843,7 +877,9 @@ pub fn (e &Engine) next_due_ms() ?f64 {
 					any = true
 				}
 			}
-			if m.ev.left > 0 {
+			// a change waiting for its message's CAN TP transfer is sent when that ends, which
+			// cantp_due wakes the loop for
+			if m.ev.left > 0 && !e.cantp_sending(m.msg.id, m.msg.ext) {
 				due := math.max(math.max(m.ev.next_ms, m.ev.hold_ms), f64(m.msg.start_delay_ms))
 				if !any || due < next {
 					next = due
@@ -921,7 +957,8 @@ pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanF
 	}
 }
 
-// emit hands message `msg`'s frame `f` to `send` as one frame, or — j1939.message_frames: a
+// emit hands message `msg`'s frame `f` to `send` as one frame, or — a message its database says
+// is carried by CAN TP, on a wire that frames it classic — starts its transfer (cantp_emit), or — j1939.message_frames: a
 // message declared J1939 of more than 8 bytes going out classic — queues its BAM on the engine's
 // pacer, whose frames `step` hands on bam_gap_ms apart, `last` becoming the message's last sent
 // once the whole BAM is out (record_sent), or — to one node — opens its RTS/CTS connection
@@ -930,6 +967,9 @@ pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanF
 // (take_notes).
 fn (mut e Engine) emit(f transport.CanFrame, msg candb.Message, send fn (f transport.CanFrame) bool, last LastSent) bool {
 	if !msg.j1939 {
+		if e.cantp_carried(f, msg) {
+			return e.cantp_emit(f, msg, send)
+		}
 		return send(f) // goes alone, whatever the wire's format
 	}
 	out := transport.framed_for_wire(e.iface, transport.CanFrame{ ...f, row: e.row })
@@ -1064,7 +1104,8 @@ fn (mut e Engine) conn_ended(o j1939.Originator, out j1939.ConnOut) {
 }
 
 // end_connections aborts (reason 250) every RTS/CTS connection the engine sends or answers, each
-// abort handed to `send`, lets their lanes go, and forgets the Requests it has yet to answer:
+// abort handed to `send`, lets their lanes go, forgets the Requests it has yet to answer and ends
+// its CAN TP messages where they stand:
 // for a loop that is ending with the engine, or parking it.
 pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	for mut o in e.conns {
@@ -1076,6 +1117,10 @@ pub fn (mut e Engine) end_connections(send fn (f transport.CanFrame) bool) {
 	e.conns = []
 	e.local = []
 	e.answer = []
+	e.ctp_tx = []
+	e.ctp_rx = []
+	e.ctp_out = []
+	e.ctp_local = []
 	for f in e.answers.stop() {
 		send(f)
 	}
@@ -1206,13 +1251,15 @@ pub fn (mut e Engine) run_for(mut bus transport.Bus, duration_ms int) {
 
 // on_frame returns the response frames triggered by a received frame, a response rule's; what the
 // transport protocol makes of it (j1939_frame) — a CTS's packets, an answer to an RTS — the next
-// step sends (send_conn), as it does the message a J1939 Request asks for (requested).
+// step sends (send_conn), as it does the message a J1939 Request asks for (requested) and the
+// Flow Control a CAN TP First Frame is answered with (cantp_read).
 //
 // Takes `mut` because a protected response has to advance its own counter: a request-driven
 // message has period 0, so due_frames never touches it and its send count would otherwise
 // stay at zero forever — a receiver checking the counter would reject every single response.
 pub fn (mut e Engine) on_frame(f transport.CanFrame) []transport.CanFrame {
 	e.answer << e.j1939_frame(f)
+	e.cantp_read(f)
 	e.requested(f)
 	mut out := []transport.CanFrame{}
 	for i := 0; i < e.ecus.len; i++ {

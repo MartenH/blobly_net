@@ -197,6 +197,9 @@ fn (ch Channel) track_notes(db candb.Database) []string {
 			continue
 		}
 		m := db.message_named(lm.message) or { continue }
+		if by_transport(m) {
+			continue // not sent by the track: Learned.unapplied says so
+		}
 		ids['${m.id}|${m.ext}'] = true
 		if track.of(m.id, m.ext).len == 0 {
 			empty << lm.message

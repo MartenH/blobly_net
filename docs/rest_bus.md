@@ -433,6 +433,67 @@ trace, and a script reads a verdict on each received frame (the same ones, plus 
 the message declares `E2ETimeout`)
 ([checking the other side's protection](simulation.md#checking-the-other-sides-protection)).
 
+## Messages longer than a frame: CAN TP
+
+A classic CAN frame holds 8 bytes. A database converted from an AUTOSAR system description
+gives some messages more, and says how they cross the bus: by CAN TP (ISO 15765-2), the
+transport diagnostics use. In a DBC that is `CanTpFcFrameId` on the message — the id its
+receiver's Flow Control comes on ([dbc_attributes.md](dbc_attributes.md#read-not-ours)).
+
+```text
+230  10 14 F4 01 00 00 00 00    Dash   First Frame: 20 bytes, and the first six of them
+231  30 00 02 00 00 00 00 00    Body   Flow Control: go on, no block limit, 2 ms apart
+230  21 00 00 00 00 00 00 00    Dash   Consecutive Frame 1
+230  22 00 00 00 40 E2 01 00    Dash   Consecutive Frame 2, the last
+```
+
+The simulated nodes play both ends, with nothing in the project:
+
+- **A node sends its own such message** as one Single Frame where it is up to 7 bytes, else as
+  a First Frame, and the Consecutive Frames once the receiver's Flow Control clears them — as
+  many as its block size allows, its STmin apart. Signals, generators, values a script sets,
+  E2E and the cycle are the message's own, as for any message; only its way onto the bus
+  differs. With no Flow Control within a second the message ends at its First Frame, said once
+  (`Body_Status: no Flow Control within 1000 ms of its First Frame`); its next cycle starts
+  again. A cycle that comes while the one before is still going out is left out; a change
+  that would send it waits until that one has ended. A frame of it the bus does not take ends
+  it, said once.
+- **A node answers.** The message a `CanTpFcFrameId` names is that Flow Control's frame, and the
+  node the database gives it to answers every First Frame of the message it belongs to — the
+  ECU under test's too, which is the point: with nobody answering, each of its long messages
+  ends at its First Frame, and most ECUs report the receiver missing. The Flow Control states
+  the block size and STmin its database gives the frame (`CanTpBs`, `CanTpSTmin`), and a new one
+  goes out after each block. Such a frame is never sent on a cycle of its own.
+- **Between two simulated nodes** the whole exchange is on the bus.
+
+The run says per node what it does this way:
+
+```text
+Body: by CAN TP, where the bus is classic: sends 1 of its messages as a First Frame and the
+  Consecutive Frames its receiver's Flow Control clears; answers the First Frames of 2 messages
+  with Flow Control
+```
+
+Every frame of it is a classic one. On a CAN-FD bus such a message is sent as the one frame it
+is, and nothing is answered. Two messages that name each other's id — a request and its response
+on one pair of ids — are each sent this way, and each id carries the other's Flow Control. A `drop`
+[fault](#robustness-fault-injection) on a Flow Control frame has its node answer none, which is
+how a script takes the receiver away; no other fault and no set value applies to it, since the
+frame is not built from its signals.
+
+`projects/cantp-demo.blobnet` is the example: `Ecu` is under test, `Body` and `Dash` are
+simulated, and `tests/cantp.lua` plays the ECU with raw ISO-TP channels.
+
+```sh
+v -enable-globals run cmd/script --project projects/cantp-demo.blobnet tests/cantp.lua
+```
+
+What a recording teaches a bus does not reach these messages yet: the coverage report and the
+extract read a carried message's First and Consecutive Frames as frames of the message. So
+what a `learned:` file holds for such a message, and for a Flow Control frame, is not applied —
+they are sent and answered as the database says — and the run says which
+([Limits](#limits)).
+
 ## Diagnostics in the rest bus
 
 Each wire with simulated nodes runs one built-in UDS server on `0x7E0` / `0x7E8` unless a node on
@@ -972,6 +1033,11 @@ attached.
   (`GenSigSendType`) is never sent.
 - **No GUI field sets a simulated signal.** Use a generator in the project or a script (the Script
   panel runs Lua).
+- **A message carried by CAN TP is not learned from a recording.** The simulated nodes send and
+  answer it as the database says ([above](#messages-longer-than-a-frame-can-tp)); the coverage
+  report and the extract still read its transport frames as the message's own, so a `learned:`
+  file's cycle, values and track for it are left out, and said. One the database gives no
+  cycle is then not sent.
 - **A recording cannot answer**: a node simulated on the replayed wire answers in its place. Its
   counters and checksums are the recorded ones.
 

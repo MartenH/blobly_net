@@ -226,3 +226,17 @@ fn test_a_row_reads_its_profile_where_the_project_is_and_writes_the_key_back() {
 	moved.restore_assets(was)
 	assert moved.channels[0].learned == 'restbus/body.yaml'
 }
+
+// What a recording taught a message that crosses the bus by CAN TP was read from its transport
+// frames: none of it is applied, the Flow Control frame's neither, and that is said.
+fn test_a_profile_leaves_a_message_carried_by_can_tp_as_the_database_has_it() {
+	db := candb.parse_dbc('BU_: A B\nBO_ 512 Long: 16 A\n SG_ S : 0|8@1+ (1,0) [0|255] "" B\nBO_ 513 Long_FC: 8 B\n SG_ T : 0|8@1+ (1,0) [0|255] "" A\nBO_ 514 Plain: 8 A\n SG_ P : 0|8@1+ (1,0) [0|255] "" B\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 512 513;\n')!
+	l, _ := parse_learned('track: { file: t.log, span_s: 10 }\nmessages:\n  - message: Long\n    track: true\n    values: { S: 16 }\n  - message: Long_FC\n    cycle_ms: 20\n    values: { T: 48 }\n  - message: Plain\n    cycle_ms: 50\n')!
+	got := l.apply(db)
+	assert got.message_named('Long')? == db.message_named('Long')?
+	assert got.message_named('Long_FC')? == db.message_named('Long_FC')?
+	assert got.message_named('Plain')?.cyclic_period() == 50
+	assert l.unapplied(db) == [
+		'Long, Long_FC cross the bus by CAN TP: what the recording taught them was read from transport frames and is not applied',
+	]
+}

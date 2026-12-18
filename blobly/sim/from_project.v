@@ -115,9 +115,14 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 	}
 	warns << validate_protection(db, cfg)
 	warns << validate_uds([cfg])
-	unsent := unsent_note(from_project(db, cfg))
+	ecu := from_project(db, cfg)
+	unsent := unsent_note(ecu)
 	if unsent != '' {
 		warns << unsent
+	}
+	tp := cantp_note(ecu)
+	if tp != '' {
+		warns << tp
 	}
 	return warns
 }
@@ -126,14 +131,15 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 // (Message.cyclic_period), no response rule answering with it, and no generator to change it
 // where it is sent on a change (a value a script sets sends it too; the hint says which signals;
 // a J1939 message among them is still sent when a Request asks for it, which the hint says too).
-// An NM message (Message.nm) is the node's announcement, which the NM notes speak for.
+// An NM message (Message.nm) is the node's announcement, which the NM notes speak for, and a
+// CAN TP Flow Control frame its answer to a First Frame (cantp_note).
 pub fn unsent_note(ecu SimEcu) string {
 	mut names := []string{}
 	mut by_type := false
 	mut by_signal := false
 	mut by_request := false
 	for m in ecu.messages {
-		if m.sends() || m.msg.nm
+		if m.sends() || m.msg.nm || m.msg.tp.flow_only()
 			|| ecu.rules.any(it.resp_id == m.msg.id && it.resp_ext == m.msg.ext) {
 			continue
 		}

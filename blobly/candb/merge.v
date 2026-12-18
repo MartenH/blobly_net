@@ -100,6 +100,10 @@ pub fn merge_dbs(dbs []Database) Database {
 			nodes << n
 		}
 	}
+	// a carried message and its Flow Control frame may be in two of the files (dbc_tp.v)
+	if dbs.len > 1 && msgs.any(it.tp.carried) {
+		tp_link(mut msgs)
+	}
 	return Database{
 		messages: msgs
 		nodes:    nodes

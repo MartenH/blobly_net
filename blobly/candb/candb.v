@@ -367,6 +367,8 @@ pub mut:
 	groups []SignalGroup
 	// the frame carries its sender's NM PDU (a DBC's NmAsrMessage, dbc_nm.v)
 	nm bool
+	// its part in CAN TP, where the file states one (a DBC's CanTpFcFrameId, dbc_tp.v)
+	tp CanTp
 }
 
 // SignalGroup is a `SIG_GROUP_` record: a named set of a message's signals.
