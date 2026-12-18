@@ -301,6 +301,9 @@ pub fn (r Report) lines(detail bool) []string {
 		if b.silent.len > 0 {
 			out << '  nodes never heard: ${b.silent.join(', ')}'
 		}
+		if b.tp_frames + b.tp_flow > 0 {
+			out << '  by CAN TP: ${b.tp_frames} frames of messages longer than a frame, each message read whole; ${b.tp_flow} Flow Control frames'
+		}
 		if b.remote + b.transfers > 0 {
 			out << '  not judged: ${b.transfers} frames of J1939 transfers, ${b.remote} remote frames'
 		}

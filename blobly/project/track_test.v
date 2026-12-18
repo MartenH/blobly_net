@@ -171,3 +171,27 @@ fn test_a_transfer_in_a_track_is_its_message_on_a_j1939_row() {
 		'truck: learned: the track holds 1 transfer that is not whole, not sent',
 	]
 }
+
+// A CAN TP transfer in a track — the frames on the id of a message its database carries by
+// CAN TP — is one frame of that message, whole, where it began; a Flow Control frame is left
+// out, and so is a transfer cut short, which is counted.
+fn test_a_can_tp_transfer_in_a_track_is_its_message() {
+	db := candb.parse_dbc('BU_: A B\nBO_ 560 List: 12 A\nBO_ 561 List_FC: 8 B\nBO_ 576 Tick: 2 A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 560 561;\n')!
+	// the last line is a CAN-FD frame on the message's id: the message itself, as its file says
+	t, _ := track_of('(0.100000) b 230#100C030102030405\n(0.101000) b 231#3000000000000000\n(0.102000) b 240#0102\n(0.103000) b 230#21060708090A0B00\n(0.500000) b 230#100C030102030405\n(0.900000) b 230#0411223344000000\n(0.950000) b 230##00011223344556677\n',
+		2)
+	whole, cut := t.rejoined(db)
+	assert cut == 1
+	assert whole.frames.map('${it.at_ms} ${it.id:x} ${it.data.hex()} ${it.tp}') == [
+		'100.0 230 030102030405060708090a0b true',
+		'102.0 240 0102 false',
+		'900.0 230 11223344 true',
+		'950.0 230 0011223344556677 false',
+	]
+	back, _ := track_of(whole.to_log('b'), 2)
+	assert back.frames.last().fd && back.frames.last().data.len == 8
+	// a database that carries nothing by CAN TP leaves the track as it is
+	plain := candb.parse_dbc('BU_: A\nBO_ 560 List: 8 A\n')!
+	same, none_cut := t.rejoined(plain)
+	assert none_cut == 0 && same.frames.len == t.frames.len
+}

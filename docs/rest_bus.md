@@ -488,11 +488,15 @@ simulated, and `tests/cantp.lua` plays the ECU with raw ISO-TP channels.
 v -enable-globals run cmd/script --project projects/cantp-demo.blobnet tests/cantp.lua
 ```
 
-What a recording teaches a bus does not reach these messages yet: the coverage report and the
-extract read a carried message's First and Consecutive Frames as frames of the message. So
-what a `learned:` file holds for such a message, and for a Flow Control frame, is not applied —
-they are sent and answered as the database says — and the run says which
-([Limits](#limits)).
+A recording is read the same way. The coverage report and the rest bus written from a recording
+read a carried message once per transfer, whole, at the time of its First Frame: its cycle is its
+transfers', its values its payload's, and where it came on no cycle its track holds each
+occurrence as the sender's frames of it — the First Frame and the Consecutive Frames, as a log of
+the bus holds a message longer than a frame — which the simulated node then sends by CAN TP
+again, at the length it was recorded. The Flow Control frames are counted and are nobody's
+message; nothing is learned of them, and a learned file that names one says so at Start. A
+transfer cut short is no occurrence, though its message counts as recorded. On a recorded CAN-FD
+bus a frame on such an id is the message itself.
 
 ## Diagnostics in the rest bus
 
@@ -704,7 +708,10 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
 the recorded one, each window that reads otherwise, each id nobody claims. A J1939 message
 recorded from a source address its database does not spell is counted with its group, and said:
 a simulated node sends it under the database's id. Frames of J1939 transfers and remote frames
-are counted and not judged. The databases' own load notes go to stderr. A large `.mf4` is read as
+are counted and not judged. On a bus whose database carries messages by CAN TP
+([above](#messages-longer-than-a-frame-can-tp)) a line counts the transport's frames — `by CAN TP:
+139 frames of messages longer than a frame, each message read whole; 35 Flow Control frames` —
+and each such message is one frame per transfer in every other line. The databases' own load notes go to stderr. A large `.mf4` is read as
 a stream. The report is the yardstick of [the rest bus built from a recording](rest_bus_design.md),
 whose later steps move its numbers.
 
@@ -1033,11 +1040,6 @@ attached.
   (`GenSigSendType`) is never sent.
 - **No GUI field sets a simulated signal.** Use a generator in the project or a script (the Script
   panel runs Lua).
-- **A message carried by CAN TP is not learned from a recording.** The simulated nodes send and
-  answer it as the database says ([above](#messages-longer-than-a-frame-can-tp)); the coverage
-  report and the extract still read its transport frames as the message's own, so a `learned:`
-  file's cycle, values and track for it are left out, and said. One the database gives no
-  cycle is then not sent.
 - **A recording cannot answer**: a node simulated on the replayed wire answers in its place. Its
   counters and checksums are the recorded ones.
 

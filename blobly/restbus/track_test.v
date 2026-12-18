@@ -139,7 +139,7 @@ fn test_the_frames_of_a_message_on_no_cycle_are_its_bus_s_track() {
 	cabin := r.buses.filter(it.bus == 'can1')[0]
 	rear := r.buses.filter(it.bus == 'can2')[0]
 	// Chime is the track's; Mine, on no cycle too, is the ECU under test's and nobody's to send
-	assert cabin.learnt.tracked == [Tracked{768, false, 768, false}]
+	assert cabin.learnt.tracked == [Tracked{768, false, 768, false, false}]
 	assert cabin.learnt.messages == [project.LearnedMsg{
 		message: 'Chime'
 		track:   true
@@ -284,7 +284,7 @@ fn test_a_message_recorded_under_another_identity_is_tracked_under_the_database_
 		learn:      true
 	})!
 	b := r.buses[0]
-	assert b.learnt.tracked == [Tracked{0x0CFEF121, true, 0x18FEF100, true}]
+	assert b.learnt.tracked == [Tracked{0x0CFEF121, true, 0x18FEF100, true, false}]
 	assert b.track.frames.map(it.id) == [u32(0x18FEF100)].repeat(4)
 	assert b.track.frames.all(it.ext) && b.track.frames.map(it.data[0]) == [u8(0), 1, 2, 3]
 	// from the first frame, so the first lies at 0
@@ -492,8 +492,8 @@ fn test_a_transfer_is_tracked_as_it_was_recorded() {
 	b := r.buses[0]
 	assert b.learnt.messages.map(it.message) == ['Faults', 'Config', 'Hours']
 	assert b.learnt.messages.map(it.track) == [true, true, false]
-	assert b.learnt.tracked == [Tracked{0x18FECA21, true, 0x18FECA00, true},
-		Tracked{0x18EFFF32, true, 0x18EF2A00, true}]
+	assert b.learnt.tracked == [Tracked{0x18FECA21, true, 0x18FECA00, true, false},
+		Tracked{0x18EFFF32, true, 0x18EF2A00, true, false}]
 	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false},
 		Carried{0xEF00, 0x32, 0x18EF2A00, true}]
 	// Hours keeps the database's cycle and learns the value its transfer carried
@@ -617,7 +617,7 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 		})!
 		b := r.buses[0]
 		assert b.learnt.messages.map(it.message) == ['Faults']
-		assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true}]
+		assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true, false}]
 		assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false}]
 		whole, broken := b.track.rejoined(db)
 		assert broken == 0
@@ -669,7 +669,7 @@ fn test_a_message_s_frames_and_transfers_are_tracked_together_whatever_the_prior
 		learn:      true
 	})!
 	b := r.buses[0]
-	assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true}]
+	assert b.learnt.tracked == [Tracked{0x0CFECA21, true, 0x18FECA00, true, false}]
 	assert b.learnt.carried == [Carried{0xFECA, 0x21, 0x18FECA00, false}]
 	assert b.learnt.misfits == 1
 	whole, _ := b.track.rejoined(db)

@@ -246,7 +246,7 @@ fn test_a_bus_teaches_the_cycles_and_values_its_database_does_not_state() {
 		},
 	]
 	assert got.cycles == 1 && got.changed == 1 && got.values == 8
-	assert got.tracked == [Tracked{515, false, 515, false}]
+	assert got.tracked == [Tracked{515, false, 515, false, false}]
 	// what was learned is a profile the project reads back, and puts onto the database
 	profile := project.Learned{
 		recording:  'drive.log'

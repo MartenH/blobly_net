@@ -387,3 +387,33 @@ fn test_a_change_waits_for_the_transfer_before_it() {
 	got := on_id(e.due_frames(40), 0x300)
 	assert got == ['2100000000000000', '100c020000000000'], 'the rest of the first, then the change'
 }
+
+// A carried message its row's track sends goes out by CAN TP too, with the recorded payload.
+fn test_a_tracked_carried_message_is_sent_by_can_tp() {
+	db := candb.parse_dbc('BU_: A B\nBO_ 560 List: 12 A\n SG_ Page : 0|8@1+ (1,0) [0|255] "" B\nBO_ 561 List_FC: 8 B\n SG_ T : 0|8@1+ (1,0) [0|255] "" A\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 560 561;\n') or {
+		panic(err)
+	}
+	l, _ := project.parse_learned('track: { file: t.log, span_s: 1 }\nmessages:\n  - message: List\n    track: true\n') or {
+		panic(err)
+	}
+	assert l.unapplied(db) == []
+	// the track holds each transfer as its sender's frames; the second is 9 bytes, not the 12
+	// the database gives the message
+	t, _ := project.track_of('(0.100000) b 230#100C030102030405\n(0.100000) b 230#21060708090A0B00\n(0.300000) b 230#1009A1A2A3A4A5A6\n(0.300000) b 230#21A7A8A900000000\n',
+		l.track_s)
+	whole, cut := t.rejoined(db)
+	assert cut == 0 && whole.frames.len == 2
+	mut e := Engine{
+		ecus: [from_project(l.apply(db), project.NodeCfg{ name: 'A' })]
+	}
+	e.attach_track(whole)
+	assert on_id(e.due_frames(0), 0x230).len == 0
+	assert on_id(e.due_frames(100), 0x230) == ['100c030102030405']
+	e.on_frame(fc_frame(0x231, 0, 0))
+	assert on_id(e.due_frames(101), 0x230) == ['21060708090a0b00']
+	// sent at its recorded length
+	assert on_id(e.due_frames(300), 0x230) == ['1009a1a2a3a4a5a6']
+	e.on_frame(fc_frame(0x231, 0, 0))
+	assert on_id(e.due_frames(301), 0x230) == ['21a7a8a900000000']
+	assert e.take_notes() == []
+}

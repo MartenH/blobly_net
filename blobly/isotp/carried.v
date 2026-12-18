@@ -74,6 +74,18 @@ fn padded(head []u8, data []u8) []u8 {
 	return f
 }
 
+// carried_frames is `payload` as a log of its bus holds the sender's side of it: its Single
+// Frame, or its First Frame and every Consecutive Frame.
+pub fn carried_frames(payload []u8) ![][]u8 {
+	mut o := outgoing(payload, '')!
+	mut out := [o.start(0)]
+	for o.end() == .open {
+		o.flow([u8(0x30), 0, 0], 0)
+		out << o.poll(0)
+	}
+	return out
+}
+
 // start is the message's first frame at `now_ms`: its Single Frame, the message then done, or
 // its First Frame, a Flow Control awaited for fc_timeout_ms.
 pub fn (mut o Outgoing) start(now_ms f64) []u8 {
