@@ -47,14 +47,15 @@ pub const track_late_ms = 200.0
 const track_burst = 16
 
 // attach_track gives the engine the occurrences `t` — a row's track as its databases send it
-// (project.Track.rejoined: a J1939 transfer in it one frame of its message) — holds of the
+// (project.Track.rejoined: a CAN TP or J1939 transfer in it one frame of its message) — holds of the
 // messages its ECUs send by the track (candb.Message.by_track; not the frame a node announces NM on, which is that
 // announcement's), in the track's order. An occurrence is one frame on the wire: of several
 // ECUs that send its message, the first sends it. A payload recorded at another length than
 // the database's is sent at the database's — cut, or the rest as the message starts on the
 // page the recorded bytes select (recorded_switch) — which the engine notes once per message.
 // A transfer of a message its database declares J1939 goes out as it was recorded: its payload
-// whole, whatever length the database gives the message, to the address it went to.
+// whole, whatever length the database gives the message, to the address it went to. So does a
+// CAN TP transfer of a message its database carries by CAN TP, at its recorded length.
 pub fn (mut e Engine) attach_track(t project.Track) {
 	e.track = []TrackPoint{}
 	e.track_span = t.span_ms
@@ -79,7 +80,8 @@ pub fn (mut e Engine) attach_track(t project.Track) {
 		msg := e.ecus[at[0]].messages[at[1]].msg
 		n := msg.payload_len()
 		frames[key]++
-		if f.to >= 0 && msg.j1939 {
+		// a rejoined transfer goes out as it was recorded, whatever length the database gives
+		if (f.to >= 0 && msg.j1939) || (f.tp && msg.tp.carried) {
 			e.track << TrackPoint{f.at_ms, at[0], at[1], f.data, f.to}
 			continue
 		}

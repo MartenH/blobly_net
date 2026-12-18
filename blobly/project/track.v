@@ -2,6 +2,7 @@ module project
 
 import blobly.candb
 import blobly.canlog
+import blobly.isotp
 import blobly.j1939
 import blobly.transport
 import os
@@ -20,7 +21,8 @@ pub:
 	id    u32
 	ext   bool
 	data  []u8
-	to    int = -1 // a rejoined transfer: the address it went to (0xFF: every node); else -1
+	to    int = -1 // a rejoined J1939 transfer: the address it went to (0xFF: every node); else -1
+	tp    bool     // a rejoined CAN TP transfer: its message's payload whole
 }
 
 // Track is a row's recorded occurrences in time order, and the time they span.
@@ -106,14 +108,80 @@ pub fn (t Track) to_log(bus string) string {
 }
 
 // rejoined is the track as a row with the databases `db` sends it, and how many transfers it
-// holds that are not whole. Where the databases declare J1939 messages, each transfer in the
-// track — the transport protocol's frames: an announcement and its packets, as a log of the bus
-// holds a message past 8 bytes — is one frame of the message its group and source address name
-// (candb.pgn_message_in; under the id a single frame of the group would carry where they name
-// none), at the time it was announced, its payload whole and the address it went to kept
-// (TrackFrame.to). A transfer that is not whole is left out and counted; a packet of no
-// transfer stays the frame it is. With no J1939 message declared the track is as it is.
+// holds that are not whole: each CAN TP transfer (rejoined_tp) and each J1939 transfer
+// (rejoined_j1939) in it one frame of its message, as a log of the bus holds a message longer
+// than a frame. A transfer that is not whole is left out and counted.
 pub fn (t Track) rejoined(db candb.Database) (Track, int) {
+	carried, cut := t.rejoined_tp(db)
+	joined, open := carried.rejoined_j1939(db)
+	return joined, cut + open
+}
+
+// tp_rejoiner is the rejoiner of the messages `db` carries by CAN TP (candb.CanTp), told the
+// identities their Flow Control comes on.
+pub fn tp_rejoiner(db candb.Database) isotp.Rejoiner {
+	mut r := isotp.Rejoiner{}
+	for m in db.messages {
+		if m.tp.carried {
+			r.carry(m.id, m.ext)
+			r.answers_on(m.tp.fc_id, m.tp.fc_ext)
+		}
+	}
+	return r
+}
+
+// rejoined_tp is the track with each CAN TP transfer in it — the First and Consecutive Frames
+// on the id of a message `db` carries by CAN TP, or its Single Frame — as one frame of that
+// message, its payload whole, at the time the transfer began; and how many transfers are not
+// whole, which are left out. A Flow Control frame is nobody's message and is left out.
+fn (t Track) rejoined_tp(db candb.Database) (Track, int) {
+	mut r := tp_rejoiner(db)
+	if r.idle() {
+		return t, 0
+	}
+	mut out := []TrackFrame{cap: t.frames.len}
+	for f in t.frames {
+		got, payload, began_ms := r.take(transport.CanFrame{
+			id:       f.id
+			extended: f.ext
+			fd:       f.data.len > 8
+			data:     f.data
+		}, f.at_ms)
+		match got {
+			.other {
+				out << f
+			}
+			.piece, .flow {}
+			.whole {
+				// in time order: where it began, after what that time already holds
+				mut at := out.len
+				for at > 0 && out[at - 1].at_ms > began_ms {
+					at--
+				}
+				out.insert(at, TrackFrame{
+					at_ms: began_ms
+					id:    f.id
+					ext:   f.ext
+					data:  payload
+					tp:    true
+				})
+			}
+		}
+	}
+	return Track{
+		span_ms: t.span_ms
+		frames:  out
+	}, r.begun - r.whole
+}
+
+// rejoined_j1939 is the track with each J1939 transfer in it rejoined, and how many are not
+// whole. Where the databases declare J1939 messages, each transfer in the track — the transport
+// protocol's frames: an announcement and its packets — is one frame of the message its group
+// and source address name (candb.pgn_message_in; under the id a single frame of the group would
+// carry where they name none), at the time it was announced, its payload whole and the address
+// it went to kept (TrackFrame.to). A packet of no transfer stays the frame it is. With no J1939
+// message declared the track is as it is.
+fn (t Track) rejoined_j1939(db candb.Database) (Track, int) {
 	if !db.j1939_declared() || !t.frames.any(it.ext && transport_id(it.id)) {
 		return t, 0
 	}
@@ -197,7 +265,7 @@ fn (ch Channel) track_notes(db candb.Database) []string {
 			continue
 		}
 		m := db.message_named(lm.message) or { continue }
-		if by_transport(m) {
+		if m.tp.flow_only() {
 			continue // not sent by the track: Learned.unapplied says so
 		}
 		ids['${m.id}|${m.ext}'] = true

@@ -3,6 +3,7 @@ module restbus
 
 import arrays
 import blobly.candb
+import blobly.isotp
 import blobly.canlog
 import blobly.j1939
 import blobly.mf4
@@ -167,8 +168,9 @@ struct TrackPick {
 	tp map[u64]Carried // by the group and source address a transfer announces (tp_key)
 mut:
 	joiner  j1939.Reassembler
+	ctp     isotp.Rejoiner // the tracked messages recorded as CAN TP transfers (Tracked.tp)
 	frames  []project.TrackFrame
-	ordered bool = true // false once a transfer went in at its announcement, behind later frames
+	ordered bool = true // false once a transfer went in at its beginning, behind later frames
 }
 
 // tp_key is a transfer's group and source address as one key.
@@ -229,11 +231,32 @@ fn (mut s TrackSink) row(labels &canlog.Log, r canlog.Row) bool {
 		to := s.picks[i].to[wire_key(r.id, ext)] or { return true }
 		s.raw.rows.clear()
 		s.raw.rows << r
-		s.picks[i].frames << project.TrackFrame{
-			at_ms: at_ms
-			id:    to.as_id
-			ext:   to.as_ext
-			data:  s.raw.frame(0).data.clone()
+		// a whole CAN TP transfer of a message goes in as the sender's frames of it (its First
+		// and Consecutive Frames, as a log holds a message longer than a frame), where it began
+		got, payload, began_ms := s.picks[i].ctp.take(s.raw.frame(0), at_ms)
+		match got {
+			.piece, .flow {
+				return true
+			}
+			.whole {
+				for data in isotp.carried_frames(payload) or { return true } {
+					s.picks[i].frames << project.TrackFrame{
+						at_ms: began_ms
+						id:    to.as_id
+						ext:   to.as_ext
+						data:  data
+					}
+				}
+				s.picks[i].ordered = false
+			}
+			.other {
+				s.picks[i].frames << project.TrackFrame{
+					at_ms: at_ms
+					id:    to.as_id
+					ext:   to.as_ext
+					data:  s.raw.frame(0).data.clone()
+				}
+			}
 		}
 	}
 	if s.picks[i].frames.len >= s.cap {
@@ -353,10 +376,17 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 			for c in b.learnt.carried {
 				tp[tp_key(c.pgn, c.sa)] = c
 			}
+			mut ctp := isotp.Rejoiner{}
+			for t in b.learnt.tracked {
+				if t.tp {
+					ctp.carry(t.id, t.ext)
+				}
+			}
 			picks.of[b.bus] = picks.picks.len
 			picks.picks << TrackPick{
-				to: to
-				tp: tp
+				to:  to
+				tp:  tp
+				ctp: ctp
 			}
 		}
 		if streamed {

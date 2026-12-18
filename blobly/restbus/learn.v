@@ -106,6 +106,7 @@ pub:
 	ext    bool
 	as_id  u32
 	as_ext bool
+	tp     bool // recorded as CAN TP transfers: the track holds each whole, as one frame
 }
 
 // Carried is a message the bus's track sends that the recording holds as transfers (J1939's
@@ -240,7 +241,7 @@ pub fn (m &Meter) learnt() Learnt {
 		}
 		by_track := t.s.cycle_ms == 0 && cycle == 0
 		if by_track {
-			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext}
+			tracked << Tracked{t.s.id, t.s.ext, msg.id, msg.ext, t.ctp}
 			if whole > 0 {
 				carried << Carried{j1939.pgn(t.s.id), u8(t.s.id & 0xFF), msg.id, u64(t.transfers) == t.s.frames}
 			}

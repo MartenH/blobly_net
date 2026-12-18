@@ -5,6 +5,7 @@
 module restbus
 
 import blobly.candb
+import blobly.isotp
 import blobly.j1939
 import blobly.player
 import blobly.project
@@ -131,6 +132,10 @@ pub:
 	span_s    f64
 	remote    u64      // remote frames: a request, nobody's message
 	transfers u64      // frames of J1939 transport-protocol transfers, which are not judged
+	// frames of CAN TP as the database states it (cantp.v): those of carried messages, each
+	// message read once whole, and the Flow Control frames, which are nobody's message
+	tp_frames u64
+	tp_flow   u64
 	streams   []Stream // by kind, then id
 	missing   []Missing
 	silent    []string // nodes not under test with messages defined and none recorded
@@ -173,6 +178,7 @@ mut:
 	held      []Held
 	transfers int
 	misfits   int
+	ctp       bool // its occurrences are whole CAN TP transfers (Meter.ctp)
 }
 
 fn (mut t Track) saw(f transport.CanFrame, t_s f64) {
@@ -228,9 +234,12 @@ mut:
 	// a learning meter's: a 29-bit identity whatever its priority (group_key) -> the track its
 	// transfers are filed in
 	groups    map[u32]int
+	ctp       isotp.Rejoiner // the messages the database carries by CAN TP, rejoined
 	frames    u64
 	remote    u64
 	transfers u64
+	tp_frames u64
+	tp_flow   u64
 	first_s   f64
 	last_s    f64
 }
@@ -253,6 +262,7 @@ fn meter_of(db candb.Database, under_test []string, learn bool) Meter {
 		j1939:      db.j1939_declared()
 		learn:      learn
 		walker:     player.new_walker(db, under_test, true)
+		ctp:        project.tp_rejoiner(db)
 	}
 }
 
@@ -280,17 +290,50 @@ fn (m Meter) period_of(msg candb.Message) int {
 }
 
 // add takes the next frame of the bus, recorded at `t_s`.
-pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
+pub fn (mut m Meter) add(read transport.CanFrame, read_s f64) {
 	if m.frames == 0 {
-		m.first_s = t_s
+		m.first_s = read_s
 	}
 	m.frames++
-	m.last_s = t_s
+	m.last_s = read_s
 	// whose it is, by the rule a replay subtracts the ECU under test by
-	dec := m.walker.decide(f, t_s)
+	dec := m.walker.decide(read, read_s)
 	if dec.verdict == .drop_remote {
 		m.remote++
 		return
+	}
+	// a message the database carries by CAN TP is read once whole, at its transfer's beginning;
+	// its other frames, and the Flow Control that answers them, are the transport's
+	mut f := read
+	mut t_s := read_s
+	got, payload, began_ms := m.ctp.take(read, read_s * 1000.0)
+	match got {
+		.flow {
+			// the Flow Control frame was recorded; on an identity that carries a message of its
+			// own (two messages answering each other's), that message was not
+			m.tp_flow++
+			if !m.ctp.carries(read.id, read.extended) {
+				m.recorded[wire_key(read.id, read.extended)] = true
+			}
+			return
+		}
+		.piece {
+			// its message was recorded, though this transfer of it may not end whole
+			m.tp_frames++
+			m.recorded[wire_key(read.id, read.extended)] = true
+			return
+		}
+		.whole {
+			m.tp_frames++
+			f = transport.CanFrame{
+				...read
+				data: payload
+			}
+			if began_ms != read_s * 1000.0 {
+				t_s = began_ms / 1000.0
+			}
+		}
+		.other {}
 	}
 	if dec.tp || (m.j1939 && f.extended && is_transport(f.id)) {
 		m.transfers++
@@ -329,6 +372,9 @@ pub fn (mut m Meter) add(f transport.CanFrame, t_s f64) {
 			}
 		}
 		m.index[k] = i
+	}
+	if got == .whole {
+		m.tracks[i].ctp = true
 	}
 	m.tracks[i].saw(f, t_s)
 }
@@ -522,6 +568,8 @@ pub fn (m &Meter) done(bus string, name string, database string) BusReport {
 		span_s:    m.last_s - m.first_s
 		remote:    m.remote
 		transfers: m.transfers
+		tp_frames: m.tp_frames
+		tp_flow:   m.tp_flow
 		streams:   streams
 		missing:   missing
 		silent:    silent
