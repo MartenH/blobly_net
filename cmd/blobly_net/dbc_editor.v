@@ -311,6 +311,7 @@ fn (mut app App) dbc_refresh_trace_names() {
 	// editor selection (codex on #329). The cached cells carry the old names and go too.
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
+	app.ctp = map[string]&CtpObs{} // an id edit moves which identities carry a message
 	for i, r in app.trace {
 		if nr := app.renamed_row(r) {
 			app.trace[i] = nr

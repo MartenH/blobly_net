@@ -956,6 +956,9 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		}
 		claimed := a.claim_echo_locked(ci, transport.canonical_iface(iface), f, t_ms)
 		ours := claimed != none
+		// CAN TP on this wire: whether the frame is the transport's (cantp.v)
+		mut ctp := a.ctp_obs_locked(want_dest)
+		ctp_part := ctp.rx.part(f)
 		// THE ROW'S TIME: the frame's own receive stamp (#149), except for our own echo — its row was
 		// written at emit on host time, and a transfer it completes follows that row. Placed for EVERY
 		// frame, echoes and paused ones included, so a foreign clock's estimate keeps learning.
@@ -1007,8 +1010,9 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		mut viol := ''
 		// Not our own echo (see above), and not remote frames: an RTR request carries NO payload, so the missing bytes read as
 		// zero and a request on a protected id was labelled !CRC — or, repeated, !CNT stalled.
-		// A verdict about bytes that were never sent says nothing about the sender.
-		if !f.rtr && !ours {
+		// A verdict about bytes that were never sent says nothing about the sender. Nor a CAN TP
+		// transport frame: the message it is a piece of is verified whole, below.
+		if !f.rtr && !ours && !ctp_part {
 			if k := verifiers.resolve(a.dbs_for_dest(iface), f.id, f.extended) {
 				if mut ver := verifiers.by_key[k] {
 					v := ver.check(f.data)
@@ -1068,9 +1072,30 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		if nm_fed {
 			a.nm_note_locked(want_dest, f, f64(placed - i64(a.t0_ns)) / 1_000_000.0)
 		}
+		// CAN TP, of the same frames: the message this one completes, verified whole where it
+		// is somebody else's.
+		mut ctp_done := []u8{}
+		mut ctp_whole := false
+		mut ctp_viol := ''
+		if ctp_part && nm_fed {
+			if p := ctp_take(mut ctp, f, t_ms) {
+				ctp_done = p.clone()
+				ctp_whole = true
+				if !ours {
+					if k := verifiers.resolve(a.dbs_for_dest(iface), f.id, f.extended) {
+						if mut ver := verifiers.by_key[k] {
+							v := ver.check(ctp_done)
+							verifiers.by_key[k] = ver
+							ctp_viol = v.str()
+						}
+					}
+				}
+			}
+		}
 		if !a.paused && !ours {
 			rx_key := gkey_frame(org_rx, chname, want_dest, f)
-			disp, reading := a.j1939_frame_locked(want_dest, want_dest, f, name)
+			jdisp, jreading := a.j1939_frame_locked(want_dest, want_dest, f, name)
+			disp, reading, ctp_kind := ctp_frame(ctp, f, name, jdisp, jreading)
 			a.push_row_locked(TraceRow{
 				t_ms:    row_t_ms
 				ch:      chname
@@ -1083,6 +1108,7 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 				rtr:     f.rtr
 				name:    disp
 				reading: reading
+				ctp:     ctp_kind
 				data:    f.data.clone()
 				e2e:     viol
 				key:     rx_key
@@ -1098,6 +1124,11 @@ fn rx_loop(app &App, ci int, iface string, gen u64) {
 		if tp_done.len > 0 {
 			// at the completing frame's own time, so the message never lands after its last packet
 			a.j1939_push_tp_locked(tp_done, tp_ch, want_dest, want_dest, row_t_ms, tp_origin, false,
+				!a.paused, !a.paused, 0)
+		}
+		// and a message carried by CAN TP that it completed, the same way
+		if ctp_whole {
+			a.ctp_push_locked(f, ctp_done, tp_ch, want_dest, row_t_ms, tp_origin, ctp_viol, false,
 				!a.paused, !a.paused, 0)
 		}
 		// A TraceRsp (per core) reports the capture state + freeze CAUSE — the only way to tell a

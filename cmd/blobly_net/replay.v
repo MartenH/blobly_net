@@ -112,6 +112,8 @@ fn (mut app App) load_recording(path string) {
 	// recording that is tens of millions of allocations, on the import path #299/#300 took the
 	// allocation rate out of (codex).
 	mut j1939_obs := map[string]&J1939Obs{}
+	// CAN TP over the file, a reading per recorded bus like the J1939 listeners (cantp.v)
+	mut ctp_obs := map[string]&CtpObs{}
 	// The FILE's directories and name caches live under a NUL-prefixed `rec:<label>`, never under
 	// the label itself: a candump line is labelled with the interface it was recorded on, which can be the
 	// live wire's own key (`vcan0`), and loading a recording pauses the run without stopping it —
@@ -308,36 +310,7 @@ fn (mut app App) load_recording(path string) {
 	for i in 0 .. log.len() {
 		e := log.at(i)
 		f := e.frame
-		mut viol := ''
-		// An imported MF4 label NEVER goes through the alias table. `mf4:` makes an accidental
-		// match unlikely, but a project channel may be named anything at all — including
-		// `mf4:bus1` — and a convention is not a guarantee. Structurally: these labels are
-		// not in this project's namespace, so the only resolution they may take is the
-		// single-bus fallback, where there is nothing to get wrong.
-		ifc := if from_mf4 { mf4_only } else { alias[e.iface] or { only } }
-		if !f.rtr {
-			if mut vs := verifiers[ifc] {
-				// THE RAW INTERFACE for the databases. dbs_by_iface is keyed by what the
-				// channel is called, and `ifc` is now a destination key — so looking the DBCs
-				// up by it found none, and a verifier could no longer adopt a name or a layout
-				// from the database. The map remembers one raw spelling per destination.
-				mut scope := []candb.Database{}
-				for raw in dbc_ifaces[ifc] or { [ifc] } {
-					scope << app.dbs_for(raw)
-				}
-				if k := vs.resolve(scope, f.id, f.extended) {
-					if mut ver := vs.by_key[k] {
-						viol = ver.check(f.data).str()
-						vs.by_key[k] = ver
-					}
-				}
-				verifiers[ifc] = vs
-			}
-		}
 		t_row := (e.t_s - t0) * 1000.0
-		// J1939 over EVERY frame like verification, and BEFORE the row: a message rejoined in
-		// the shown window began in the trimmed one, and a claim names its sender from its own
-		// row on.
 		rk := rec_keys[e.iface] or {
 			nk := rec_wire(e.iface) // a NUL: no live destination key can spell this (codex on #329)
 			rec_keys[e.iface] = nk
@@ -349,6 +322,51 @@ fn (mut app App) load_recording(path string) {
 		gate := gate_by_bus[e.iface] or { bus_gate(e.iface) }
 		// the wire its rows are filed under, selected and plotted by (#330)
 		row_wire := wire_by_bus[e.iface] or { trace_wire(gate, rk) }
+		// CAN TP over every frame too: a frame of the transport is verified as nothing, and the
+		// message it completes whole.
+		mut cobs := ctp_obs[e.iface] or {
+			n := app.ctp_new(row_wire)
+			ctp_obs[e.iface] = n
+			n
+		}
+		ctp_part := cobs.rx.part(f)
+		mut ctp_done := []u8{}
+		mut ctp_whole := false
+		if ctp_part {
+			if p := ctp_take(mut cobs, f, t_row) {
+				ctp_done = p.clone()
+				ctp_whole = true
+			}
+		}
+		mut viol := ''
+		// An imported MF4 label NEVER goes through the alias table. `mf4:` makes an accidental
+		// match unlikely, but a project channel may be named anything at all — including
+		// `mf4:bus1` — and a convention is not a guarantee. Structurally: these labels are
+		// not in this project's namespace, so the only resolution they may take is the
+		// single-bus fallback, where there is nothing to get wrong.
+		ifc := if from_mf4 { mf4_only } else { alias[e.iface] or { only } }
+		if !f.rtr && (!ctp_part || ctp_whole) {
+			if mut vs := verifiers[ifc] {
+				// THE RAW INTERFACE for the databases. dbs_by_iface is keyed by what the
+				// channel is called, and `ifc` is now a destination key — so looking the DBCs
+				// up by it found none, and a verifier could no longer adopt a name or a layout
+				// from the database. The map remembers one raw spelling per destination.
+				mut scope := []candb.Database{}
+				for raw in dbc_ifaces[ifc] or { [ifc] } {
+					scope << app.dbs_for(raw)
+				}
+				if k := vs.resolve(scope, f.id, f.extended) {
+					if mut ver := vs.by_key[k] {
+						viol = ver.check(if ctp_whole { ctp_done } else { f.data }).str()
+						vs.by_key[k] = ver
+					}
+				}
+				verifiers[ifc] = vs
+			}
+		}
+		// J1939 over EVERY frame like verification, and BEFORE the row: a message rejoined in
+		// the shown window began in the trimmed one, and a claim names its sender from its own
+		// row on.
 		// REP, not BUS: these frames were never on this bench's wire. A candump log carries no
 		// origin at all, so we cannot say whether a given line was the recorder's tester, its
 		// simulation or the ECU — and claiming one would be a guess dressed as a fact.
@@ -378,7 +396,8 @@ fn (mut app App) load_recording(path string) {
 		if !visible {
 			// its group keeps it as a held row, a view of the log's payload until the last, with
 			// the J1939 reading of this moment in the file (own_held_locked adds its name)
-			reading := app.j1939_reading_of_locked(gate, rk, f)
+			_, reading, ctp_kind := ctp_frame(cobs, f, '', '', app.j1939_reading_of_locked(gate,
+				rk, f))
 			app.retire_locked(TraceRow{
 				t_ms:     t_row
 				ch:       e.iface
@@ -392,8 +411,9 @@ fn (mut app App) load_recording(path string) {
 				esi:      f.esi
 				rtr:      f.rtr
 				reading:  reading
+				ctp:      ctp_kind
 				data:     f.data
-				e2e:      viol
+				e2e:      if ctp_whole { '' } else { viol }
 				imported: true
 				seq:      app.trace_run_base + u64(i)
 				idx:      u64(i)
@@ -403,7 +423,9 @@ fn (mut app App) load_recording(path string) {
 			if i == first_row && first_row > 0 {
 				app.own_held_locked()
 			}
-			name, reading := app.j1939_frame_locked(gate, rk, f, app.lookup_name_on(row_wire, f.id, f.extended))
+			dbname := app.lookup_name_on(row_wire, f.id, f.extended)
+			jname, jreading := app.j1939_frame_locked(gate, rk, f, dbname)
+			name, reading, ctp_kind := ctp_frame(cobs, f, dbname, jname, jreading)
 			app.push_row_locked(TraceRow{
 				t_ms:     t_row
 				ch:       e.iface
@@ -418,14 +440,20 @@ fn (mut app App) load_recording(path string) {
 				rtr:      f.rtr
 				name:     name
 				reading:  reading
+				ctp:      ctp_kind
 				data:     f.data.clone()
-				e2e:      viol
+				e2e:      if ctp_whole { '' } else { viol }
 				imported: true
 			})
 		}
 		// Counted over the whole file like the frames' groups are; a row only in the window.
 		app.j1939_push_tp_locked(tp_done, e.iface, gate, rk, t_row, org_rep, true, visible, true,
 			u64(i))
+		// and a message carried by CAN TP that this frame completed, the same way
+		if ctp_whole {
+			app.ctp_push_locked(f, ctp_done, e.iface, row_wire, t_row, org_rep, viol, true,
+				visible, true, u64(i))
+		}
 	}
 	// And once more at the file's end: a transfer still open then waited at least as long as
 	// the recording went on after its last frame, and where that is past its limit it is said
@@ -446,14 +474,14 @@ fn (mut app App) load_recording(path string) {
 	mut frames_kept := 0
 	mut tp_kept := 0
 	for r in app.trace {
-		if r.tp {
+		if r.tp || r.ctp == .whole {
 			tp_kept++
 		} else {
 			frames_kept++
 		}
 	}
 	app.mu.unlock()
-	rejoined := if tp_kept > 0 { ' and ${tp_kept} rejoined J1939 message(s)' } else { '' }
+	rejoined := if tp_kept > 0 { ' and ${tp_kept} rejoined message(s)' } else { '' }
 	if frames_kept < log.len() {
 		app.notify('loaded ${log.len()} frames from ${os.base(path)} — showing the last ${frames_kept}${rejoined}')
 	} else {

@@ -195,3 +195,14 @@ fn test_a_can_tp_transfer_in_a_track_is_its_message() {
 	same, none_cut := t.rejoined(plain)
 	assert none_cut == 0 && same.frames.len == t.frames.len
 }
+
+fn test_of_several_databases_the_first_definition_of_an_identity_decides_what_is_carried() {
+	carried := candb.parse_dbc('BU_: A B\nBO_ 560 List: 12 A\nBO_ 561 List_FC: 8 B\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 4294967295;\nBA_ "CanTpFcFrameId" BO_ 560 561;\n')!
+	plain := candb.parse_dbc('BU_: A\nBO_ 560 Short: 8 A\nBO_ 576 Tick: 2 A\n')!
+	one := tp_rejoiner(carried, plain)
+	assert one.carries(0x230, false) && !one.carries(0x240, false)
+	// the file that names 0x230 first gives it eight bytes and no transport
+	other := tp_rejoiner(plain, carried)
+	assert other.idle()
+	assert tp_rejoiner().idle()
+}

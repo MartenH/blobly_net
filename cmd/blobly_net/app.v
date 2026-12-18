@@ -334,6 +334,9 @@ mut:
 	j1939_nodes map[string]j1939.Directory
 	// The transport-protocol listener per wire (j1939_obs_locked), reset with the directory.
 	j1939_obs map[string]&J1939Obs
+	// CAN TP per wire (ctp_obs_locked): which identities its databases carry by CAN TP and the
+	// transfers in progress on them. Reset with the J1939 listeners, and when the databases change.
+	ctp map[string]&CtpObs
 	// The name cell per wire and id on a J1939 wire — `EEC1  PGN 0xF004 SA 0x00 Engine` — so the
 	// RX path formats each once (j1939_display_locked). Dropped per wire when its directory
 	// changes, wholly when the databases or the override do.
@@ -1762,6 +1765,7 @@ fn (mut app App) rebuild_from_proj() {
 	// the databases may have changed under every cached name and key
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
+	app.ctp = map[string]&CtpObs{}
 
 	app.dest_cache = map[string]string{}
 	app.wire_dbs = app.build_wire_dbs()

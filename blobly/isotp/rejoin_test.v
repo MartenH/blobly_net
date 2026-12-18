@@ -73,3 +73,40 @@ fn test_what_a_rejoiner_leaves_alone() {
 	r.take(log_frame(0x230, frames[1]), 2101)
 	assert r.begun == 4 && r.whole == 3
 }
+
+fn test_a_frame_is_the_transports_where_its_identity_is() {
+	mut r := Rejoiner{}
+	assert !r.part(log_frame(0x230, [u8(0x10), 12, 0, 0, 0, 0, 0, 0]))
+	r.carry(0x230, false)
+	r.answers_on(0x231, false)
+	// every classic frame on a carried identity, and on a Flow Control one
+	assert r.part(log_frame(0x230, [u8(0x10), 12, 0, 0, 0, 0, 0, 0]))
+	assert r.part(log_frame(0x230, [u8(0x21), 1, 2, 3]))
+	assert r.part(log_frame(0x230, [u8(0x03), 1, 2, 3]))
+	assert r.part(log_frame(0x231, [u8(0x30), 0, 0]))
+	// and nothing else: another identity, the other kind of it, a CAN-FD frame, an empty one
+	assert !r.part(log_frame(0x300, [u8(0x10), 12, 0, 0, 0, 0, 0, 0]))
+	assert !r.part(transport.CanFrame{ id: 0x230, extended: true, data: [u8(0x03), 1, 2, 3] })
+	assert !r.part(transport.CanFrame{ id: 0x230, fd: true, data: [u8(0x03), 1, 2, 3] })
+	assert !r.part(log_frame(0x230, []u8{}))
+	// asking takes nothing: the transfer still begins with its First Frame
+	got, _, _ := r.take(log_frame(0x230, [u8(0x21), 1, 2, 3]), 0)
+	assert got == .piece && r.begun == 0
+}
+
+fn test_a_transport_frame_in_words() {
+	assert frame_words([u8(0x10), 100, 1, 2, 3, 4, 5, 6]) == 'First Frame of 100 bytes'
+	assert frame_words([u8(0x11), 0x91, 1, 2, 3, 4, 5, 6]) == 'First Frame of 401 bytes'
+	assert frame_words([u8(0x2F), 1, 2, 3]) == 'Consecutive Frame 15'
+	assert frame_words([u8(0x05), 1, 2, 3, 4, 5]) == 'Single Frame of 5 bytes'
+	assert frame_words([u8(0x01), 9]) == 'Single Frame of 1 byte'
+	assert frame_words([u8(0x30), 0, 10]) == 'Flow Control: continue, block size 0, STmin 10 ms'
+	assert frame_words([u8(0x30), 8, 0xF3]) == 'Flow Control: continue, block size 8, STmin 0.3 ms'
+	assert frame_words([u8(0x31), 0, 0]) == 'Flow Control: wait'
+	assert frame_words([u8(0x32), 0, 0]) == 'Flow Control: overflow'
+	// what is no frame of the transport says so
+	assert frame_words([]u8{}) == 'no ISO-TP frame'
+	assert frame_words([u8(0x00), 1, 2]) == 'no ISO-TP frame'
+	assert frame_words([u8(0x3F), 0, 0]) == 'no ISO-TP frame'
+	assert frame_words([u8(0x40), 0, 0]) == 'no ISO-TP frame'
+}

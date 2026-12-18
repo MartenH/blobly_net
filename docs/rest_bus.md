@@ -488,7 +488,26 @@ simulated, and `tests/cantp.lua` plays the ECU with raw ISO-TP channels.
 v -enable-globals run cmd/script --project projects/cantp-demo.blobnet tests/cantp.lua
 ```
 
-A recording is read the same way. The coverage report and the rest bus written from a recording
+In the GUI's trace each of those frames says what it is to the transport, and the frame that
+completes a message is followed by a row of the message itself (flags `TP`), its payload whole:
+
+```text
+0x230  Dash_Info     CAN TP First Frame of 20 bytes                          8       10 14 F4 01 00 00 00 00
+0x231  Dash_Info_FC  CAN TP Flow Control: continue, block size 0, STmin 2 ms 8       30 00 02 00 00 00 00 00
+0x230  Dash_Info     CAN TP Consecutive Frame 1                              8       21 00 00 00 00 00 00 00
+0x230  Dash_Info     CAN TP Consecutive Frame 2                              8       22 00 00 00 40 E2 01 00
+0x230  Dash_Info     CAN TP · 20 bytes                                       20  TP  F4 01 00 00 00 00 00 00 …
+```
+
+The message's row is the one that expands into signals, that the Signals panel shows and a plot
+reads, and that end-to-end protection is verified on; a transport frame is decoded
+as nothing, since its bytes are the transport's and a piece of the payload. The two are
+separate groups in the grouped view, so the message's count and cycle are its transfers'. A
+loaded recording is shown the same way. A transfer that never completes has no row of the
+message. The simulated nodes' own transfers are rejoined from their echo, so on an adapter that
+hands none back (PCAN, Kvaser) the trace shows their frames only.
+
+A recording is read as the bus is. The coverage report and the rest bus written from a recording
 read a carried message once per transfer, whole, at the time of its First Frame: its cycle is its
 transfers', its values its payload's, and where it came on no cycle its track holds each
 occurrence as the sender's frames of it — the First Frame and the Consecutive Frames, as a log of
