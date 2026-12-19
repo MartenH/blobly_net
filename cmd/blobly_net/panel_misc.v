@@ -717,7 +717,8 @@ fn watch_row(r TraceRow) watchrule.Row {
 		ext:    r.ext
 		tp:     r.tp
 		wire:   r.wire
-		not_can: !r.can()
+		// nor a CAN TP transport frame, which is no sample of the message on its identity
+		not_can: !r.can() || r.ctp == .part
 		da:     r.tp_da
 	}
 }

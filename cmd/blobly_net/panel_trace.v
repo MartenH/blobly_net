@@ -334,8 +334,8 @@ fn flags_str(r TraceRow) string {
 	if r.rtr {
 		return 'RTR'
 	}
-	if r.tp {
-		return 'TP' // a J1939 transport-protocol message rejoined from its packets, not a frame
+	if r.tp || r.ctp == .whole {
+		return 'TP' // a message rejoined from its transport frames (J1939 or CAN TP), not a frame
 	}
 	if !r.fd {
 		return ''
@@ -677,7 +677,8 @@ fn (r &TraceRow) gkey() string {
 	if r.key.len > 0 {
 		return r.key
 	}
-	return gkey_fmt(r.origin, r.ch, r.id, r.ext, r.fd, r.brs, r.rtr, r.tp, r.wire, r.tp_da)
+	k := gkey_fmt(r.origin, r.ch, r.id, r.ext, r.fd, r.brs, r.rtr, r.tp, r.wire, r.tp_da)
+	return if r.ctp == .whole { ctp_whole_key(k) } else { k }
 }
 
 // gkey_lin: a LIN frame's group identity — prefixed like SOME/IP's so it never meets a CAN group

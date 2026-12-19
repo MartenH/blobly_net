@@ -518,6 +518,9 @@ fn (app &App) message_on(wire string, id u32, ext bool, tp bool) ?candb.Message 
 // name — names are not unique, and two channels of one name on two wires may define one
 // message two ways (codex on #329).
 fn (app &App) group_message(r TraceRow) ?candb.Message {
+	if r.ctp == .part {
+		return none // a CAN TP transport frame decodes as nothing; the rejoined row is the message
+	}
 	return app.message_on(r.wire, r.id, r.ext, r.tp)
 }
 

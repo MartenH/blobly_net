@@ -119,14 +119,23 @@ pub fn (t Track) rejoined(db candb.Database) (Track, int) {
 	return joined, cut + open
 }
 
-// tp_rejoiner is the rejoiner of the messages `db` carries by CAN TP (candb.CanTp), told the
-// identities their Flow Control comes on.
-pub fn tp_rejoiner(db candb.Database) isotp.Rejoiner {
+// tp_rejoiner is the rejoiner of the messages `dbs` carry by CAN TP (candb.CanTp), told the
+// identities their Flow Control comes on. Of several definitions of one identity the first
+// decides, as it does where a frame is looked up.
+pub fn tp_rejoiner(dbs ...candb.Database) isotp.Rejoiner {
 	mut r := isotp.Rejoiner{}
-	for m in db.messages {
-		if m.tp.carried {
-			r.carry(m.id, m.ext)
-			r.answers_on(m.tp.fc_id, m.tp.fc_ext)
+	mut seen := map[u64]bool{}
+	for db in dbs {
+		for m in db.messages {
+			k := (u64(m.id) << 1) | u64(if m.ext { 1 } else { 0 })
+			if k in seen {
+				continue
+			}
+			seen[k] = true
+			if m.tp.carried {
+				r.carry(m.id, m.ext)
+				r.answers_on(m.tp.fc_id, m.tp.fc_ext)
+			}
 		}
 	}
 	return r

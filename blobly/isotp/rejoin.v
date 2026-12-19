@@ -4,8 +4,8 @@ import blobly.transport
 
 // rejoin.v — the messages a log of a bus carries by ISO-TP on identities its reader states,
 // rejoined a frame at a time in the log's order: a recording's (restbus) and a rest bus's track
-// file's (project.Track.rejoined). Classic frames only: a CAN-FD frame on such an identity is
-// the message itself, as a CAN-FD bus carries it.
+// file's (project.Track.rejoined). Classic data frames only: a CAN-FD frame on such an
+// identity is the message itself, as a CAN-FD bus carries it, and a remote frame carries nothing.
 
 // Rejoined is what a frame is to the transport on its bus.
 pub enum Rejoined {
@@ -57,9 +57,76 @@ pub fn (r &Rejoiner) carries(id u32, ext bool) bool {
 	return rejoin_key(id, ext) in r.carried
 }
 
+// told is the identities the rejoiner was told, as one text: equal for two rejoiners that read
+// a bus alike.
+pub fn (r &Rejoiner) told() string {
+	mut carried := r.carried.keys()
+	carried.sort()
+	mut flows := r.flows.keys()
+	flows.sort()
+	return '${carried}/${flows}'
+}
+
 // idle is whether the rejoiner was told no identity: every frame is then what it is.
 pub fn (r &Rejoiner) idle() bool {
 	return r.open.len == 0 && r.flows.len == 0
+}
+
+// part is whether frame `f` is the transport's and not a message: a classic frame on an identity
+// that carries a message (a First, Consecutive or Single Frame) or that Flow Control comes on.
+// What `take` answers piece, whole or flow to, asked without taking the frame.
+pub fn (r &Rejoiner) part(f transport.CanFrame) bool {
+	if r.idle() || f.fd || f.rtr || f.data.len == 0 || f.data.len > 8 {
+		return false
+	}
+	k := rejoin_key(f.id, f.extended)
+	return k in r.carried || k in r.flows
+}
+
+// frame_words reads a classic frame as the ISO-TP frame it is, for a trace: `First Frame of 100
+// bytes`, `Consecutive Frame 3`, `Single Frame of 5 bytes`, `Flow Control: continue, block size
+// 0, STmin 10 ms`; a frame that is none of them is said to be none.
+pub fn frame_words(data []u8) string {
+	if data.len == 0 {
+		return 'no ISO-TP frame'
+	}
+	match data[0] >> 4 {
+		0 {
+			sf := single_frame(data) or { return 'no ISO-TP frame' }
+			return 'Single Frame of ${sf.len} byte${if sf.len == 1 { '' } else { 's' }}'
+		}
+		1 {
+			n, _ := first_frame_length(data) or { return 'no ISO-TP frame' }
+			// what a receiver takes as one (Incoming.feed): a whole frame, of a message no
+			// Single Frame holds
+			if n <= 7 || data.len != 8 {
+				return 'no ISO-TP frame'
+			}
+			return 'First Frame of ${n} bytes'
+		}
+		2 {
+			return 'Consecutive Frame ${data[0] & 0x0F}'
+		}
+		3 {
+			fc := parse_flow_control(data) or { return 'no ISO-TP frame' }
+			return match fc.status {
+				.cts {
+					us := fc.stmin_us
+					stmin := if us % 1000 == 0 { '${us / 1000} ms' } else { '0.${us / 100} ms' }
+					'Flow Control: continue, block size ${fc.block_size}, STmin ${stmin}'
+				}
+				.wait {
+					'Flow Control: wait'
+				}
+				.overflow {
+					'Flow Control: overflow'
+				}
+			}
+		}
+		else {
+			return 'no ISO-TP frame'
+		}
+	}
 }
 
 // take reads frame `f`, logged at `t_ms`: what it is, and for the frame that completes a message
@@ -68,7 +135,7 @@ pub fn (r &Rejoiner) idle() bool {
 // too late: the log's receiver decided how long to wait (it may have answered WAIT), and the
 // next transfer begins with a First Frame whatever became of this one.
 pub fn (mut r Rejoiner) take(f transport.CanFrame, t_ms f64) (Rejoined, []u8, f64) {
-	if r.idle() || f.fd || f.data.len == 0 || f.data.len > 8 {
+	if r.idle() || f.fd || f.rtr || f.data.len == 0 || f.data.len > 8 {
 		return Rejoined.other, []u8{}, t_ms
 	}
 	k := rejoin_key(f.id, f.extended)

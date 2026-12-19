@@ -109,6 +109,12 @@ struct TraceRow {
 	// have carried, so the database decodes it like one; its reading carries the packet count.
 	reading string
 	tp      bool
+	// CAN TP (cantp.v), on a wire whose databases carry messages by it: `part` a frame of the
+	// transport, shown and counted and never decoded as the message whose identity it is on;
+	// `whole` a carried message rejoined from its frames — not a frame, its whole payload as
+	// data, and decoded, selected and plotted as the message. Stamped at push from the
+	// databases as they were then.
+	ctp CtpRow
 	// The wire it came off (`trace_wire`): its destination key live; for an import the
 	// configured wire the recorded bus was placed on, or the recorded bus itself. Every CAN row
 	// carries it, and every row is DECODED against that wire's databases and SELECTED and
@@ -171,7 +177,8 @@ fn (r TraceRow) can() bool {
 // One predicate rather than a `!r.rtr` at each site, so the next decoder greps into the rule
 // instead of rediscovering it (codex #127 r2).
 fn (r TraceRow) has_payload() bool {
-	return !r.rtr && r.data.len > 0
+	// nor a CAN TP transport frame: its bytes are the transport's and a piece of the payload
+	return !r.rtr && r.data.len > 0 && r.ctp != .part
 }
 
 // trace_payload_max bounds the bytes a single row keeps for the live view. Four times CAN-FD's
@@ -234,6 +241,7 @@ fn (mut app App) reset_trace_locked() {
 	// answer a Request for Address Claimed, so a bench that wants the names back asks.
 	app.j1939_nodes = map[string]j1939.Directory{}
 	app.j1939_obs = map[string]&J1939Obs{}
+	app.ctp = map[string]&CtpObs{}
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
 	app.nm_rec = map[string]&nm.Tracker{} // an imported recording's NM reading goes with its rows
@@ -347,7 +355,9 @@ fn (mut app App) note_emit(iface string, chan_name string, origin string, f tran
 	// mutex could read app.dbs while a configuration edit replaces it.
 	chn := if chan_name != '' { chan_name } else { app.chan_name_for(iface) }
 	wire := app.dest_cached_locked(iface)
-	name, reading := app.j1939_iface_locked(iface, f, app.lookup_name_on(wire, f.id, f.extended))
+	dbname := app.lookup_name_on(wire, f.id, f.extended)
+	jname, jreading := app.j1939_iface_locked(iface, f, dbname)
+	name, reading, ctp_kind := ctp_frame(app.ctp_obs_locked(wire), f, dbname, jname, jreading)
 	app.expire_pending_locked(t_ms)
 	// Paused: the emission is STILL tracked so its echo is recognised as ours — otherwise a
 	// paused trace would feed our own frames to the E2E verifier as the ECU's and log them to
@@ -368,6 +378,7 @@ fn (mut app App) note_emit(iface string, chan_name string, origin string, f tran
 			rtr:     f.rtr
 			name:    name
 			reading: reading
+			ctp:     ctp_kind
 			data:    data
 			key:     k
 			wire:    wire
@@ -784,8 +795,10 @@ fn (mut app App) settle_echo_locked(rc wiretap.Reclaim, emit_rec u64) bool {
 			dest := transport.destination_key(c.iface)
 			if !obs.paused {
 				k := gkey_frame(org_rx, c.name, dest, rc.frame)
-				disp, reading := app.j1939_frame_locked(dest, dest, rc.frame, app.lookup_name_on(dest,
-					rc.frame.id, rc.frame.extended))
+				dbname := app.lookup_name_on(dest, rc.frame.id, rc.frame.extended)
+				jdisp, jreading := app.j1939_frame_locked(dest, dest, rc.frame, dbname)
+				disp, reading, ctp_kind := ctp_frame(app.ctp_obs_locked(dest), rc.frame, dbname,
+					jdisp, jreading)
 				app.push_row_locked(TraceRow{
 					t_ms:    rc.t_ms
 					ch:      c.name
@@ -798,6 +811,7 @@ fn (mut app App) settle_echo_locked(rc wiretap.Reclaim, emit_rec u64) bool {
 					rtr:     rc.frame.rtr
 					name:    disp
 					reading: reading
+					ctp:     ctp_kind
 					data:    rc.frame.data.clone()
 					key:     k
 					wire:    dest

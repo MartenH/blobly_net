@@ -951,6 +951,7 @@ fn (mut app App) start() {
 	// the bus (Request for Address Claimed).
 	app.j1939_nodes = map[string]j1939.Directory{}
 	app.j1939_obs = map[string]&J1939Obs{}
+	app.ctp = map[string]&CtpObs{}
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
 	// And network management: this run's configuration, every tracker from nothing, and no

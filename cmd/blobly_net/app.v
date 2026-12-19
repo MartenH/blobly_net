@@ -334,6 +334,9 @@ mut:
 	j1939_nodes map[string]j1939.Directory
 	// The transport-protocol listener per wire (j1939_obs_locked), reset with the directory.
 	j1939_obs map[string]&J1939Obs
+	// CAN TP per wire (ctp_obs_locked): which identities its databases carry by CAN TP and the
+	// transfers in progress on them. Reset with the J1939 listeners, and when the databases change.
+	ctp map[string]&CtpObs
 	// The name cell per wire and id on a J1939 wire — `EEC1  PGN 0xF004 SA 0x00 Engine` — so the
 	// RX path formats each once (j1939_display_locked). Dropped per wire when its directory
 	// changes, wholly when the databases or the override do.
@@ -1398,6 +1401,7 @@ fn (mut l LoadedDbs) database_at(ref string) ?candb.Database {
 
 fn (mut app App) rebuild_from_proj() {
 	app.diag_sys_key = '' // which system.toml applies follows the project's databases
+	old_ctp := app.ctp_sig() // what the databases carry by CAN TP, before they are replaced
 	// THE PRECONDITION ABOVE IS NOW TRUE, AND SAYS SO IF IT IS NOT. Every caller here has always
 	// asked `app.running` before rebuilding, and until #107 that flag was false for the whole
 	// window in which stop()'s workers were still leaving — so "stopped" meant "still being
@@ -1762,6 +1766,7 @@ fn (mut app App) rebuild_from_proj() {
 	// the databases may have changed under every cached name and key
 	app.j1939_labels = map[string]&LabelCache{}
 	app.j1939_undecoded = map[string]bool{}
+	app.ctp = map[string]&CtpObs{}
 
 	app.dest_cache = map[string]string{}
 	app.wire_dbs = app.build_wire_dbs()
@@ -1799,7 +1804,11 @@ fn (mut app App) rebuild_from_proj() {
 		// (codex). Start clears both unconditionally, for the same reason.
 		app.j1939_obs = map[string]&J1939Obs{}
 	}
-	reload := if gate_moved && app.j1939_override == .follow && app.viewing_rec != '' {
+	// and where what the databases carry by CAN TP moved: a row's part in a transfer was
+	// stamped under the old reading (cantp.v)
+	ctp_moved := old_ctp != app.ctp_sig()
+	reload := if app.viewing_rec != ''
+		&& ((gate_moved && app.j1939_override == .follow) || ctp_moved) {
 		app.viewing_rec_path
 	} else {
 		''
