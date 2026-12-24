@@ -153,6 +153,8 @@ mut:
 	lins []&lin.Row
 	// each loop that opens a bus, where its open stands (ready.v); under mu
 	ready []LoopReady
+	// the wires whose controller is held against their row's listen-only mark (silence.v)
+	silence &SilenceWatch = &SilenceWatch{}
 pub:
 	path string
 pub mut:
@@ -402,6 +404,11 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 	// listen-only nowhere before #117: `bus.send` from a script reached the wire whatever the
 	// project said, and a simulated node on a silenced row transmitted at its own cadence.
 	project.apply_listen_only(proj.channels)
+	r.silence = silence_watch_of(proj.channels)
+	if r.silence.wires.len > 0 {
+		r.counted()
+		spawn r.silence_loop()
+	}
 	r.bring_up_lin(o)!
 	// every row's databases loaded once, by ROW: the channel loop and the generators below both
 	// ask, and a row a generator targets need not be one the loop loaded
@@ -722,6 +729,9 @@ pub fn (mut r Run) stop() {
 		return
 	}
 	r.stopping = true
+	r.mu.unlock()
+	r.say_silence() // the last look: a fault recorded since silence_loop's
+	r.mu.lock()
 	r.ctl.running = false
 	// THE ONE CLOSER of the entities: a close sets `stopping`, which ends the serve loop's
 	// connection and the announce; the serve loop closes nothing itself, so two threads never

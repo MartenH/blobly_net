@@ -48,6 +48,11 @@ frame carried — dropped, controller-error or undecodable records — and waits
 for its bus loops, warning `N bus loop(s) still busy at exit` if one is stuck. Neither is a
 failure.)
 
+(And while it runs, once a handle on the wire is open, a listen-only row whose controller goes on
+acknowledging — `can0: marked listen-only, but ...` with the command that sets it —, or a row that
+transmits on a controller that is listen-only: the line the GUI's Log gives it. Not a failure
+either; [CAN hardware](can_hardware.md) has the background.)
+
 The runner **exits non-zero if any test fails**, so it drops straight into CI; its exit
 statuses and its `--report` file are [below](#exit-status-and-the-run-report).
 

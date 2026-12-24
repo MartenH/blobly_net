@@ -40,6 +40,8 @@ mut:
 	locks map[string]&sync.Mutex
 	// Wires whose controller REFUSED the mode the policy asks for — see wire_silence_fault.
 	faults map[string]SilenceFault
+	// The fault forget_wire_silence dropped from a wire, until take_silence_fault hands it out.
+	dropped map[string]SilenceFault
 }
 
 // silence_applied is process-wide for the reason listen_tbl is: the side that decides and the
@@ -186,6 +188,19 @@ fn record_silence_fault(k string, f SilenceFault) {
 	silence_applied.faults[k] = f
 }
 
+// drop_silence_fault is clear_silence_fault for a fault that ends with its wire and was not put
+// right: kept aside for take_silence_fault.
+fn drop_silence_fault(k string) {
+	silence_applied.mu.lock()
+	defer {
+		silence_applied.mu.unlock()
+	}
+	if f := silence_applied.faults[k] {
+		silence_applied.dropped[k] = f
+	}
+	silence_applied.faults.delete(k)
+}
+
 fn clear_silence_fault(k string) {
 	silence_applied.mu.lock()
 	defer {
@@ -266,6 +281,34 @@ pub fn wire_silence_fault(iface string) ?SilenceFault {
 	return silence_applied.faults[k] or { return none }
 }
 
+// take_silence_fault is the fault standing on this wire, else the one that went with the wire's
+// last handle since the last take: for a reader that looks now and then, which a handle opened and
+// closed between two looks would otherwise pass by. The dropped one is handed out once.
+pub fn take_silence_fault(iface string) ?SilenceFault {
+	k := wire_key(iface)
+	silence_applied.mu.lock()
+	defer {
+		silence_applied.mu.unlock()
+	}
+	dropped := silence_applied.dropped[k] or { SilenceFault{} }
+	had := k in silence_applied.dropped
+	silence_applied.dropped.delete(k)
+	if f := silence_applied.faults[k] {
+		return f
+	}
+	if had {
+		return dropped
+	}
+	return none
+}
+
+// wire_silence_applied is the mode this wire's controller is recorded in (true listen-only), none
+// where that is not known: never applied or read, refused, or forgotten with the wire's last
+// handle. It tells a fault that was put right from one that went with its wire.
+pub fn wire_silence_applied(iface string) ?bool {
+	return recorded_silence(wire_key(iface))
+}
+
 // note_silence_applied records a mode this wire's controller was put into by something other than
 // apply_silence — an OPEN that set it before the channel joined the bus.
 //
@@ -302,7 +345,7 @@ pub fn forget_wire_silence(iface string) {
 	// the Buses panel does not ask whether a row is running before it shows one. Left behind, a
 	// stopped row went on displaying NOT SILENT about hardware nobody holds, until some later open
 	// happened to succeed (codex round 8 on #219).
-	clear_silence_fault(k)
+	drop_silence_fault(k)
 }
 
 // forget_silence_claims drops every record, so the next attempt on any wire reaches the driver.
@@ -317,6 +360,7 @@ pub fn forget_silence_claims() {
 	}
 	silence_applied.wires.clear()
 	silence_applied.faults.clear()
+	silence_applied.dropped.clear()
 }
 
 // silence_word is for messages: "listen-only"/"normal" is what an operator recognises, where
