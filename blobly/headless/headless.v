@@ -729,9 +729,6 @@ pub fn (mut r Run) stop() {
 		return
 	}
 	r.stopping = true
-	r.mu.unlock()
-	r.say_silence() // the last look: a fault recorded since silence_loop's
-	r.mu.lock()
 	r.ctl.running = false
 	// THE ONE CLOSER of the entities: a close sets `stopping`, which ends the serve loop's
 	// connection and the announce; the serve loop closes nothing itself, so two threads never
@@ -748,6 +745,9 @@ pub fn (mut r Run) stop() {
 		&& time.ticks() < wait_until {
 		time.sleep(10 * time.millisecond)
 	}
+	// the last look, once the loops are out: one still opening its bus when the stop began records
+	// its fault on the way out, after silence_loop has gone
+	r.say_silence()
 	left := stdatomic.load_i64(&r.spawned) - stdatomic.load_i64(&r.loops_done)
 	if left > 0 {
 		r.say('${left} bus loop(s) still busy at exit; their wires are not reported')

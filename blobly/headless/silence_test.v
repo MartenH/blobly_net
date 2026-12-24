@@ -183,3 +183,34 @@ fn test_a_stop_says_a_fault_no_look_had_seen() {
 	assert count_of(mut lines, 'marked listen-only') == 1
 	assert released()
 }
+
+// A loop still opening its bus when the stop begins records its fault while the stop waits for it,
+// after silence_loop has gone: the stop's own look comes once the loops are out.
+fn test_a_stop_says_a_fault_a_loop_recorded_on_its_way_out() {
+	path := os.join_path(os.temp_dir(), 'headless_silence_late_${os.getpid()}.blobnet')
+	os.write_file(path, quiet_project)!
+	defer {
+		os.rm(path) or {}
+	}
+	transport.forget_wire_silence('inproc:hsil')
+	mut lines := &Lines{}
+	o := lines.options()
+	mut r := start(load(path, o)!, path, o)!
+	r.counted()
+	spawn r.late_opener('inproc:hsil')
+	r.stop()
+	assert count_of(mut lines, 'marked listen-only') == 1
+	assert released()
+}
+
+fn (mut r Run) late_opener(iface string) {
+	defer {
+		r.done()
+	}
+	for r.ctl.running {
+		time.sleep(time.millisecond)
+	}
+	time.sleep(3 * silence_look_ms * time.millisecond) // silence_loop is out by now
+	fault_on(iface)
+	transport.forget_wire_silence(iface)
+}
