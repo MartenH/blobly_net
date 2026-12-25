@@ -1106,7 +1106,7 @@ fn (app &App) group_sub_count(g &GAgg) int {
 		n += if r.lin_flags.contains('!') { 1 } else { lin_signals(r).len }
 	}
 	if g.someip {
-		n += event_lines(r).len
+		n += event_line_count(r)
 	}
 	return n
 }
@@ -1181,14 +1181,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 	}
 	// a SOME/IP event through the layout its system model gives it
 	if g.someip {
-		for l in event_lines(r) {
-			if j >= to {
-				return
-			}
-			j++
-			if j - 1 < from {
-				continue
-			}
+		for l in event_lines(r, from - j, to - j) {
 			vgui.table_row()
 			vgui.table_set_col(gcol_name)
 			if l.text == '' {
@@ -1199,6 +1192,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 			vgui.table_set_col(gcol_data)
 			vgui.text(one_line(l.text))
 		}
+		j = imin(j + event_line_count(r), to)
 	}
 	for j < to {
 		if j >= from {

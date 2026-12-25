@@ -1,5 +1,7 @@
 module sysview
 
+import encoding.binary
+import math
 import os
 import blobly.someip
 
@@ -39,6 +41,14 @@ producer = "sysnode"
 name = "Later"
 fields = { samples = "u8[200]", n = "u8" }
 producer = "sysnode"
+[[signal]]
+name = "WaveOut"
+fields = { samples = "[349]f32", active = "[4]bool" }
+producer = "telem"
+[[signal]]
+name = "Scope"
+fields = { samples = "[9]i16", channel = "u8" }
+producer = "telem"
 
 [[frame]]
 name = "BenchTelem"
@@ -69,6 +79,17 @@ name = "LaterEvent"
 bus = "tel"
 id = 0x8023
 signals = ["Later"]
+[[frame]]
+name = "BenchWaveOut"
+bus = "tel"
+id = 0x8005
+signals = ["WaveOut"]
+tx = { mode = "event", min_delay_ms = 30 }
+[[frame]]
+name = "ScopeEvent"
+bus = "tel"
+id = 0x8024
+signals = ["Scope", "MixedVal"]
 
 [[node]]
 name = "sysnode"
@@ -154,6 +175,77 @@ fn test_the_layout_is_the_one_blobly_emb_generates() {
 	assert p.fields.map('${it.name}@${it.offset}') == ['compute@0', 'demand@4', 'edge@5', 'keep@9', 'mode@10',
 		'reasons@11', 'wake@12']
 	assert p.len == 14
+}
+
+fn test_an_array_lies_where_blobly_emb_puts_it() {
+	sys := events_system(events_toml)
+	w := event(sys, 'BenchWaveOut')
+	assert w.problem == '' && w.len == 1400
+	assert layout(w) == ['WaveOut,active,0,4,[4]bool', 'WaveOut,samples,4,1396,[349]f32']
+	s := event(sys, 'ScopeEvent')
+	assert layout(s) == ['Scope,channel,0,1,u8', 'Scope,samples,1,18,[9]i16', 'MixedVal,setpoint,19,2,u16']
+}
+
+fn test_an_array_reads_as_its_elements() {
+	sys := events_system(events_toml)
+	s := event(sys, 'ScopeEvent')
+	mut b := [u8(3)]
+	for i in 0 .. 9 {
+		v := u16(i16(-1000 * i)) // little-endian, one after another
+		b << [u8(v), u8(v >> 8)]
+	}
+	b << [u8(0x39), 0x05]
+	assert value_line(s.decode(b)) == 'Scope: channel 3, samples [0, -1000, -2000, -3000, -4000, -5000, -6000, -7000, … 9 in all] · MixedVal: setpoint 1337'
+	all := s.lines(b, 0, s.line_count())
+	assert all.map('${it.signal}.${it.field}=${it.text}') == ['Scope.channel=3',
+		'Scope.samples[0..7]=0, -1000, -2000, -3000, -4000, -5000, -6000, -7000',
+		'Scope.samples[8]=-8000', 'MixedVal.setpoint=1337']
+	// any part of the list is that part
+	for from in 0 .. all.len + 1 {
+		for to in from .. all.len + 1 {
+			assert s.lines(b, from, to) == all[from..to], '${from}..${to}'
+		}
+	}
+	assert s.lines(b, 2, 99) == all[2..]
+	assert s.lines(b[1..], 0, 4) == [] && s.decode(b[1..]) == []
+}
+
+fn test_the_largest_event_reads_whole() {
+	sys := events_system(events_toml)
+	w := event(sys, 'BenchWaveOut')
+	mut b := [u8(1), 0, 7, 1]
+	for i in 0 .. 349 {
+		mut e := []u8{len: 4}
+		binary.little_endian_put_u32(mut e, math.f32_bits(f32(i) + 0.5))
+		b << e
+	}
+	assert w.line_count() == 45
+	all := w.lines(b, 0, 45)
+	assert all.len == 45
+	assert all[0].field == 'active' && all[0].text == 'true, false, true (0x07), true'
+	assert all[1].field == 'samples[0..7]' && all[1].text.starts_with('0.5, 1.5, 2.5')
+	assert all[44].field == 'samples[344..348]' && all[44].text == '344.5, 345.5, 346.5, 347.5, 348.5'
+	d := w.decode(b)
+	assert d[0].text == '[true, false, true (0x07), true]' && d[1].text.ends_with(', 7.5, … 349 in all]')
+}
+
+fn test_an_array_type_is_a_count_and_a_scalar() {
+	for good, n in {
+		'[1]u8':    1
+		'[50]f32':  50
+		'[1392]u8': 1392
+		'[174]f64': 174
+	} {
+		elem, count := array_type(good)
+		assert count == n && elem == good.all_after(']'), good
+	}
+	for bad in ['[0]u8', '[05]u8', '[]u8', '[-3]u8', '[+3]u8', '[x]u8', '[12345]u8', '[2][3]u8',
+		'[2]string', '[2]RxStatus', '[2]', '[2', 'u8[2]', 'string', '[ 2]u8'] {
+		sys := events_system(events_toml.replace_once('"[349]f32"', '"${bad}"'))
+		e := event(sys, 'BenchWaveOut')
+		assert e.problem == 'WaveOut.samples is of type "${bad}", which this version does not read'
+		assert e.fields == []
+	}
 }
 
 fn test_an_event_is_named_by_its_bus_and_sent_as_declared() {

@@ -76,23 +76,43 @@ struct EventLine {
 	text string
 }
 
-// event_lines is a SOME/IP trace row's values by the event its id names, or the one line saying why
-// it is not decoded; none for an id the system declares no event for.
-fn event_lines(r TraceRow) []EventLine {
+// event_undecoded is why a SOME/IP trace row naming an event has no values, '' where it has them.
+fn event_undecoded(r TraceRow) string {
+	if r.event_refused != '' {
+		return r.event_refused
+	}
+	if r.truncated() {
+		return 'the trace keeps ${r.data.len} of its ${r.full_len()} bytes'
+	}
+	return ''
+}
+
+// event_line_count is how many lines a SOME/IP trace row's values take (event_lines).
+fn event_line_count(r TraceRow) int {
+	if isnil(r.event) {
+		return 0
+	}
+	return if event_undecoded(r) != '' { 1 } else { r.event.line_count() }
+}
+
+// event_lines is lines `from` .. `to` of a SOME/IP trace row's values by the event its id names, or the
+// one line saying why it is not decoded; none for an id the system declares no event for. Only the
+// lines asked for are read: an event may hold hundreds of values, and this is asked every frame.
+fn event_lines(r TraceRow, from int, to int) []EventLine {
 	if isnil(r.event) {
 		return []
 	}
-	if r.event_refused != '' {
-		return [EventLine{
-			name: 'not decoded: ${r.event_refused}'
-		}]
+	why := event_undecoded(r)
+	if why != '' {
+		return if from <= 0 && to > 0 {
+			[EventLine{
+				name: 'not decoded: ${why}'
+			}]
+		} else {
+			[]
+		}
 	}
-	if r.truncated() {
-		return [EventLine{
-			name: 'not decoded: the trace keeps ${r.data.len} of its ${r.full_len()} bytes'
-		}]
-	}
-	return r.event.decode(r.data).map(EventLine{
+	return r.event.lines(r.data, from, to).map(EventLine{
 		name: '${it.signal}.${it.field}'
 		text: it.text
 	})

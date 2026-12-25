@@ -186,10 +186,11 @@ fn (r TraceRow) has_payload() bool {
 	return !r.rtr && r.data.len > 0 && r.ctp != .part
 }
 
-// trace_payload_max bounds the bytes a single row keeps for the live view. Four times CAN-FD's
-// maximum: enough that an ordinary SOME/IP event is whole, small enough that a hostile or merely
+// trace_payload_max bounds the bytes a single row keeps for the live view: a SOME/IP message that fills
+// one Ethernet packet (1500 bytes less the IPv4, UDP and SOME/IP headers), so an event of a blobly_emb
+// node (1,400 bytes at most) is whole and can be decoded, and small enough that a hostile or merely
 // large one cannot make the renderer or the ring the problem.
-const trace_payload_max = 256
+const trace_payload_max = 1500 - 20 - 8 - 16
 
 // full_len is the payload's length on the wire, which is what the len column must show — a row
 // that displays its truncated length would under-report the traffic it is a record of.
