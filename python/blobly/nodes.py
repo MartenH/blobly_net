@@ -59,8 +59,8 @@ class Did:
     """A DID a node lists: its description's own, then the ISO identification DIDs it does not
     declare. `kind` is where its value comes from ("ascii", "bytes", "signal", "param",
     "param_status", "tx_saturations", for a node a row describes by ODX "fields", "text" or "data"
-    — the ECU's value laid out as integers, as a text, or bytes —, or "unknown": no layout known,
-    read as bytes); `size` its
+    — the ECU's value laid out as integers, as a text, or bytes; "fields" for a crash record too —,
+    or "unknown": no layout known, read as bytes); `size` its
     value's bytes (None: the description does not say); `parts` what a value is made of;
     `by_label` whether read() answers its parts by label (several, or a parameter status, whose
     parts are its parameters) rather than its one part's value; `read_gate` None where none is

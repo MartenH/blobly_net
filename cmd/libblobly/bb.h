@@ -529,7 +529,7 @@ enum bb_did_kind {
 	BB_DID_PARAM_STATUS = 4,    /* one status byte per parameter: 0 default, 1 coded, 2 reverted */
 	BB_DID_TX_SATURATIONS = 5,  /* how many sent values were held to their DBC range */
 	BB_DID_UNKNOWN = 6,         /* none of these, or not declared: its bytes, of no known layout */
-	BB_DID_FIELDS = 7,          /* the ECU's values, laid out by an ODX description */
+	BB_DID_FIELDS = 7,          /* the ECU's values, laid out by an ODX description, or a crash record */
 	BB_DID_TEXT = 8,            /* the ECU's text, of the size an ODX description gives */
 	BB_DID_DATA = 9             /* the ECU's bytes, of the size an ODX description gives, if any */
 };

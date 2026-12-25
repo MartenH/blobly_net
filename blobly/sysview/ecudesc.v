@@ -34,7 +34,7 @@ pub struct FaultDesc {
 pub:
 	name    string
 	dtc     u32
-	source  string // `Fb.handler` that tests it, or `signal (on)` for a signal-status fault
+	source  string // `Fb.handler` that tests it, `signal (on)` for a signal-status fault, or `crash`
 	freeze  []u16  // the snapshot's DIDs (0x19 04)
 	confirm int
 	aging   int
@@ -49,7 +49,7 @@ pub enum DidKind {
 	param_status // one status byte per parameter
 	tx_saturations // the count of sent values held to their DBC range: a u32, big-endian
 	unknown      // none of the above: its size is not known here
-	fields       // values the ECU holds, laid out by an imported description (ODX): its fields
+	fields       // values the ECU holds, laid out by an imported description (ODX) or a crash record
 	text         // a text the ECU holds, of the size an imported description (ODX) gives
 	data         // bytes the ECU holds, of the size an imported description (ODX) gives, if any
 }
@@ -84,6 +84,8 @@ pub:
 	ranges map[string]Range
 	// a field's raw value read and written as a physical number or a label, by field name
 	scaling map[string]Scaling
+	// the crash the node restarted from (crash.v): its fields, shown in words
+	crash bool
 }
 
 // Gate is a `read`/`write` table: the sessions the service is served in (none listed = any) and
@@ -357,6 +359,9 @@ pub fn (d &EcuDesc) decode_did(id u16, data []u8) string {
 		return ''
 	}
 	ts := x.texts(data) or { return '' }
+	if x.crash {
+		return crash_text(data)
+	}
 	match x.kind {
 		.ascii, .text {
 			return '"${ts[0]}"'
@@ -486,6 +491,12 @@ pub fn (g Gate) contradiction() ?string {
 fn strings_at(m map[string]toml.Any, key string) []string {
 	v := m[key] or { return []string{} }
 	return v.array().map(it.string())
+}
+
+// key_is_true says whether a key is there and true: one stated as false is as good as absent.
+fn key_is_true(m map[string]toml.Any, key string) bool {
+	v := m[key] or { return false }
+	return v.bool()
 }
 
 // gate_of reads a `{ session = [...], security = N }` gate.
@@ -636,6 +647,8 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 		mut source := tstr(fm, 'from')
 		if sig := fm['signal'] {
 			source = '${sig.string()} (${tstr(fm, 'on')})'
+		} else if tstr(fm, 'on') == 'crash' {
+			source = 'crash' // tested by the platform, once a start
 		}
 		mut freeze := []u16{}
 		if fz := fm['freeze'] {
@@ -704,6 +717,7 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 		mut fields := []Field{}
 		mut text := ''
 		mut data := []u8{}
+		mut crash := false
 		if a := xm['ascii'] {
 			kind = .ascii
 			text = a.string()
@@ -715,13 +729,20 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 				[]u8{}
 			}
 			size = if data.len > 0 { data.len } else { b.string().fields().len }
-		} else if ts := xm['tx_saturations'] {
-			if ts.bool() {
-				kind = .tx_saturations
-				name = 'sent values saturated'
-				fields = [Field{'count', 'u32'}]
-				size = 4
+		} else if key_is_true(xm, 'tx_saturations') {
+			kind = .tx_saturations
+			name = 'sent values saturated'
+			fields = [Field{'count', 'u32'}]
+			size = 4
+		} else if key_is_true(xm, 'crash') {
+			kind = .fields
+			name = 'crash record'
+			fields = crash_fields.clone()
+			size = 0
+			for f in fields {
+				size += f.width()
 			}
+			crash = true
 		} else if s := xm['signal'] {
 			kind = .signal
 			name = s.string()
@@ -788,6 +809,7 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 			read_gate:  read_gate
 			write_gate: write_gate
 			ranges:     ranges
+			crash:      crash
 		}
 	}
 	d.check_access()

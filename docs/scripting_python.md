@@ -2915,7 +2915,7 @@ number"]`, by position, `node.dids.keys()`). A DID of no name is reached by posi
 | member | what |
 |---|---|
 | `Did.id`, `Did.name` | The identifier, and its name: its signal's or parameter's, ISO's for a standard identifier, else `""`. |
-| `Did.kind` | Where its value comes from: `"ascii"`, `"bytes"`, `"signal"`, `"param"`, `"param_status"`, `"tx_saturations"`, for a node a row describes by ODX `"fields"`, `"text"` or `"data"` (the ECU's value laid out as integers, as a text, or bytes), or `"unknown"` (no layout known: bytes). |
+| `Did.kind` | Where its value comes from: `"ascii"`, `"bytes"`, `"signal"`, `"param"`, `"param_status"`, `"tx_saturations"`, for a node a row describes by ODX `"fields"`, `"text"` or `"data"` (the ECU's value laid out as integers, as a text, or bytes; a `[[did]]` with `crash = true` is `"fields"` too, the crash the node restarted from), or `"unknown"` (no layout known: bytes). |
 | `Did.size` | Its value's bytes, `None` where the description does not say. |
 | `Did.parts` | What a value is made of, each a `DidPart`. |
 | `Did.by_label` | `read` answers `{label: value}`: several parts, or a parameter status. |
