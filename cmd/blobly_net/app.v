@@ -322,6 +322,11 @@ mut:
 	heard_known map[string]bool
 	heard_sim   map[string]bool
 	heard_at    f64 = -1
+	// The SOME/IP events the same model declares (events.v), what this run heard of each, and the
+	// panel's copy of that, taken with heard_snap.
+	events     sysview.EventTable
+	event_seen map[string]EventSeen
+	event_snap map[string]EventSeen
 	// the panel's views, rebuilt a few times a second (draw_nm), and when (host ms)
 	nm_views     []NmSection
 	nm_view_note string

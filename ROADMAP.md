@@ -341,7 +341,8 @@ a wire-visible feature, the matching host support usually lands here in the same
 - ✅ **SOME/IP** — 16-byte header codec, envelope validation, golden vectors, an **RPC client**
   (with the eth shell in the GUI) cross-checked against blobly_emb by an oracle, and a **passive
   listener** (Lua `someip.listen`: any port or multicast group, header-decoded, payload raw) — also
-  as a **`someip` channel** in a project, so the GUI trace shows the stream — and
+  as a **`someip` channel** in a project, so the GUI trace shows the stream, with the events a
+  blobly_emb `system.toml` declares decoded by name (sender, receivers, values, rate, E2E) — and
   `someip.send` / `someip.call` from Lua, Python and the C ABI, which send from a port and hear
   that port.
   What the tester does and does not do on SOME/IP is fixed in

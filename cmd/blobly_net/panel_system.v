@@ -300,6 +300,7 @@ fn draw_system(mut app App) {
 	// everything left in the window — each bus's matrix did, and the id allocation under it,
 	// and every bus after the first, were below the visible area with no way to reach them.
 	vgui.child_fill('##sysbusid_body')
+	app.draw_events(now_ms)
 	if vgui.tree_node('buses & id allocation###sysbusid') {
 		for b in app.sys.buses {
 			if b.is_can() {

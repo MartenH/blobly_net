@@ -1899,10 +1899,22 @@ fn (mut a App) carry_load_locked(ci int) {
 	a.chans[ci].load_carry_ms = w.carry_ms
 }
 
-// someip_row_name is the trace's NAME column for a SOME/IP message: the type, and for anything
+// someip_name is the trace's NAME column for a SOME/IP message: the event the system model declares
+// for its id and the node that sent it, where the model has them. An event as declared is its name
+// and its sender alone; a message that is not decoded as one keeps its header's reading beside it.
+fn someip_name(h someip.Header, from string, node string, event string, as_declared bool) string {
+	src := if node != '' { '${node} (${from})' } else { from }
+	if as_declared {
+		return event + someip_from_suffix(src)
+	}
+	base := someip_row_name(h, src)
+	return if event != '' { '${event}  ${base}' } else { base }
+}
+
+// someip_row_name is a SOME/IP message's header as the trace reads it: the type, and for anything
 // but a notification the request id (client:session) that correlates it, plus a nonzero return
-// code. The id column carries the 32-bit message id; the payload is the data column, raw —
-// decoding it from an emb node's config is the next rung (docs/ethernet_architecture.md).
+// code. The id column carries the 32-bit message id; the payload is the data column, raw, its
+// values under an open group (event_lines).
 fn someip_row_name(h someip.Header, from string) string {
 	kind := someip.msg_type_name(h.msg_type)
 	// The PROTOCOL version, when it is not the one the standard defines. `Capture.ingest` parses
@@ -2091,6 +2103,7 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 	// recording is CAN frames (canlog.LogEntry); these rows are not.
 	mut said_rec := false
 	mut buf := []u8{len: 65535} // hoisted: one buffer for the run, not one per read
+	mut checks := sim.EventChecks{} // this reader's E2E state (events.v)
 	for a.running && a.run_gen == gen && a.chans[ci].enabled {
 		if bad != bad_said && time.ticks() >= next_say {
 			a.mu.lock()
@@ -2119,12 +2132,34 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 			a.log_append_locked('${chname}: SOME/IP messages are shown in the trace but NOT recorded — a recording holds CAN frames')
 			said_rec = true
 		}
-		// the node it came from, by its source address (System panel); paused or not, as on CAN
-		if cap.messages.len > 0 {
-			a.heard_datagram_locked(cap.messages[0].from, chname, t_ms)
+		// the node it came from, by its source address
+		node := if cap.messages.len > 0 {
+			a.ear.datagram(cap.messages[0].from) or { '' }
+		} else {
+			''
 		}
-		if !a.paused {
-			for m in cap.messages {
+		for m in cap.messages {
+			// what the node and its events were last heard to say (System panel); paused or not,
+			// as on CAN
+			read := a.event_read(m, mut checks)
+			mut event := unsafe { &sysview.SysEvent(nil) }
+			mut ename := ''
+			mut refused := ''
+			mut verdict := ''
+			if h := read {
+				event = h.event
+				ename = h.event.name
+				refused = h.refused
+				if v := h.e2e {
+					verdict = v.str()
+				}
+				a.event_seen_locked(h, chname, if node != '' { node } else { m.from }, m.payload,
+					t_ms)
+			}
+			if node != '' {
+				a.heard_datagram_locked(node, ename, chname, t_ms)
+			}
+			if !a.paused {
 				id := m.header.message_id()
 				bad_fixed := if _ := someip.check_fixed_fields(m.header) { false } else { true }
 				key := gkey_someip(chname, id, m.header.msg_type, m.header.interface_version,
@@ -2147,7 +2182,10 @@ fn someip_rx_loop(app &App, ci int, iface string, gen u64) {
 					someip_proto:     m.header.protocol_version
 					someip_from:      m.from
 					someip_bad_fixed: bad_fixed
-					name:     someip_row_name(m.header, m.from)
+					name:     someip_name(m.header, m.from, node, ename, ename != '' && refused == '')
+					event:         event
+					event_refused: refused
+					e2e:           verdict
 					data:     head
 					data_len: m.payload.len
 					key:      key

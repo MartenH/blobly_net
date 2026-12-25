@@ -1105,6 +1105,9 @@ fn (app &App) group_sub_count(g &GAgg) int {
 	if g.lin {
 		n += if r.lin_flags.contains('!') { 1 } else { lin_signals(r).len }
 	}
+	if g.someip {
+		n += event_lines(r).len
+	}
 	return n
 }
 
@@ -1114,8 +1117,7 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 	r := g.last
 	mut j := 0
 	// an expanded RTR group decodes nothing: its newest frame has no payload, only a DLC
-	// placeholder (see TraceRow.has_payload); and an expanded SOME/IP group decodes nothing
-	// because its payload layout is the deployment's, not a DBC's
+	// placeholder (see TraceRow.has_payload); a SOME/IP group's layout is the system model's, below
 	if m := app.group_message_kind(r, !g.can()) {
 		for s in m.active_signals(if r.has_payload() { r.data } else { []u8{} }) {
 			if j >= to {
@@ -1175,6 +1177,27 @@ fn (mut app App) draw_group_subs(g &GAgg, from int, to int, mut view GView) {
 				vgui.table_set_col(gcol_data)
 				vgui.text(one_line(lin.value_text(sv)))
 			}
+		}
+	}
+	// a SOME/IP event through the layout its system model gives it
+	if g.someip {
+		for l in event_lines(r) {
+			if j >= to {
+				return
+			}
+			j++
+			if j - 1 < from {
+				continue
+			}
+			vgui.table_row()
+			vgui.table_set_col(gcol_name)
+			if l.text == '' {
+				vgui.text_dim(one_line(l.name))
+				continue
+			}
+			vgui.text(one_line(l.name))
+			vgui.table_set_col(gcol_data)
+			vgui.text(one_line(l.text))
 		}
 	}
 	for j < to {

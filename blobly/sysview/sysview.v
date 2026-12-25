@@ -29,6 +29,10 @@ pub mut:
 	nm_repeat_ms  int
 	nm_cycle_ms   int
 	subnet  string // a someip segment's network, "192.168.77.0/24"; its members give a `host`
+	// a someip segment's service id and interface version, which its events carry (events.v)
+	service     int
+	version     int
+	has_service bool // `service` is given (0 is a service id)
 }
 
 // bus_kinds: the carriers a bus may declare, as blobly_emb's sysmodel names them
@@ -106,6 +110,7 @@ pub mut:
 	path    string
 	buses   []SysBus
 	signals []SysSignal
+	events  []SysEvent // the SOME/IP segments' events (events.v)
 	nodes   []SysNode
 	errs    []string // load-time problems worth showing (missing DBC etc.)
 	// precomputed at load (id_allocation parses the bus DBC — a per-frame
@@ -166,6 +171,10 @@ pub fn load(path string) !System {
 				bitrate: int(tint(bm, 'bitrate'))
 				dbc:     tstr(bm, 'dbc')
 				subnet:  tstr(bm, 'subnet')
+				service: int(tint(bm, 'service'))
+				version: int(tint(bm, 'version'))
+
+				has_service: 'service' in bm
 			}
 			// an absent kind is CAN; anything but the two carriers is said, never read as either
 			if kv := bm['kind'] {
@@ -328,6 +337,7 @@ pub fn load(path string) !System {
 			}
 		}
 	}
+	sys.read_events(doc)
 	// precompute the id tables ONCE — the panel renders every frame
 	for b in sys.buses {
 		alloc, senders := sys.compute_allocation(b.name)
