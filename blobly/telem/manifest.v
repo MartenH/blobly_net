@@ -22,7 +22,7 @@ pub:
 	core      int
 	fb        string
 	handler   string
-	period_us u32
+	period_us u32    // 0: no period — it runs once per event of a queued signal (blobly_emb's `on`)
 	thread    string // the [[partition.thread]] serving this handler (7th column; '' on old manifests)
 }
 
@@ -341,12 +341,12 @@ pub fn parse_manifest(text string) !Manifest {
 		seen[id] = true
 		// core + period_us must be numeric too — a silent conversion would accept
 		// `0,p,x,F,h,oops` as zeros and hide a manifest/codegen mismatch, making the
-		// per-core / jitter views wrong. period_us must be positive.
+		// per-core / jitter views wrong. A period of 0 is a handler that runs on events.
 		if !is_digits(cols[2]) {
 			return error('manifest core is not a number: "${cols[2]}"')
 		}
-		if !is_digits(cols[5]) || cols[5].u32() == 0 {
-			return error('manifest period_us must be a positive number: "${cols[5]}"')
+		if !is_digits(cols[5]) {
+			return error('manifest period_us is not a number: "${cols[5]}"')
 		}
 		handlers << Handler{
 			id:        id

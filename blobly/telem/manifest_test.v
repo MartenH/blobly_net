@@ -200,3 +200,23 @@ fn test_section_of() {
 	assert section_of('# source: /tmp/model.toml') == none
 	assert section_of('# see: https://example.org/manifest') == none
 }
+
+// A handler that runs on a queued signal's events has no period: loom2v writes 0, and the manifest
+// loads with every other handler named. A column that is no number is still refused.
+fn test_a_handler_that_runs_on_events_has_period_0() {
+	m := parse_manifest('id,partition,core,fb,handler,period_us,thread
+0,front,0,Dispatcher,on_command_received,0,front_main
+1,work,1,Worker,on_10ms,10000,work_main') or {
+		assert false, err.msg()
+		return
+	}
+	assert m.handlers.map(it.period_us) == [u32(0), 10000]
+	assert m.handlers[0].name() == 'Dispatcher.on_command_received'
+	for bad in ['', 'oops', '-1', '1.5'] {
+		parse_manifest('0,front,0,Dispatcher,on_command_received,${bad},front_main') or {
+			assert err.msg().contains('period_us is not a number'), err.msg()
+			continue
+		}
+		assert false, 'accepted "${bad}"'
+	}
+}
