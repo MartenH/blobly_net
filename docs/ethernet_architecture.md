@@ -177,7 +177,35 @@ tester-side, and none of it is mirrored into emb.
 | **Listen** — sit on a port (and a multicast group), report every message decoded to its header, payload raw; malformed datagrams counted, several messages per datagram split; the window itself is `transport.udp_window`, shared with DoIP's announcement collector | ✅ `listen.v`, Lua `someip.listen`, Python `blobly.someip.listen` |
 | **A `someip` channel** — `adapter: someip`, `address: <bind-host>:<port>`, optional `group:` and the interface it is joined on, `group_iface:` (a name or an address the interface holds; the default interface otherwise; `transport/netif.v` resolves it to an index and joins with `MCAST_JOIN_GROUP` on Linux, macOS and Windows); ▶ Start binds it and every message heard is a trace row, carrying its kind so no CAN consumer reads a service:method as an arbitration id. Nothing is sent; nothing is recorded (a recording holds CAN frames, and the Log says so). Lua `someip.listen({ from = name })` takes its endpoint; two listeners in one process cannot hold one endpoint, whichever starts first, because a second UDP socket on one port splits the stream rather than sharing it. `projects/someip-listen.blobnet` beside emb's `examples/host_someip` | ✅ `cmd/blobly_net` `someip_rx_loop` |
 | **Decode SD passively** — read the offer/subscribe entries a discovering SUT multicasts, so a foreign service's ids and endpoints can be listed without asking | 🧭 next: a small extension of Listen, still bounded |
-| **Decode and produce events for an emb node from its config** — the derived layouts `system.toml` implies, so the tester node a system declares (emb's `system_full/nodes/tester`) is real on its SOME/IP bus, not only on CAN | 🧭 |
+| **Decode the events a system declares** — each `[[frame]]` of a SOME/IP segment in the project's `system.toml` read as an event (its sender, its receivers, where its signals lie in the payload) and every message heard with its id decoded: by name and value in the trace, and in the System panel's **SOME/IP events** with its last value, its rate and its E2E verdict | ✅ `blobly/sysview/events.v`, `blobly/sim/events.v`, `cmd/blobly_net/events.v`; described under [The events a system declares](#the-events-a-system-declares) |
+| **Produce events for an emb node from its config**, so the tester node a system declares (emb's `system_full/nodes/tester`) is real on its SOME/IP bus, not only on CAN | 🧭 |
+
+### The events a system declares
+
+blobly_emb gives an event no layout in `system.toml`: it derives one, and blobly_net derives the
+same. The signals of the `[[frame]]` come in its list order, each signal's fields sorted by name,
+packed with no gaps and little-endian; the E2E trailer, where the frame has one, is the counter and
+then the CRC in the last two bytes (AUTOSAR E2E Profile 1). The sender is the node that produces the
+signals, the receivers the segment's other nodes that read any of them.
+
+Which `system.toml` is the Diagnostics panel's: the one beside the project, beside one of its
+databases or in its parent folder, or the one loaded in the System panel (View ▸ blobly_emb panels).
+
+- **In the trace**, a SOME/IP row says the event's name and the node it came from, and an open group
+  lists its values. A message is decoded only where a blobly_emb receiver would take it: the
+  segment's service and interface version, a notification, a payload of exactly the event's length.
+  Anything else with an event's id says why it is not decoded.
+- **In the System panel**, **SOME/IP events** lists every event: who sends it and who reads it, the
+  last value, how long ago and how often it came beside what `system.toml` declares, an E2E failure,
+  and a sender that is not the declared one.
+- **E2E** is judged per event and source: a wrong CRC, a counter that repeats or skips. The event's
+  timeout is not judged: a datagram carries no receive time of its own here, so a gap would measure
+  this program as much as the sender.
+- A field of a type this version does not read leaves the whole event undecoded, and says so.
+
+**What is heard is what reaches this PC.** An event sent to one ECU's address stays between the two
+boards' switch ports. blobly_net sees the events sent to it, and those sent to a multicast group a
+`someip` row joins (`group:`). A request and its answer between two ECUs are not seen.
 
 **What it does not do, and why**
 
@@ -188,7 +216,7 @@ tester-side, and none of it is mirrored into emb.
   joining the group) — and that is where the
   line sits until a concrete SUT needs the other side. If that comes, it is tester-only.
 - **No generic payload serializer.** No ARXML-driven types, no strings, arrays, TLV or dynamic
-  lengths. A payload is a static layout: derived from config for an emb node, hand-written in
+  lengths. A payload is a static layout: derived from `system.toml` for an emb node, hand-written in
   the project file for a foreign SUT at most. `sut/arxml_oracle.py` is an oracle for reading a
   customer artifact, not a runtime type system.
 - **No SOME/IP-TP, no simulated SOME/IP service.** emb is the server oracle; a second server
@@ -203,4 +231,4 @@ eth-bus design (its `docs/someip.md`) — plus the RPC **client** (`rpc_client.v
 flight, a deadline, session-id liveness, stale-datagram drain; hermetic and networked tests),
 used by the GUI's Shell over Ethernet and by `someip.call` from Lua and Python through `call.v`, plus `someip.send` (`exchange`), plus the passive **listener** (`listen.v`: verified live
 against emb's `examples/host_someip` on loopback) and the **`someip` channel** that puts the same
-stream in the GUI trace. SOME/IP-SD and the sim service remain deferred, as above.
+stream in the GUI trace, decoded where the project's `system.toml` declares the event. SOME/IP-SD and the sim service remain deferred, as above.

@@ -309,8 +309,9 @@ four more panels:
   both cores on one corrected timeline.
 - **Shell**: a command line to the target over CAN or SOME/IP.
 - **Flash**: firmware download to the blobly_emb bootloader.
-- **System**: the network's `system.toml`, and **Simulate the rest**, which simulates every other
-  node on the selected ECU's buses.
+- **System**: the network's `system.toml`; its SOME/IP events with who sends and who reads each, the
+  last value and rate; and **Simulate the rest**, which simulates every other node on the selected
+  ECU's buses.
 
 ![Two-core trace swimlane from a live STM32H755, with an interactive shell to the target](docs/screenshots/trace-multicore-h755.png)
 

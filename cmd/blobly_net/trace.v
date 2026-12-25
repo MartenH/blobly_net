@@ -11,6 +11,7 @@ import blobly.sim
 import blobly.j1939
 import blobly.nm
 import blobly.lindb
+import blobly.sysview
 import vgui
 import tracecolor
 
@@ -79,6 +80,10 @@ struct TraceRow {
 	lin       bool
 	lin_flags string
 	lin_ldf   &lindb.Ldf = unsafe { nil }
+	// The SOME/IP event the run's system model declares for this row's id (events.v), nil for none,
+	// carried as `lin_ldf` is; and why the message is not decoded as that event, '' where it is.
+	event         &sysview.SysEvent = unsafe { nil }
+	event_refused string
 	// The payload's TRUE length, when `data` holds only its head. A SOME/IP message may carry
 	// ~64 KiB where a CAN frame carries 64, and the grouped view renders one widget PER BYTE —
 	// a loop whose bound was CAN's maximum. One valid datagram would rebuild tens of thousands

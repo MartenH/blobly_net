@@ -889,6 +889,7 @@ fn (mut app App) start() {
 	nm_cfgs := app.nm_configs(&desc_sys)
 	ear_wires, ear_someip := app.ear_wires()
 	ear := desc_sys.ear(ear_wires, ear_someip)
+	events := desc_sys.event_table()
 	// Pending echoes belong to the run that is ending: an emission from just before the last
 	// Stop would otherwise sit at the front of this run's ring, where an identical healthy frame
 	// claims it and the new run's own record then expires as never sent. Done HERE, not in
@@ -957,8 +958,8 @@ fn (mut app App) start() {
 	// And network management: this run's configuration, every tracker from nothing, and no
 	// recording's reading in view.
 	app.nm_publish_locked(nm_cfgs, true)
-	// and which node a frame or datagram is, from the same model, every node unheard
-	app.heard_publish_locked(ear)
+	// and which node a frame or datagram is and which event, from the same model, none heard yet
+	app.heard_publish_locked(ear, events)
 	app.nm_rec = map[string]&nm.Tracker{}
 	app.nm_rec_end = 0
 	// The load starts over HERE, under app.mu and before the transmit locks below are

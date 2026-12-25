@@ -53,24 +53,29 @@ fn (app &App) ear_wires() ([]sysview.EarWire, bool) {
 	return out, someip
 }
 
-// heard_publish_locked installs a run's ear and forgets the previous run's nodes. Caller holds app.mu.
-fn (mut app App) heard_publish_locked(e sysview.Ear) {
+// heard_publish_locked installs a run's ear and events and forgets what the previous run heard.
+// Caller holds app.mu.
+fn (mut app App) heard_publish_locked(e sysview.Ear, events sysview.EventTable) {
 	app.ear = e
+	app.events = events
 	app.heard = map[string]Heard{}
+	app.event_seen = map[string]EventSeen{}
 	app.heard_at = -1
 }
 
-// heard_follow_model gives a running run the ear of a system model loaded mid-run, so the names
-// the panel draws and the names the RX loops record are one model's; what was heard stays. GUI
-// thread.
+// heard_follow_model gives a running run the ear and the events of a system model loaded mid-run,
+// so the names the panel draws and the names the RX loops record are one model's; which nodes were
+// heard stays. What was heard of the other model's events goes, in a stopped run too: one id may be
+// another event in this model. GUI thread.
 fn (mut app App) heard_follow_model(sys &sysview.System) {
-	if !app.running {
-		return
-	}
 	app.mu.lock()
-	wires, someip := app.ear_wires()
-	app.ear = sys.ear(wires, someip)
+	app.event_seen = map[string]EventSeen{}
 	app.heard_at = -1
+	if app.running {
+		wires, someip := app.ear_wires()
+		app.ear = sys.ear(wires, someip)
+		app.events = sys.event_table()
+	}
 	app.mu.unlock()
 }
 
@@ -84,6 +89,7 @@ fn (mut app App) heard_snapshot(now_ms f64) {
 	app.mu.lock()
 	app.heard_snap = app.heard.clone()
 	app.heard_known = app.ear.known.clone()
+	app.event_snap = app.event_seen.clone()
 	app.mu.unlock()
 	app.heard_sim = app.simulated_nodes()
 }
@@ -110,12 +116,12 @@ fn (mut app App) heard_frame_locked(wire string, f transport.CanFrame, t_ms f64)
 	}
 }
 
-// heard_datagram_locked notes a SOME/IP datagram from `from` on row `row`. Caller holds app.mu.
-fn (mut app App) heard_datagram_locked(from string, row string, t_ms f64) {
-	node := app.ear.datagram(from) or { return }
+// heard_datagram_locked notes a SOME/IP datagram of `node` on row `row`: `what` its event's name,
+// '' for a message the model declares no event for. Caller holds app.mu.
+fn (mut app App) heard_datagram_locked(node string, what string, row string, t_ms f64) {
 	app.heard[node] = Heard{
 		t_ms: t_ms
-		what: 'SOME/IP'
+		what: if what != '' { what } else { 'SOME/IP' }
 		via:  row
 	}
 }

@@ -92,7 +92,9 @@ publishes on. The wildcard is the default because a listener wants every interfa
 Configure offers a **group**: a multicast address joined on that socket, which is what hearing a
 service's multicast events or a SUT's SD offers takes; empty hears unicast to the address only.
 No protocol, bitrate or listen-only tick: nothing is sent on this row, and it is not a CAN wire.
-On ▶ Start the row goes green when its socket is bound.
+On ▶ Start the row goes green when its socket is bound. Where a blobly_emb `system.toml` beside the
+project declares the events heard, the trace names and decodes them, and the System panel lists them
+([the events a system declares](ethernet_architecture.md#the-events-a-system-declares)).
 
 **Which interface a group is joined on** is **join on** (`group_iface:` in the file, schema
 v19): the interface's name (`eth1`; on Windows its name as the network settings show it,
