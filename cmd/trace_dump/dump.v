@@ -3,10 +3,10 @@
 // Freezes the target's ring(s) and dumps the selected cores over ISO-TP, reassembling each
 // per-core block on the record id (flow control on the dump_fc id) and decoding the records —
 // FB / thread / ISR intervals, epochs, and per-core block headers. This is the non-GUI twin of
-// the blobly_net Trace Chart's dump worker; run it against emb's trace_multicore demo:
+// the blobly_net Trace Chart's dump worker; run it against emb's trace_demo:
 //
-//   (emb)  examples/trace_multicore/bin/trace_multicore vcan0 &
-//   v run cmd/trace_dump/dump.v vcan0 0x0003 path/to/trace-manifest.csv
+//   (emb)  cd examples/trace_demo && make run &
+//   v -enable-globals run cmd/trace_dump/dump.v vcan0 0 ../blobly_emb/examples/trace_demo/gen/trace-manifest.csv
 //
 // args: [iface=vcan0] [core_mask=0] [manifest.csv]  (mask 0 = the single receiving core;
 // 0x0003 = cores 0+1). The manifest supplies the config-driven trace frame ids; without it the
