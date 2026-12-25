@@ -64,18 +64,18 @@ fn (mut app App) heard_publish_locked(e sysview.Ear, events sysview.EventTable) 
 }
 
 // heard_follow_model gives a running run the ear and the events of a system model loaded mid-run,
-// so the names the panel draws and the names the RX loops record are one model's; what was heard
-// stays, but for the events, which were read by the other model's layouts. GUI thread.
+// so the names the panel draws and the names the RX loops record are one model's; which nodes were
+// heard stays. What was heard of the other model's events goes, in a stopped run too: one id may be
+// another event in this model. GUI thread.
 fn (mut app App) heard_follow_model(sys &sysview.System) {
-	if !app.running {
-		return
-	}
 	app.mu.lock()
-	wires, someip := app.ear_wires()
-	app.ear = sys.ear(wires, someip)
-	app.events = sys.event_table()
 	app.event_seen = map[string]EventSeen{}
 	app.heard_at = -1
+	if app.running {
+		wires, someip := app.ear_wires()
+		app.ear = sys.ear(wires, someip)
+		app.events = sys.event_table()
+	}
 	app.mu.unlock()
 }
 

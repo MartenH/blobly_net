@@ -12,6 +12,7 @@ import vgui
 
 // EventSeen is what a run heard of one event on one row.
 struct EventSeen {
+	event   &sysview.SysEvent = unsafe { nil } // the run's declaration it was read by
 	t_ms    f64
 	count   u64
 	cyc     cyclerule.Window
@@ -46,6 +47,7 @@ fn (mut app App) event_seen_locked(h HeardEvent, row string, from string, payloa
 	key := '${h.event.message_id():08X} ${row}'
 	prev := app.event_seen[key] or { EventSeen{} }
 	app.event_seen[key] = EventSeen{
+		event:   h.event
 		t_ms:    t_ms
 		count:   prev.count + 1
 		cyc:     cyclerule.step(prev.cyc, t_ms, false)
@@ -112,13 +114,17 @@ fn (mut app App) draw_events(now_ms f64) {
 	vgui.tree_pop()
 }
 
-fn (app &App) draw_event(e &sysview.SysEvent, now_ms f64) {
+// draw_event is one event of the panel's model; once heard, as the run's model declares it, which is
+// the file as Start read it and so may be newer than the panel's.
+fn (app &App) draw_event(declared &sysview.SysEvent, now_ms f64) {
+	heard := event_heard(app.event_snap, declared)
+	e := if s := heard { s.event } else { declared }
 	pad := 18 * app.prefs.ui_scale // the event's own lines, under its name
 	vgui.text(e.name)
 	vgui.same_line()
 	vgui.text_dim_wrapped('0x${e.service:04X}:${e.id:04X}  ${event_ends_text(e)}')
 	vgui.indent_x(pad)
-	s := event_heard(app.event_snap, e) or {
+	s := heard or {
 		if e.problem != '' {
 			vgui.text_colored_wrapped(230, 180, 60, 'cannot be decoded: ${e.problem}')
 			vgui.indent_x(pad)
