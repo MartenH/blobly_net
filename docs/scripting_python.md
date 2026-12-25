@@ -374,7 +374,8 @@ hardware is described in [can_hardware.md](can_hardware.md) and
 - **Listen-only rows** (`listen_only: true` on a CAN row) refuse every send on their wire with
   `BloblyError`, and PCAN, Kvaser, Vector and CANsub also silence the controller, so the adapter
   does not acknowledge frames either. On SocketCAN the controller still acknowledges unless the
-  interface itself is listen-only. The flag does nothing for a DoIP or SOME/IP row.
+  interface itself is listen-only; while the project runs and a handle on the wire is open, that is
+  said on stderr with the command that sets it. The flag does nothing for a DoIP or SOME/IP row.
 - **What CI exercises from Python is `inproc:` and `vcan0`.** Every other backend is the same code the
   app runs and is verified on hardware there ([windows_can_hardware.md](windows_can_hardware.md)),
   but not from a Python host.

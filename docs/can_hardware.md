@@ -42,7 +42,9 @@ SocketCAN controller's mode means taking the link down as root. So the app reads
 rtnetlink, at every open) and says when it disagrees with the row: `NOT SILENT` on the Buses row
 and a Log line when the row is listen-only and the controller is not, `STILL SILENT` when the
 controller is listen-only and the row is meant to transmit (its sends are then refused rather than
-dropped by the kernel). To make the controller listen-only:
+dropped by the kernel). A headless run (the script runner, a C host, Python) has no Buses row and
+prints the Log line on stderr, once a handle on the wire is open. To make the controller
+listen-only:
 
 ```bash
 sudo ip link set can0 down

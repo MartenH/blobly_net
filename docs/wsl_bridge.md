@@ -118,8 +118,8 @@ requirements below:
   `can0` behind a bridge from acknowledging frames. That has to be set in the distribution
   (`ip link set can0 down; ip link set can0 type can listen-only on; ip link set can0 up`), as
   for any SocketCAN interface. The bridge reads the controller's mode and the app says on the
-  Buses row (NOT SILENT, or STILL SILENT the other way round) and in the Log when it disagrees
-  with the row, with the command to run (#454). A vcan has no controller, so this does not
+  Buses row (NOT SILENT, or STILL SILENT the other way round) and in the Log (a headless run on
+  stderr) when it disagrees with the row, with the command to run (#454). A vcan has no controller, so this does not
   affect vcans.
 
 ## A bridge on the LAN

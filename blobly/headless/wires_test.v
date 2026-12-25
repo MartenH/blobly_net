@@ -59,9 +59,10 @@ fn test_hundreds_of_periodic_sources_share_one_loop_per_wire() {
 			})!
 		}
 	}
-	// one loop and one handle per wire, whatever the count of sources on it
+	// one loop and one handle per wire, whatever the count of sources on it, and the run's one
+	// loop watching the wires' silence faults (silence.v)
 	assert r.wires.len == many_buses
-	assert stdatomic.load_i64(&r.spawned) == many_buses
+	assert stdatomic.load_i64(&r.spawned) == many_buses + 1
 	for mut x in rx {
 		for {
 			x.recv(0) or { break }
