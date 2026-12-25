@@ -184,20 +184,21 @@ tester-side, and none of it is mirrored into emb.
 
 blobly_emb gives an event no layout in `system.toml`: it derives one, and blobly_net derives the
 same. The signals of the `[[frame]]` come in its list order, each signal's fields sorted by name,
-packed with no gaps and little-endian; the E2E trailer, where the frame has one, is the counter and
-then the CRC in the last two bytes (AUTOSAR E2E Profile 1). The sender is the node that produces the
-signals, the receivers the segment's other nodes that read any of them.
+packed with no gaps and little-endian. A field may be an array, `samples = "[50]f32"`: its elements in
+index order, one after another, with no length in front. The E2E trailer, where the frame has one, is
+the counter and then the CRC in the last two bytes (AUTOSAR E2E Profile 1). The sender is the node
+that produces the signals, the receivers the segment's other nodes that read any of them.
 
 Which `system.toml` is the Diagnostics panel's: the one beside the project, beside one of its
 databases or in its parent folder, or the one loaded in the System panel (View ▸ blobly_emb panels).
 
 - **In the trace**, a SOME/IP row says the event's name and the node it came from, and an open group
-  lists its values. A message is decoded only where a blobly_emb receiver would take it: the
-  segment's service and interface version, a notification, a payload of exactly the event's length.
-  Anything else with an event's id says why it is not decoded.
+  lists its values, an array's eight to a line. A message is decoded only where a blobly_emb
+  receiver would take it: the segment's service and interface version, a notification, a payload of
+  exactly the event's length. Anything else with an event's id says why it is not decoded.
 - **In the System panel**, **SOME/IP events** lists every event: who sends it and who reads it, the
-  last value, how long ago and how often it came beside what `system.toml` declares, an E2E failure,
-  and a sender that is not the declared one.
+  last value (of an array the first eight elements and how many it has), how long ago and how often it
+  came beside what `system.toml` declares, an E2E failure, and a sender that is not the declared one.
 - **E2E** is judged per event and source: a wrong CRC, a counter that repeats or skips. The event's
   timeout is not judged: a datagram carries no receive time of its own here, so a gap would measure
   this program as much as the sender.
@@ -215,8 +216,8 @@ boards' switch ports. blobly_net sees the events sent to it, and those sent to a
   events to its peer, events a service publishes to a group, SD offers (each of the last two by
   joining the group) — and that is where the
   line sits until a concrete SUT needs the other side. If that comes, it is tester-only.
-- **No generic payload serializer.** No ARXML-driven types, no strings, arrays, TLV or dynamic
-  lengths. A payload is a static layout: derived from `system.toml` for an emb node, hand-written in
+- **No generic payload serializer.** No ARXML-driven types, no strings, TLV or arrays of a
+  varying length. A payload is a static layout: derived from `system.toml` for an emb node, hand-written in
   the project file for a foreign SUT at most. `sut/arxml_oracle.py` is an oracle for reading a
   customer artifact, not a runtime type system.
 - **No SOME/IP-TP, no simulated SOME/IP service.** emb is the server oracle; a second server

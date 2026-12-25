@@ -5,8 +5,9 @@ module sysview
 //
 // The layout is not written in system.toml: blobly_emb derives it (tools/ecumodel `eth_layouts`), and
 // this is the same rule — the signals in the frame's list order, each signal's fields by NAME, packed
-// with no gaps, little-endian at their natural width, then the two bytes of the E2E trailer where the
-// frame has one. `events_test.v` holds it to the layouts blobly_emb's generator writes. A message is
+// with no gaps, little-endian at their natural width, an array's elements (`[50]f32`) one after another
+// in index order with no length in front, then the two bytes of the E2E trailer where the frame has
+// one. `events_test.v` holds it to the layouts blobly_emb's generator writes. A message is
 // decoded only where blobly_emb's receiver would take it: the bus's service and interface version, a
 // notification with its fixed fields right, and a payload of exactly the event's length.
 import encoding.binary
@@ -15,14 +16,16 @@ import toml
 import blobly.candb
 import blobly.someip
 
-// EventField is one value in an event's payload.
+// EventField is one field in an event's payload: a scalar, or an array of one.
 pub struct EventField {
 pub:
 	signal string
 	name   string
-	typ    string
+	typ    string // as system.toml writes it, an array's `[50]f32` whole
 	offset int
-	width  int
+	width  int    // of the whole field
+	elem   string // what one value of it is: an array's element type, else typ
+	count  int    // the array's elements, 0 for a scalar
 }
 
 // EventE2e is an event's E2E trailer: AUTOSAR Profile 1, the only one an event carries.
@@ -60,7 +63,7 @@ pub fn (e &SysEvent) message_id() u32 {
 	return (u32(e.service) << 16) | u32(e.id)
 }
 
-// EventValue is one field of a received event.
+// EventValue is one field of a received event, or one line of an array's elements.
 pub struct EventValue {
 pub:
 	signal string
@@ -86,7 +89,23 @@ pub fn value_line(vals []EventValue) string {
 	return out
 }
 
-// event_width is the bytes a field type takes in an event's payload, or 0 for one it cannot carry.
+// array_type is `[50]f32` as its element type and count; the type itself and 0 for any other, one this
+// version cannot read included. blobly_emb's rule (tools/ecumodel array_type): a count of one to four
+// digits with no zero in front, then a scalar.
+fn array_type(typ string) (string, int) {
+	if !typ.starts_with('[') || !typ.contains(']') {
+		return typ, 0
+	}
+	digits := typ[1..].all_before(']')
+	elem := typ.all_after_first(']')
+	if event_width(elem) == 0 || digits.len == 0 || digits.len > 4 || digits[0] == `0`
+		|| !digits.bytes().all(it.is_digit()) {
+		return typ, 0
+	}
+	return elem, digits.int()
+}
+
+// event_width is the bytes a scalar takes in an event's payload, or 0 for a type that is none.
 fn event_width(typ string) int {
 	return match typ {
 		'f32' { 4 }
@@ -122,24 +141,89 @@ pub fn (e &SysEvent) refusal(h someip.Header, n int) string {
 	return ''
 }
 
+// array_line is how many of an array's elements one line shows.
+const array_line = 8
+
 // decode is the event's fields read from `payload`, in payload order; none where the payload is not
-// of the event's length.
+// of the event's length. An array is its first elements and how many it has: `lines` has them all.
 pub fn (e &SysEvent) decode(payload []u8) []EventValue {
 	if payload.len != e.len {
 		return []
 	}
 	mut out := []EventValue{cap: e.fields.len}
 	for f in e.fields {
+		text := if f.count == 0 {
+			f.values(payload, 0, 1)
+		} else if f.count <= array_line {
+			'[${f.values(payload, 0, f.count)}]'
+		} else {
+			'[${f.values(payload, 0, array_line)}, … ${f.count} in all]'
+		}
 		out << EventValue{
 			signal: f.signal
 			field:  f.name
-			text:   event_value(f.typ, payload[f.offset..f.offset + f.width])
+			text:   text
 		}
 	}
 	return out
 }
 
-// event_value is a field's bytes as a text. A bool is false at 0 and true at anything else, as the
+// values is `n` of the field's values from the `first` on, read from the event's payload.
+fn (f EventField) values(payload []u8, first int, n int) string {
+	w := event_width(f.elem)
+	mut out := []string{cap: n}
+	for i in first .. first + n {
+		at := f.offset + i * w
+		out << event_value(f.elem, payload[at..at + w])
+	}
+	return out.join(', ')
+}
+
+// elements names `n` of an array's elements from the `first` on.
+fn elements(first int, n int) string {
+	return if n == 1 { '[${first}]' } else { '[${first}..${first + n - 1}]' }
+}
+
+// line_count is how many lines a list of all the event's values takes: one a scalar, one for each
+// `array_line` elements of an array.
+pub fn (e &SysEvent) line_count() int {
+	mut n := 0
+	for f in e.fields {
+		n += f.lines()
+	}
+	return n
+}
+
+fn (f EventField) lines() int {
+	return if f.count == 0 { 1 } else { (f.count + array_line - 1) / array_line }
+}
+
+// lines is lines `from` .. `to` of that list, read from `payload`: a long array costs what is asked of
+// it, not its length. An array's line is named by the elements it holds. None where the payload is not
+// of the event's length.
+pub fn (e &SysEvent) lines(payload []u8, from int, to int) []EventValue {
+	if payload.len != e.len {
+		return []
+	}
+	mut out := []EventValue{}
+	mut at := 0 // the field's first line
+	for f in e.fields {
+		n := f.lines()
+		for k in math.max(from - at, 0) .. math.min(to - at, n) {
+			first := k * array_line
+			count := if f.count == 0 { 1 } else { math.min(f.count - first, array_line) }
+			out << EventValue{
+				signal: f.signal
+				field:  if n == 1 { f.name } else { '${f.name}${elements(first, count)}' }
+				text:   f.values(payload, first, count)
+			}
+		}
+		at += n
+	}
+	return out
+}
+
+// event_value is a scalar's bytes as a text. A bool is false at 0 and true at anything else, as the
 // receiver reads it, a byte that is neither 0 nor 1 said beside it.
 fn event_value(typ string, b []u8) string {
 	if typ == 'bool' {
@@ -366,7 +450,8 @@ fn (sys &System) event_layout(names []string) !([]EventField, int) {
 			if f.name == 'lost' || f.typ == 'RxStatus' {
 				continue
 			}
-			w := event_width(f.typ)
+			elem, count := array_type(f.typ)
+			w := event_width(elem) * math.max(count, 1)
 			if w == 0 {
 				return error('${name}.${f.name} is of type "${f.typ}", which this version does not read')
 			}
@@ -376,6 +461,8 @@ fn (sys &System) event_layout(names []string) !([]EventField, int) {
 				typ:    f.typ
 				offset: off
 				width:  w
+				elem:   elem
+				count:  count
 			}
 			off += w
 		}
