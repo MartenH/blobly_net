@@ -276,13 +276,13 @@ mut:
 	mu   sync.RwMutex
 	want map[string]bool      // by live_key
 	vals map[string]Published // by live_key
-	n    u64                  // values published
 }
 
-// Published is a value and its place in the order they were published in.
+// Published is the value a frame carried, and when that frame was sent (SimMessage.last_mono):
+// a pass that sends nothing publishes the frames before it again.
 struct Published {
 	value uds.LiveValue
-	n     u64
+	sent  u64
 }
 
 // sim_node_key names a simulated node by wire, channel and name: node names are not unique across
@@ -315,7 +315,7 @@ pub fn clear_live() {
 }
 
 // live_value is the value published of `signal` by the simulated nodes `nodes` (sim_node_key),
-// one ECU's: what `own` published, else the newest; none before any of them has sent it.
+// one ECU's: what `own` sent, else what was sent last; none before any of them has sent it.
 fn live_value(own string, nodes []string, signal string) ?uds.LiveValue {
 	live_table.mu.rlock()
 	defer {
@@ -327,11 +327,11 @@ fn live_value(own string, nodes []string, signal string) ?uds.LiveValue {
 		if k == own {
 			return p.value
 		}
-		if p.n > newest.n {
+		if p.sent > newest.sent {
 			newest = p
 		}
 	}
-	return if newest.n > 0 { newest.value } else { none }
+	return if newest.sent > 0 { newest.value } else { none }
 }
 
 // publish_live records, for the signals a described server wants, the value the last frame
@@ -379,10 +379,12 @@ pub fn publish_live(iface string, chan_name string, e &Engine) {
 				}
 				v := last_sent_live(m, name)
 				live_table.mu.lock()
-				live_table.n++
-				live_table.vals[k] = Published{
-					value: v
-					n:     live_table.n
+				// another message of the node may have carried it since
+				if m.last_mono >= live_table.vals[k].sent {
+					live_table.vals[k] = Published{
+						value: v
+						sent:  m.last_mono
+					}
 				}
 				live_table.mu.unlock()
 			}

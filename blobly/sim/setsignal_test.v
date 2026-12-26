@@ -620,15 +620,48 @@ fn test_a_control_reaches_every_row_of_the_node() {
 	assert ctl_speed(ctl_send(mut e, 10)) == 100
 	assert ctl_speed(ctl_send(mut second, 10)) == 100
 	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
-	// over DoIP, where no row is the server's own, a freeze keeps the value sent last
+	// over DoIP, where no row is the server's own, a freeze keeps the value sent last, whichever
+	// row's loop passed last
 	second.ecus[0].messages[0].signals = [SimSignal{
 		name: 'Speed'
 		gen:  gen_const(120)
 	}]
 	assert ctl_speed(ctl_send(mut second, 20)) == 120
+	assert e.due_frames(12).len == 0
+	publish_live(ctl_iface, e.row, &e)
 	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x02]) == [u8(0x6F), 0xF1, 0xA0, 0x02, 0, 120]
 	assert ctl_speed(ctl_send(mut e, 20)) == 120
 	assert ctl_speed(ctl_send(mut second, 30)) == 120
+}
+
+// a node that sends a signal in two messages: its DID reads the one sent last
+fn test_a_live_did_reads_the_message_sent_last() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut s := ctl_server()
+	ctl_wire(mut s, 'edge', ['edge'])
+	mut e := ctl_engine()
+	e.ecus[0].messages << SimMessage{
+		...e.ecus[0].messages[0]
+		msg:     candb.Message{
+			...set_msg()
+			name: 'Slow'
+			id:   0x3F0
+		}
+		signals: [SimSignal{
+			name: 'Speed'
+			gen:  gen_const(120)
+		}]
+		next_ms: 5
+	}
+	ctl_send(mut e, 0)
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
+	ctl_send(mut e, 5)
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 120]
+	ctl_send(mut e, 10)
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
 }
 
 // two rows may each simulate an ECU of one name: a tester of one takes nothing of the other's
