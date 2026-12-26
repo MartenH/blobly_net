@@ -24,26 +24,65 @@ pub:
 __global set_values = &ValueTable{}
 
 // ValueTable is the values set on simulated messages, by fault_key, each message's in the order
-// they were first set, and the signals testers control, by live_key — or any_key, for a server
-// that does not know the node's wire. Behind a mutex: a script and a diagnostic server write it
-// while a simulation loop reads it.
+// they were first set, and the signals testers control. Behind a mutex: a script and a diagnostic
+// server write it while a simulation loop reads it.
 pub struct ValueTable {
 mut:
 	mu       sync.Mutex
 	values   map[string][]SetValue
-	controls map[string]f64
-	gen      u64 // moved by every change: a value set or let go
+	controls []Control // the one taken last at the end
+	gen      u64 // moved by every change: a value set or let go, a row found to send a signal
 }
 
-// control holds the signal under `key` at `value`, or lets go of it.
-fn (mut t ValueTable) control(key string, held bool, value f64) {
-	t.mu.lock()
-	if held {
-		t.controls[key] = value
-	} else {
-		t.controls.delete(key)
+// Control is a signal a tester controls: which (LiveRef), the value it is held at, and the server
+// it was last taken through.
+struct Control {
+	at    LiveRef
+	value i64
+	by    voidptr
+}
+
+// index_of is the control of the signal `at` means, -1 for none; the table's lock held. Two servers
+// of one node — on two rows, or on CAN and DoIP — mean one signal where one row sends it.
+fn (t &ValueTable) index_of(at LiveRef) int {
+	row := at.row()
+	for i, c in t.controls {
+		if c.at.row() == row {
+			return i
+		}
 	}
+	return -1
+}
+
+fn (mut t ValueTable) held(at LiveRef) ?i64 {
+	t.mu.lock()
+	defer {
+		t.mu.unlock()
+	}
+	i := t.index_of(at)
+	return if i >= 0 { t.controls[i].value } else { none }
+}
+
+fn (mut t ValueTable) hold(c Control) {
+	t.mu.lock()
+	i := t.index_of(c.at)
+	if i >= 0 {
+		t.controls.delete(i)
+	}
+	t.controls << c
 	t.gen++
+	t.mu.unlock()
+}
+
+// give_back lets go of the signal `at` means; `by`: only where that server took it last, nil for
+// whichever did.
+fn (mut t ValueTable) give_back(at LiveRef, by voidptr) {
+	t.mu.lock()
+	i := t.index_of(at)
+	if i >= 0 && (by == unsafe { nil } || t.controls[i].by == by) {
+		t.controls.delete(i)
+		t.gen++
+	}
 	t.mu.unlock()
 }
 
@@ -55,18 +94,25 @@ fn (mut t ValueTable) end_controls() {
 	t.mu.unlock()
 }
 
+// changed has every engine stamp the table again on its next pass.
+fn (mut t ValueTable) changed() {
+	t.mu.lock()
+	t.gen++
+	t.mu.unlock()
+}
+
 // with_controls is a message's set values followed by the controls of its signals, which so win;
 // the table's lock held.
 fn (t &ValueTable) with_controls(vs []SetValue, iface string, row string, node string, msg candb.Message) []SetValue {
 	mut out := vs.clone()
-	for s in msg.signals {
-		v := t.controls[live_key(iface, row, node, s.name)] or {
-			t.controls[any_key(node, s.name)] or { continue }
-		}
-		out << SetValue{
-			signal:  s.name
-			value:   v
-			control: true
+	for c in t.controls {
+		if c.at.node == node && msg.signals.any(it.name == c.at.signal)
+			&& c.at.row() in [live_key(iface, row, node, c.at.signal), c.at.any()] {
+			out << SetValue{
+				signal:  c.at.signal
+				value:   f64(c.value)
+				control: true
+			}
 		}
 	}
 	return out
@@ -125,6 +171,9 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	if !fresh && t.gen == e.value_gen {
 		t.mu.unlock()
 		return
+	}
+	if live_table.note_rows(iface, mut e, fresh) {
+		t.gen++ // a control another engine stamped may be this row's
 	}
 	e.value_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {

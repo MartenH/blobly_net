@@ -29,7 +29,6 @@ pub mut:
 	// what a described server knows of the routines and controls its description declares, by their
 	// place in it (described_app.v)
 	routine_state []RoutineState
-	control_state []ControlState
 	// the IO DIDs a tester holds (a 0x2F other than returnControlToECU, not yet returned): a
 	// live one reads the held value rather than its signal
 	io_held map[u16]bool
@@ -53,9 +52,9 @@ pub mut:
 	// a live DID's signal value, for a described server whose owner simulates the signal; nil or
 	// none = the DID keeps its zeros
 	signal_value fn (name string) ?LiveValue = unsafe { nil }
-	// told when a tester takes a signal over by 0x2F or its value moves (`held`), and when the
-	// signal goes back to the ECU, for the owner that sends it; nil = nobody sends it
-	control_signal fn (name string, held bool, value i64) = unsafe { nil }
+	// where the signals testers take over by 0x2F stand (described_app.v): the owner's that sends
+	// them, else the server's own
+	taken SignalControls = &OwnControls{}
 	// the described server's clock in ms (S3, the 0x27 lockout); nil = time.ticks()
 	clock          fn () i64 = unsafe { nil }
 	last_rx_ms     i64

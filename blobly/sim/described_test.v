@@ -468,7 +468,7 @@ fn test_the_name_link_keeps_to_the_servers_format() {
 			rx: 0x123
 			tx: 0x124
 		}
-	}], ['body'], 'inproc:DX_FORMAT')
+	}], ['body'], 'inproc:DX_FORMAT', [])
 	assert nodes[0].described == '' && notes.len == 1 && notes[0].contains('not described as it'), notes.str()
 }
 
@@ -764,12 +764,17 @@ fn test_a_wide_start_value_is_published_bit_for_bit() {
 		start_raw: 9007199254740993
 	}
 	clear_live()
-	want_live('inproc:EDGE', 'edge', 'zone_a', 'Wide')
+	want_live('zone_a', 'Wide')
 	e.step(0, fn (f transport.CanFrame) bool {
 		return true
 	})
 	publish_live('inproc:EDGE', 'edge', &e)
-	v := live_value('inproc:EDGE', 'edge', 'zone_a', 'Wide') or { panic('not published') }
+	v := LiveRef{
+		iface:     'inproc:EDGE'
+		chan_name: 'edge'
+		node:      'zone_a'
+		signal:    'Wide'
+	}.value() or { panic('not published') }
 	assert v.bits == 9007199254740993
 	clear_live()
 }

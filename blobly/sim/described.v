@@ -114,9 +114,10 @@ pub fn describe(sys &sysview.System, t sysview.TargetAddr, name string, cfg ?pro
 
 // describe_uds_nodes gives every server a description covers its described content, the live
 // DIDs reading the simulation of the node on `iface`. `chans` is each peer's channel name (the
-// bus a tie between two nodes of one address is settled by), by the peer's index as UdsNode.src.
+// bus a tie between two nodes of one address is settled by), by the peer's index as UdsNode.src,
+// and `sims` every node the project simulates on CAN: an ECU may send a signal on another row.
 // Returns what to tell the operator: which node each server answers as, and every note.
-pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []project.NodeCfg, chans []string, iface string) []string {
+pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []project.NodeCfg, chans []string, iface string, sims []project.NodeCfg) []string {
 	mut out := []string{}
 	for mut u in nodes {
 		cfg := if u.src >= 0 && u.src < peers.len { peers[u.src].uds } else { none }
@@ -131,9 +132,7 @@ pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []proj
 			u.described = d.node
 			wire_live(mut u.server, iface, chans[u.src] or { '' }, u.name)
 			out << '${u.name}: diagnostics as described for ${d.node} (${os.file_name(sys.path)})'
-			if u.src >= 0 && u.src < peers.len {
-				out << live_gaps(u.server, u.name, [peers[u.src]]).map('${u.name}: ${it}')
-			}
+			out << live_gaps(u.server, u.name, sims).map('${u.name}: ${it}')
 		}
 		out << d.notes
 	}
@@ -204,8 +203,91 @@ __global live_table = &LiveTable{}
 pub struct LiveTable {
 mut:
 	mu   sync.RwMutex
-	want map[string]bool
-	vals map[string]uds.LiveValue
+	want map[string]bool          // by any_key
+	rows map[string][]string      // the live_keys of the rows that send a wanted one, by any_key
+	vals map[string]uds.LiveValue // by live_key
+	gen  u64 // moved when `want` changes
+}
+
+// LiveRef is signal `signal` of node `node` as a server means it: the server's own row's
+// (`iface`, `chan_name`), or a DoIP entity's (`doip`), which has none.
+struct LiveRef {
+	iface     string
+	chan_name string
+	doip      bool
+	node      string
+	signal    string
+}
+
+fn (r LiveRef) any() string {
+	return any_key(r.node, r.signal)
+}
+
+// row is the live_key of the row that sends the signal: the server's own where it does, else the
+// one row that does — an ECU on several buses is simulated on each —, any() where several do or
+// none is known yet.
+fn (r LiveRef) row() string {
+	any := r.any()
+	own := if r.doip { any } else { live_key(r.iface, r.chan_name, r.node, r.signal) }
+	live_table.mu.rlock()
+	rows := live_table.rows[any] or { []string{} }
+	live_table.mu.runlock()
+	return if rows.len == 0 || own in rows {
+		own
+	} else if rows.len == 1 {
+		rows[0]
+	} else {
+		any
+	}
+}
+
+// value is the signal's published value, none before a frame carried it, or where several rows
+// send it and which of them the ECU is cannot be said.
+fn (r LiveRef) value() ?uds.LiveValue {
+	row := r.row()
+	if row == r.any() {
+		return live_value_of_node(r.node, r.signal)
+	}
+	live_table.mu.rlock()
+	defer {
+		live_table.mu.runlock()
+	}
+	return live_table.vals[row] or { return none }
+}
+
+// note_rows files the engine's row under each wanted signal its nodes send, once per change of
+// what is wanted or of its nodes (`fresh`); true where one is new.
+fn (mut t LiveTable) note_rows(iface string, mut e Engine, fresh bool) bool {
+	t.mu.lock()
+	defer {
+		t.mu.unlock()
+	}
+	if !fresh && t.gen == e.live_gen {
+		return false
+	}
+	e.live_gen = t.gen
+	if t.want.len == 0 {
+		return false
+	}
+	mut found := false
+	for ecu in e.ecus {
+		for m in ecu.messages {
+			for s in m.msg.signals {
+				any := any_key(ecu.name, s.name)
+				if any !in t.want {
+					continue
+				}
+				k := live_key(iface, e.row, ecu.name, s.name)
+				mut rows := (t.rows[any] or { []string{} }).clone()
+				if k !in rows {
+					rows << k
+					t.rows[any] = rows
+					found = true
+				}
+			}
+		}
+	}
+	return found
 }
 
 // keyed by wire, channel and node: node names are not unique across the channels of one wire
@@ -213,17 +295,18 @@ fn live_key(iface string, chan_name string, node string, signal string) string {
 	return '${transport.destination_key(iface)}|${chan_name}|${node}|${signal}'
 }
 
-// any_key is what a server wants when it does not know the wire: a DoIP entity's node, whose
-// frames a CAN channel of the project simulates.
+// any_key names a node's signal on whichever row sends it.
 fn any_key(node string, signal string) string {
 	return '*|${node}|${signal}'
 }
 
-// want_live registers what a described server reads, so the simulation publishes it.
-pub fn want_live(iface string, chan_name string, node string, signal string) {
+// want_live registers a node's signal a described server reads, so the simulation publishes it.
+pub fn want_live(node string, signal string) {
 	live_table.mu.lock()
-	live_table.want[live_key(iface, chan_name, node, signal)] = true
+	live_table.want[any_key(node, signal)] = true
+	live_table.gen++
 	live_table.mu.unlock()
+	set_values.changed() // the engines say which of them send it
 }
 
 // live_value_of_node is node `node`'s published value of `signal` on whichever wire simulates it;
@@ -249,17 +332,10 @@ pub fn clear_live() {
 	set_values.end_controls()
 	live_table.mu.lock()
 	live_table.want.clear()
+	live_table.rows.clear()
 	live_table.vals.clear()
+	live_table.gen++
 	live_table.mu.unlock()
-}
-
-// live_value is a published signal's value, none before its node has sent it.
-pub fn live_value(iface string, chan_name string, node string, signal string) ?uds.LiveValue {
-	live_table.mu.rlock()
-	defer {
-		live_table.mu.runlock()
-	}
-	return live_table.vals[live_key(iface, chan_name, node, signal)] or { return none }
 }
 
 // publish_live records, for the signals a described server wants, the value the last frame
@@ -298,7 +374,7 @@ pub fn publish_live(iface string, chan_name string, e &Engine) {
 				}
 				k := live_key(iface, chan_name, ecu.name, name)
 				live_table.mu.rlock()
-				wanted := k in live_table.want || any_key(ecu.name, name) in live_table.want
+				wanted := any_key(ecu.name, name) in live_table.want
 				live_table.mu.runlock()
 				if !wanted || (m.last_set.any(it.control && it.signal == name)
 					&& !driven_last(m, name)) {
@@ -402,30 +478,58 @@ fn live_rounded(phys f64) uds.LiveValue {
 // at node `node` on whichever wire the project simulates it — a DoIP entity, whose node sends its
 // frames on a CAN channel.
 pub fn wire_live_node(mut srv uds.Server, node string) {
-	mut any := false
-	for d in srv.spec.dids {
-		if d.source == .live {
-			live_table.mu.lock()
-			live_table.want[any_key(node, d.signal)] = true
-			live_table.mu.unlock()
-			any = true
-		}
+	wire_signals(mut srv, LiveRef{ doip: true, node: node })
+}
+
+// wire_signals points a described server at the simulated signals of `at`'s node.
+fn wire_signals(mut srv uds.Server, at LiveRef) {
+	live := srv.spec.dids.filter(it.source == .live)
+	if live.len == 0 {
+		return
 	}
-	if any {
-		srv.signal_value = fn [node] (signal string) ?uds.LiveValue {
-			return live_value_of_node(node, signal)
-		}
+	for d in live {
+		want_live(at.node, d.signal)
 	}
-	if srv.spec.controls.len > 0 {
-		srv.control_signal = fn [node] (signal string, held bool, value i64) {
-			set_values.control(any_key(node, signal), held, f64(value))
-		}
+	srv.signal_value = fn [at] (signal string) ?uds.LiveValue {
+		return LiveRef{
+			...at
+			signal: signal
+		}.value()
+	}
+	srv.taken = &NodeControls{
+		at: at
 	}
 }
 
+// NodeControls is where the signals of a simulated node that testers take over stand for one of
+// its servers (uds.SignalControls): in the table the simulation sends by (setsignal.v).
+@[heap]
+struct NodeControls {
+	at LiveRef
+}
+
+fn (c &NodeControls) of(signal string) LiveRef {
+	return LiveRef{
+		...c.at
+		signal: signal
+	}
+}
+
+pub fn (c &NodeControls) held(signal string) ?i64 {
+	return set_values.held(c.of(signal))
+}
+
+pub fn (mut c NodeControls) hold(signal string, value i64) {
+	set_values.hold(Control{ at: c.of(signal), value: value, by: voidptr(c) })
+}
+
+pub fn (mut c NodeControls) give_back(signal string, own bool) {
+	set_values.give_back(c.of(signal), if own { voidptr(c) } else { unsafe { nil } })
+}
+
 // live_gaps: a note for each live DID of `srv` whose signal no simulated node `node` generates
-// (`sims`: the nodes the project simulates on CAN) — it reads zeros, or the start value a
-// simulated node of that name sends.
+// (`sims`: the nodes the project simulates on CAN) — it reads zeros (the default of a signal a
+// tester may control), or the start value a simulated node of that name sends.
 pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 	mut out := []string{}
 	for d in srv.spec.dids {
@@ -433,7 +537,8 @@ pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 			continue
 		}
 		if !sims.any(it.name == node && it.signals.any(it.signal == d.signal)) {
-			out << 'DID 0x${d.id:04X} reads ${d.signal}, which no simulated ${node} generates; it reads zeros, or the start value a simulated ${node} sends'
+			unsent := if srv.spec.controls.any(it.signal == d.signal) { 'its default' } else { 'zeros' }
+			out << 'DID 0x${d.id:04X} reads ${d.signal}, which no simulated ${node} generates; it reads ${unsent}, or the start value a simulated ${node} sends'
 		}
 	}
 	return out
@@ -442,21 +547,5 @@ pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 // wire_live points a described server's live DIDs, and the signals it lets a tester control, at the
 // simulation of node `node` of channel `chan_name` on `iface`.
 pub fn wire_live(mut srv uds.Server, iface string, chan_name string, node string) {
-	mut any := false
-	for d in srv.spec.dids {
-		if d.source == .live {
-			want_live(iface, chan_name, node, d.signal)
-			any = true
-		}
-	}
-	if any {
-		srv.signal_value = fn [iface, chan_name, node] (signal string) ?uds.LiveValue {
-			return live_value(iface, chan_name, node, signal)
-		}
-	}
-	if srv.spec.controls.len > 0 {
-		srv.control_signal = fn [iface, chan_name, node] (signal string, held bool, value i64) {
-			set_values.control(live_key(iface, chan_name, node, signal), held, f64(value))
-		}
-	}
+	wire_signals(mut srv, LiveRef{ iface: iface, chan_name: chan_name, node: node })
 }

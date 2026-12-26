@@ -192,6 +192,36 @@ fields = { v = "u8" }
 producer = "ecu"
 bus = "main"
 
+[[signal]]
+name = "Half"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Coarse"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Between"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Paged"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Page"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
 [[node]]
 name = "ecu"
 ecu = "ecu.toml"
@@ -199,22 +229,30 @@ buses = ["main"]
 ') or { panic(err) }
 	all := 'control = { parameters = ["reset_to_default", "freeze_current_state", "short_term_adjustment"] }'
 	mut ecu := ''
-	for i, s in ['Speed', 'Angle', 'Lamp', 'Huge'] {
+	for i, s in ['Speed', 'Angle', 'Lamp', 'Huge', 'Half', 'Coarse', 'Between', 'Paged', 'Page'] {
 		ecu += '[[did]]\nid = ${0xF1A0 + i}\nsignal = "${s}"\n${all}\n'
 	}
 	os.write_file(os.join_path(dir, 'ecu.toml'), ecu) or { panic(err) }
 	os.write_file(os.join_path(dir, 'main.dbc'), 'VERSION ""
 BU_: ecu other
 BO_ 256 Drive: 8 ecu
- SG_ Speed : 0|16@1+ (0.1,0) [0|250.5] "km/h" other
+ SG_ Speed : 0|16@1+ (0.1,0) [0|250] "km/h" other
  SG_ Angle : 16|12@1- (0.5,0) [0|0] "deg" other
  SG_ Lamp : 28|1@1+ (1,0) [0|1] "" other
  SG_ Huge : 32|16@1+ (1,0) [300|400] "" other
+BO_ 258 Limits: 8 ecu
+ SG_ Half : 0|8@1+ (0.5,0) [0|100.5] "" other
+ SG_ Coarse : 8|8@1+ (2,0) [0|100] "" other
+ SG_ Between : 16|8@1+ (0.5,0) [0|100] "" other
+BO_ 259 Pages: 8 ecu
+ SG_ Page M : 0|8@1+ (1,0) [0|3] "" other
+ SG_ Paged m1 : 8|8@1+ (1,0) [0|100] "" other
 BO_ 257 Other: 8 other
  SG_ Lamp : 0|1@1+ (1,0) [1|1] "" ecu
 BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 100000;
 BA_DEF_DEF_ "GenSigStartValue" 0;
-BA_ "GenSigStartValue" SG_ 256 Speed 1234;
+BA_ "GenSigStartValue" SG_ 256 Speed 1230;
+BA_ "GenSigStartValue" SG_ 258 Between 3;
 ') or { panic(err) }
 	sys := load(os.join_path(dir, 'system.toml'))!
 	d := sys.nodes[0].desc
@@ -222,16 +260,28 @@ BA_ "GenSigStartValue" SG_ 256 Speed 1234;
 	assert speed.resolved && speed.min == 0 && speed.max == 250 && speed.dflt == 123
 	assert angle.resolved && angle.min == -128 && angle.max == 127 && angle.dflt == 0
 	assert lamp.resolved && lamp.min == 0 && lamp.max == 1 && lamp.dflt == 0
-	assert d.dids[3].control.params == 0
-	assert d.errs.any(it.contains('no u8 is in the DBC range [300.0|400.0] of Huge')), d.errs.str()
+	// blobly_emb generates none of these, whose frames could not carry the value a tester is told
+	for i, why in ['no u8 is in the DBC range [300.0|400.0] of Huge',
+		'the DBC range of Half ends at 100.5, which is not a value of its u8 field',
+		'factor 2.0 and offset 0.0 of Coarse do not carry every whole value',
+		'Between starts at 1.5, which is not a value of its u8 field in 0..100',
+		'Paged is multiplexed in the DBC', 'Page is a multiplexor in the DBC'] {
+		assert d.dids[3 + i].control.params == 0
+		assert 'did 0x${0xF1A3 + i:04X}: control: ${why}; not read' in d.errs, d.errs.str()
+	}
 }
 
 fn test_sent_range() {
 	assert_range(candb.Signal{ length: 8, factor: -1, offset: 10 }, -245, 10)
 	assert_range(candb.Signal{ length: 8, factor: 0.5, is_signed: true }, -64, 63.5)
+	// the raw values inside the DBC's range, its ends taken as the decimals they are
+	assert_range(candb.Signal{ length: 8, factor: 0.1, minimum: 0.3, maximum: 0.75 }, 3 * 0.1, 7 * 0.1)
+	if _, _ := sent_range(candb.Signal{ length: 8, factor: 1, minimum: 300, maximum: 400 }) {
+		assert false
+	}
 }
 
 fn assert_range(s candb.Signal, lo f64, hi f64) {
-	a, b := sent_range(s)
+	a, b := sent_range(s) or { panic('none') }
 	assert a == lo && b == hi
 }

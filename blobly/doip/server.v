@@ -78,9 +78,8 @@ pub type DiagHandler = fn (req []u8) []u8
 // response (empty = no reply); that a connection is idle, several times a second while its tester
 // sends nothing, so a server's own clock (S3) runs then too; and the end of each tester connection,
 // however it ends — what the entity's server keeps for one connection (a seed or 0x29 challenge, an
-// unlock, the session it opened) ends with it, as blobly_emb's comm/diag
-// remote_dropped ends it. `entity` is the entity calling, so a host bound to several in turn can
-// tell them apart.
+// unlock, the session it opened) ends with it, as blobly_emb's comm/diag remote_dropped ends it.
+// `entity` is the entity calling, so a host bound to several in turn can tell them apart.
 pub interface Host {
 mut:
 	handle(req []u8) []u8

@@ -1264,7 +1264,7 @@ fn (mut app App) start() {
 		}
 		mut diag_nodes := sim.uds_nodes(peers)
 		for n in sim.describe_uds_nodes(&desc_sys, mut diag_nodes, peers, owners.map(it.name),
-			sc.iface) {
+			sc.iface, app.can_sims()) {
 			app.notify(n)
 		}
 		decision := sim.diag_servers(diag_nodes, peers, app.proj.channels, sc.pch)

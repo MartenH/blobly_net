@@ -396,6 +396,7 @@ pub mut:
 	// sets it back to, since only a change of their number is noticed
 	fault_gen    u64
 	value_gen    u64
+	live_gen     u64 // LiveTable's, when its rows were last noted
 	stamped_ecus int = -1
 	// the wire and row its frames go out on (transmit sets them), which decide whether a J1939
 	// message's frame goes out classic and so as a BAM

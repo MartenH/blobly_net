@@ -7,13 +7,40 @@ mut:
 	t i64 = 1000
 }
 
-// Wire is what an owner of the simulated signals hears of a server's controls.
+// Wire is the owner of the simulated signals: Speed as the application sends it, and as a server's
+// controls leave it.
 @[heap]
 struct Wire {
 mut:
-	fb   i64 = 7 // what the application sends
-	held bool
-	at   i64
+	fb     i64 = 7 // what the application sends
+	unsent bool // no frame has carried it yet
+	held   bool
+	at     i64
+	torque ?i64
+}
+
+pub fn (w &Wire) held(signal string) ?i64 {
+	if signal == 'Speed' {
+		return if w.held { w.at } else { none }
+	}
+	return w.torque
+}
+
+pub fn (mut w Wire) hold(signal string, value i64) {
+	if signal == 'Speed' {
+		w.held = true
+		w.at = value
+	} else {
+		w.torque = value
+	}
+}
+
+pub fn (mut w Wire) give_back(signal string, own bool) {
+	if signal == 'Speed' {
+		w.held = false
+	} else {
+		w.torque = none
+	}
 }
 
 // app_server is a node with an async and a sync routine and one controlled signal: 0x0201 needs
@@ -67,14 +94,9 @@ fn app_server(now &TestClock, mut w Wire) Server {
 		return now.t
 	}
 	s.signal_value = fn [w] (name string) ?LiveValue {
-		return if name == 'Speed' { live_int(w.fb) } else { none }
+		return if name == 'Speed' && !w.unsent { live_int(w.fb) } else { none }
 	}
-	s.control_signal = fn [mut w] (name string, held bool, value i64) {
-		if name == 'Speed' {
-			w.held = held
-			w.at = value
-		}
-	}
+	s.taken = w
 	return s
 }
 
@@ -90,6 +112,20 @@ const run_0203 = [u8(0x31), 0x01, 0x02, 0x03]
 const stop_0203 = [u8(0x31), 0x02, 0x02, 0x03]
 const ask_0203 = [u8(0x31), 0x03, 0x02, 0x03]
 const read_speed = [u8(0x22), 0xF1, 0xA0]
+
+// until a frame has carried the signal the ECU sends its default, which a freeze holds and 0x22 reads
+fn test_a_control_before_the_first_frame_goes_by_the_default() {
+	mut w := &Wire{
+		unsent: true
+	}
+	mut s := app_server(&TestClock{}, mut w)
+	assert s.handle(read_speed) == [u8(0x62), 0xF1, 0xA0, 0, 30]
+	assert s.handle([u8(0x22), 0xF1, 0xA1]) == [u8(0x62), 0xF1, 0xA1, 0, 30]
+	s.handle(extended)
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x00]) == [u8(0x6F), 0xF1, 0xA0, 0x00, 0, 30]
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x02]) == [u8(0x6F), 0xF1, 0xA0, 0x02, 0, 30]
+	assert w.held && w.at == 30
+}
 
 fn test_a_described_sync_routine_is_done_at_its_start() {
 	mut w := &Wire{}

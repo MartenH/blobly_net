@@ -51,12 +51,33 @@ mut:
 	info     u8
 }
 
-// ControlState is a control as a tester left it: the parameter in force (0 = the ECU's) and the
-// value it holds the signal at.
-struct ControlState {
+// SignalControls is where the signals testers have taken over stand, by signal: one place for every
+// server of an ECU, as the ECU has one.
+pub interface SignalControls {
+	// the value a tester holds `signal` at, none while the ECU has it
+	held(signal string) ?i64
 mut:
-	param u8
-	value i64
+	hold(signal string, value i64)
+	// gives `signal` back to the ECU; `own`: only where the server asking held it last
+	give_back(signal string, own bool)
+}
+
+// OwnControls is a server's own, where nobody sends its signals.
+struct OwnControls {
+mut:
+	at map[string]i64
+}
+
+fn (c &OwnControls) held(signal string) ?i64 {
+	return c.at[signal] or { return none }
+}
+
+fn (mut c OwnControls) hold(signal string, value i64) {
+	c.at[signal] = value
+}
+
+fn (mut c OwnControls) give_back(signal string, _ bool) {
+	c.at.delete(signal)
 }
 
 // d_routine is 0x31 on a described server.
@@ -171,20 +192,20 @@ fn (mut s Server) d_io_control(req []u8) []u8 {
 	}
 	match param {
 		io_return_control {
-			s.release_control(i)
+			s.taken.give_back(c.signal, false)
 		}
 		io_reset_to_default {
-			s.hold_control(i, param, c.dflt)
+			s.taken.hold(c.signal, c.dflt)
 		}
 		io_freeze_current_state {
-			s.hold_control(i, param, s.published(i))
+			s.taken.hold(c.signal, s.published(i))
 		}
 		else {
 			v := field_int(f, req[4..])
 			if v < c.lo || v > c.hi {
 				return neg(0x2F, 0x31)
 			}
-			s.hold_control(i, param, v)
+			s.taken.hold(c.signal, v)
 		}
 	}
 	mut resp := [u8(0x6F), req[1], req[2], param]
@@ -203,12 +224,10 @@ fn (s &Server) control_of_did(id u16) int {
 
 // controlled is the value a tester holds `signal` at, none while the ECU has it.
 fn (s &Server) controlled(signal string) ?i64 {
-	for i, c in s.spec.controls {
-		if c.signal == signal && s.control_state[i].param != io_return_control {
-			return s.control_state[i].value
-		}
+	if !s.spec.controls.any(it.signal == signal) {
+		return none
 	}
-	return none
+	return s.taken.held(signal)
 }
 
 // published is the value control `i`'s signal is sent with: the tester's while it holds the
@@ -227,23 +246,6 @@ fn (mut s Server) published(i int) i64 {
 	return math.max(c.lo, math.min(c.hi, field_int(d.fields[0], now)))
 }
 
-fn (mut s Server) hold_control(i int, param u8, value i64) {
-	s.control_state[i] = ControlState{param, value}
-	if s.control_signal != unsafe { nil } {
-		s.control_signal(s.spec.controls[i].signal, true, value)
-	}
-}
-
-fn (mut s Server) release_control(i int) {
-	if s.control_state[i].param == io_return_control {
-		return
-	}
-	s.control_state[i] = ControlState{}
-	if s.control_signal != unsafe { nil } {
-		s.control_signal(s.spec.controls[i].signal, false, 0)
-	}
-}
-
 // end_access is what an entry of `session`, or (`session` 0) the relock of `level` — with `others`
 // of every level but it, a grant —, takes back from a tester, comm/uds's rule: the controls that
 // need a level it relocks or a session it leaves out, and a routine still running, stopped by any
@@ -252,14 +254,14 @@ fn (mut s Server) end_access(level u8, others bool, session u8) {
 	if s.io_ends(level, others, session) {
 		s.return_io_control()
 	}
-	for i, c in s.spec.controls {
+	for c in s.spec.controls {
 		ends := if session != 0 {
 			session == 1 || c.gate.level != 0 || !in_mask(c.gate.sessions, session)
 		} else {
 			relocked(c.gate.level, level, others)
 		}
 		if ends {
-			s.release_control(i)
+			s.taken.give_back(c.signal, true)
 		}
 	}
 	for i, r in s.spec.routines {

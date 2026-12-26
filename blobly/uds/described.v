@@ -198,11 +198,15 @@ pub fn server_from(spec ServerSpec) Server {
 		spec:          spec
 		avail:         fault_availability
 		routine_state: []RoutineState{len: spec.routines.len}
-		control_state: []ControlState{len: spec.controls.len}
 	}
 	for d in spec.dids {
 		if d.id !in s.dids {
 			s.dids[d.id] = d.data.clone() // the first declaration, whose gates did_spec finds
+			for c in spec.controls {
+				if d.source == .live && d.fields.len == 1 && c.signal == d.signal {
+					s.dids[d.id] = live_field_bytes(live_int(c.dflt), d.fields[0]) // until it is sent
+				}
+			}
 		}
 	}
 	for f in spec.faults {
@@ -457,9 +461,10 @@ fn (mut s Server) enter_session(session u8) {
 
 // io_ends: whether the IO DIDs a project declares go back to the ECU — every one is gated by the
 // "0x2F" row (its level and sessions), and the rule is blobly_emb comm/uds io_ends: on a session
-// entry (`session` != 0) a return to default ends them, and any other entry relocks, so a control that needs a
-// level ends, as does one whose sessions leave out the new one; else (`session` 0) when the relock
-// of `level` ends its level — or, `others`, the relock of every level but `level` (a grant)
+// entry (`session` != 0) a return to default ends them, and any other entry relocks, so a control
+// that needs a level ends, as does one whose sessions leave out the new one; else (`session` 0)
+// when the relock of `level` ends its level — or, `others`, the relock of every level but `level`
+// (a grant)
 fn (s &Server) io_ends(level u8, others bool, session u8) bool {
 	row, listed := s.row(0x2F)
 	sec := if listed { row.level } else { u8(0) }

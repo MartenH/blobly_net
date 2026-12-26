@@ -583,6 +583,8 @@ fn test_a_control_reaches_its_own_rows_node() {
 	mut other := ctl_engine()
 	other.row = 'edge2'
 	mut e := ctl_engine()
+	apply_injected(ctl_iface, mut other) // both rows' loops are up
+	apply_injected(ctl_iface, mut e)
 	s.handle([u8(0x10), 0x03])
 	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
 	apply_injected(ctl_iface, mut other)
@@ -598,6 +600,53 @@ fn test_a_control_reaches_its_own_rows_node() {
 	assert ctl_speed(ctl_send(mut e, 20)) == 210
 	apply_injected(ctl_iface, mut other)
 	assert other.ecus[0].messages[0].set.map(it.value) == [210.0]
+}
+
+// an ECU on two buses: its server on one row controls, and reads, a signal it sends on the other
+fn test_a_control_reaches_the_row_that_sends_the_signal() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut s := ctl_server()
+	wire_live(mut s, 'inproc:BODY', 'body', 'ECU')
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 30] // no frame yet
+	mut e := ctl_engine()
+	assert ctl_speed(ctl_send(mut e, 0)) == 100
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
+	s.handle([u8(0x10), 0x03])
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])[0] == 0x6F
+	assert ctl_speed(ctl_send(mut e, 10)) == 200
+	s.handle([u8(0x10), 0x01])
+	assert ctl_speed(ctl_send(mut e, 20)) == 100
+}
+
+// an ECU served on CAN and on DoIP has one signal: what either tester holds, both read, the last
+// value held goes out, and the session of the server it was taken through gives it back
+fn test_two_servers_of_one_node_share_its_controls() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut can := ctl_server()
+	wire_live(mut can, ctl_iface, 'edge', 'ECU')
+	mut doip := ctl_server()
+	wire_live_node(mut doip, 'ECU')
+	mut e := ctl_engine()
+	assert ctl_speed(ctl_send(mut e, 0)) == 100
+	can.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
+	assert ctl_speed(ctl_send(mut e, 10)) == 210
+	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 210]
+	can.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 150])
+	assert ctl_speed(ctl_send(mut e, 20)) == 150
+	assert doip.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
+	doip.handle([u8(0x10), 0x01]) // its session ends, and the signal is the other tester's now
+	assert ctl_speed(ctl_send(mut e, 30)) == 150
+	doip.handle([u8(0x10), 0x03])
+	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F // any tester may give it back
+	assert ctl_speed(ctl_send(mut e, 40)) == 100
 }
 
 // a new run holds nothing a tester of the last one did

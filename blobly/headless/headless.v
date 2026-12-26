@@ -599,7 +599,8 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 					o.err('${ch.name}: ${w}')
 				}
 				mut servers := sim.uds_nodes(peers)
-				for n in sim.describe_uds_nodes(&desc_sys, mut servers, peers, owners, ch.iface) {
+				for n in sim.describe_uds_nodes(&desc_sys, mut servers, peers, owners, ch.iface,
+					can_sims(proj)) {
 					o.err('${ch.name}: ${n}')
 				}
 				// Same hazard as the DoIP branch: falling back to the built-in server when
