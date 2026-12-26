@@ -532,8 +532,9 @@ pub fn (mut c NodeControls) give_back(signal string, own bool) {
 
 // drop_unsendable_controls takes from `srv` each control of a signal that a frame of node `node`
 // would not carry as a tester holds it, by the rule a script's set value is refused by
-// (FaultTarget.takes) on every one of `rows` the node sends the signal on: 0x2F would answer that
-// it holds a value no frame shows. A note for each.
+// (FaultTarget.takes) and the one the description's own database is held to
+// (candb.Message.whole_value_refusal), on every one of `rows` the node sends the signal on: 0x2F
+// would answer that it holds a value no frame shows. A note for each.
 fn drop_unsendable_controls(mut srv uds.Server, node string, rows []FaultTarget) []string {
 	mut kept := []uds.ControlSpec{}
 	mut out := []string{}
@@ -561,10 +562,12 @@ fn unsendable(c uds.ControlSpec, node string, rows []FaultTarget) ?string {
 			continue
 		}
 		for m in t.db.messages_from(node) {
-			if m.signals.any(it.name == c.signal) {
-				for end in [c.lo, c.hi] {
-					t.takes(node, m.name, c.signal, f64(end)) or { return err.msg() }
-				}
+			sig := m.signal_named(c.signal) or { continue }
+			for end in [c.lo, c.hi] {
+				t.takes(node, m.name, c.signal, f64(end)) or { return err.msg() }
+			}
+			if why := m.whole_value_refusal(sig) {
+				return '${why}, on ${t.channel}'
 			}
 		}
 	}

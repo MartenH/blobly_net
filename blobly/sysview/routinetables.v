@@ -285,20 +285,8 @@ fn (mut sys System) resolve_controls(bus string, db candb.Database) {
 // whose frames could not carry every value the control takes, as it is, has none, as in blobly_emb
 // (loom2v io_mux_refusal, io_bounds).
 fn resolved_control(c ControlDesc, f Field, m candb.Message, sig candb.Signal) !ControlDesc {
-	if m.e2e.any(sig.name in [it.counter, it.crc]) {
-		return error('${sig.name} is stamped by the E2E protection of ${m.name}')
-	}
-	if !m.holds(sig, m.payload_len()) {
-		return error('${sig.name} lies past the ${m.payload_len()}-byte payload of ${m.name}')
-	}
-	if !sig.is_scalar() {
-		return error(sig.scalar_refusal())
-	}
-	if sig.is_multiplexor {
-		return error('${sig.name} is a multiplexor in the DBC')
-	}
-	if sig.is_multiplexed {
-		return error('${sig.name} is multiplexed in the DBC')
+	if why := m.whole_value_refusal(sig) {
+		return error(why)
 	}
 	none_fits := 'no ${f.typ} is in the DBC range [${sig.minimum}|${sig.maximum}] of ${sig.name}'
 	sent_lo, sent_hi := sent_range(sig) or { return error(none_fits) }
@@ -308,16 +296,13 @@ fn resolved_control(c ControlDesc, f Field, m candb.Message, sig candb.Signal) !
 		return error(none_fits)
 	}
 	for end in [sent_lo, sent_hi] {
-		if end > t.min && end < t.max && !is_whole(end) {
+		if end > t.min && end < t.max && !candb.is_whole(end) {
 			return error('the DBC range of ${sig.name} ends at ${end}, which is not a value of its ${f.typ} field')
 		}
 	}
-	if !is_whole(1 / sig.factor) || !is_whole(sig.offset / sig.factor) {
-		return error('factor ${sig.factor} and offset ${sig.offset} of ${sig.name} do not carry every whole value')
-	}
 	mut dflt := if c.resolved { c.dflt } else { nearest_zero(i64(lo), i64(hi)) }
 	if start := sig.start() {
-		if !is_whole(start) || start < lo || start > hi {
+		if !candb.is_whole(start) || start < lo || start > hi {
 			return error('${sig.name} starts at ${start}, which is not a value of its ${f.typ} field in ${i64(lo)}..${i64(hi)}')
 		}
 		if !c.resolved {
@@ -344,19 +329,14 @@ fn sent_range(sig candb.Signal) ?(f64, f64) {
 	if sig.minimum != 0 || sig.maximum != 0 {
 		a, b := (sig.minimum - sig.offset) / sig.factor, (sig.maximum - sig.offset) / sig.factor
 		first, last := math.min(a, b), math.max(a, b)
-		lo = math.max(lo, if is_whole(first) { math.round(first) } else { math.ceil(first) })
-		hi = math.min(hi, if is_whole(last) { math.round(last) } else { math.floor(last) })
+		lo = math.max(lo, if candb.is_whole(first) { math.round(first) } else { math.ceil(first) })
+		hi = math.min(hi, if candb.is_whole(last) { math.round(last) } else { math.floor(last) })
 		if !(lo <= hi) {
 			return none
 		}
 	}
 	a, b := lo * sig.factor + sig.offset, hi * sig.factor + sig.offset
 	return math.min(a, b), math.max(a, b)
-}
-
-// is_whole is whether `v`, worked out in f64 from a DBC's decimals, is a whole number.
-fn is_whole(v f64) bool {
-	return math.abs(v - math.round(v)) <= 1e-9 * math.max(1.0, math.abs(v))
 }
 
 // nearest_zero is the value of lo..hi nearest 0.

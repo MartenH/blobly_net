@@ -461,7 +461,8 @@ const ctl_iface = 'inproc:SET' // set_target's
 // session
 fn ctl_server() uds.Server {
 	return uds.server_from(uds.ServerSpec{
-		dids:     [uds.DidSpec{
+		serves_reset: true
+		dids:         [uds.DidSpec{
 			id:     0xF1A0
 			source: .live
 			signal: 'Speed'
@@ -470,7 +471,7 @@ fn ctl_server() uds.Server {
 				width: 2
 			}]
 		}]
-		controls: [uds.ControlSpec{
+		controls:     [uds.ControlSpec{
 			did:    0xF1A0
 			signal: 'Speed'
 			params: 0x0F
@@ -648,6 +649,10 @@ fn test_two_servers_of_one_node_share_its_controls() {
 	doip.handle([u8(0x10), 0x03])
 	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F // any tester may give it back
 	assert ctl_speed(ctl_send(mut e, 40)) == 100
+	// an ECU reset gives it back whichever server took it
+	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])[0] == 0x6F
+	assert can.handle([u8(0x11), 0x01]) == [u8(0x51), 0x01]
+	assert ctl_speed(ctl_send(mut e, 50)) == 100
 }
 
 // two servers of one node may each hold its signal before its simulation has started: the last
@@ -712,7 +717,22 @@ fn test_a_signal_no_frame_carries_as_held_has_no_control() {
 			}]
 		}
 	}
+	coarse := FaultTarget{
+		...row
+		channel: 'edge'
+		db:      candb.Database{
+			nodes:    ['ECU']
+			messages: [candb.Message{
+				...set_msg()
+				signals: [candb.Signal{
+					...sig8('Speed', 8, 8)
+					factor: 2
+				}]
+			}]
+		}
+	}
 	for c in [
+		ControlCase{'Speed', coarse, 'factor 2.0 and offset 0.0 of Speed do not carry every whole value, on edge'},
 		ControlCase{'CRC', row, 'stamped by its E2E protection'},
 		ControlCase{'Beyond', row, 'lies past the 1-byte payload of Plain'},
 		ControlCase{'Speed', announcing, 'announces NM on'},

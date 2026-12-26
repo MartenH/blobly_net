@@ -1049,6 +1049,37 @@ pub fn (m Message) holds(s Signal, len int) bool {
 	return !s.is_multiplexed || i < 0 || m.signals[i].fits(len)
 }
 
+// whole_value_refusal is why a whole number held on signal `s` of the message would not go out in
+// every frame of it as it is, whichever of those its bits hold: a checksum or counter written over
+// it, bits past the payload or past a scalar, a page that does not carry it, or a factor and offset
+// that step past whole numbers.
+pub fn (m Message) whole_value_refusal(s Signal) ?string {
+	if m.e2e.any(s.name in [it.counter, it.crc]) {
+		return '${s.name} is stamped by the E2E protection of ${m.name}'
+	}
+	if !m.holds(s, m.payload_len()) {
+		return '${s.name} lies past the ${m.payload_len()}-byte payload of ${m.name}'
+	}
+	if !s.is_scalar() {
+		return s.scalar_refusal()
+	}
+	if s.is_multiplexor {
+		return '${s.name} is a multiplexor in the DBC'
+	}
+	if s.is_multiplexed {
+		return '${s.name} is multiplexed in the DBC'
+	}
+	if !is_whole(1 / s.factor) || !is_whole(s.offset / s.factor) {
+		return 'factor ${s.factor} and offset ${s.offset} of ${s.name} do not carry every whole value'
+	}
+	return none
+}
+
+// is_whole is whether `v`, worked out in f64 from a DBC's decimals, is a whole number.
+pub fn is_whole(v f64) bool {
+	return math.abs(v - math.round(v)) <= 1e-9 * math.max(1.0, math.abs(v))
+}
+
 // Carrier is carried's answer for one signal, its message's switch found once, for a caller that
 // asks of many payloads.
 pub struct Carrier {

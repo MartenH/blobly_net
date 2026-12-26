@@ -448,7 +448,7 @@ fn (s &Server) row(sid u8) (ServiceSpec, bool) {
 
 // enter_session relocks and voids an outstanding seed, every entry included the one already
 // active; it returns the IO controls the entry ends (end_access: every one on entering the default
-// session — a reset and S3 included —, on another entry those the relock or the new session ends)
+// session — S3 included —, on another entry those the relock or the new session ends)
 // and stops a routine still running.
 fn (mut s Server) enter_session(session u8) {
 	s.unlocked = 0
@@ -562,6 +562,9 @@ fn (mut s Server) d_reset(req []u8, now i64) []u8 {
 	}
 	if req.len != 2 {
 		return neg(0x11, 0x13)
+	}
+	for c in s.spec.controls {
+		s.taken.give_back(c.signal, false) // the ECU restarts, whichever of its servers was asked
 	}
 	s.enter_session(1)
 	s.routine_state = []RoutineState{len: s.spec.routines.len} // none started since power-on
