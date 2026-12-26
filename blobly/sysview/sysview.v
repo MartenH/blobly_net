@@ -404,6 +404,7 @@ fn (mut sys System) compute_allocation(bus string) ([]IdUse, map[u64][]string) {
 				}
 				senders[k] = tx
 			}
+			sys.resolve_controls(bus, db)
 		} else {
 			// an omitted DBC would make the table LOOK valid while missing
 			// every frame id — surface it instead

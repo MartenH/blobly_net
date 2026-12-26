@@ -720,7 +720,7 @@ fn test_a_live_did_reads_the_value_set_on_its_signal() {
 	})
 	publish_live('inproc:EDGE', 'edge', &e)
 	assert h(mut s, [u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 0, 0x01, 0x2C]
-	e.ecus[0].messages[0].set = [SetValue{'SteeringAngle', 400}]
+	e.ecus[0].messages[0].set = [SetValue{ signal: 'SteeringAngle', value: 400 }]
 	e.step(50, fn (f transport.CanFrame) bool {
 		return false
 	})
@@ -964,7 +964,7 @@ fn test_a_live_did_follows_a_signal_without_a_generator_back_to_raw_zero() {
 		offset: -40
 	}, 0)
 	m.signals = []
-	m.set = [SetValue{'Temp', 25}]
+	m.set = [SetValue{ signal: 'Temp', value: 25 }]
 	mut e := Engine{
 		ecus: [SimEcu{
 			name:     'bare'
@@ -1022,7 +1022,7 @@ fn test_a_live_did_on_a_multiplexed_signal_waits_for_its_page() {
 					name: 'Page1'
 					gen:  gen_const(3)
 				}]
-				set:       [SetValue{'Mode', 2}, SetValue{'Page2', 5}]
+				set:       [SetValue{ signal: 'Mode', value: 2 }, SetValue{ signal: 'Page2', value: 5 }]
 			}]
 		}]
 	}
@@ -1030,12 +1030,14 @@ fn test_a_live_did_on_a_multiplexed_signal_waits_for_its_page() {
 	publish_live('inproc:EDGE', 'edge', &e)
 	assert h(mut s, [u8(0x22), 0x02, 0x02]) == [u8(0x62), 0x02, 0x02, 5]
 	assert h(mut s, [u8(0x22), 0x02, 0x01]) == [u8(0x62), 0x02, 0x01, 0], 'page 1 not sent yet'
-	e.ecus[0].messages[0].set = [SetValue{'Mode', 1}, SetValue{'Page2', 9}]
+	e.ecus[0].messages[0].set = [SetValue{ signal: 'Mode', value: 1 },
+		SetValue{ signal: 'Page2', value: 9 }]
 	assert e.due_frames(50).map(it.data) == [[u8(1), 3]]
 	publish_live('inproc:EDGE', 'edge', &e)
 	assert h(mut s, [u8(0x22), 0x02, 0x02]) == [u8(0x62), 0x02, 0x02, 5], 'page 2 not carried'
 	assert h(mut s, [u8(0x22), 0x02, 0x01]) == [u8(0x62), 0x02, 0x01, 3]
-	e.ecus[0].messages[0].set = [SetValue{'Mode', 2}, SetValue{'Page2', 9}]
+	e.ecus[0].messages[0].set = [SetValue{ signal: 'Mode', value: 2 },
+		SetValue{ signal: 'Page2', value: 9 }]
 	e.ecus[0].messages[0].signals = [SimSignal{
 		name: 'Page1'
 		gen:  gen_const(4)

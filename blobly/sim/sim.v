@@ -289,11 +289,12 @@ fn (m SimMessage) change_raws(t f64, rule candb.ChangeSends) ([]u64, []bool) {
 	return out, repeats
 }
 
-// set_value_of is the value `set` holds `signal` at, none where it holds none.
+// set_value_of is the value `set` holds `signal` at, its last entry's as payload_of encodes it;
+// none where it holds none.
 fn set_value_of(set []SetValue, signal string) ?f64 {
-	for v in set {
-		if v.signal == signal {
-			return v.value
+	for i := set.len - 1; i >= 0; i-- {
+		if set[i].signal == signal {
+			return set[i].value
 		}
 	}
 	return none
@@ -336,7 +337,7 @@ fn (m SimMessage) set_moves(before []SetValue, t f64, rule candb.ChangeSends) (b
 fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 	mut vals := []SetValue{cap: m.signals.len + set.len}
 	for s in m.signals {
-		vals << SetValue{s.name, s.gen.value(t, m.send_n)}
+		vals << SetValue{ signal: s.name, value: s.gen.value(t, m.send_n) }
 	}
 	vals << set
 	mut data := payload_of(m.msg, vals)
@@ -947,7 +948,8 @@ pub fn (mut h BusHold) let_go() {
 // body the GUI's and the headless runner's loops run each pass.
 pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanFrame) bool, t0_ns u64, iface string, row int, chan_name string) {
 	// the tables stamped where they changed, so a fault a script injects mid-run takes effect on
-	// the next frame
+	// the next frame; a tester's controls are filed by the row
+	e.row = chan_name
 	apply_injected(iface, mut e)
 	transmit(mut e, send, since_ms(t0_ns), iface, row, chan_name)
 	if frame := bus.recv(e.recv_wait_ms(since_ms(t0_ns))) {

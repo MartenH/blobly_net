@@ -1670,8 +1670,11 @@ unlocks — so `write` raises `WriteGated` until `session()` and `security_acces
 established them; a value or gate the ODX states in a way not read is said at start.
 
 **Routines by name.** An ODX node's `0x31` RoutineControl services are its routine controls,
-`node.routines` (a `Routines`, by name: `node.routines.Start_SelfTest`), each a `Routine` — its
-service's `name`, the routine `id`, the `control` (`"start"`, `"stop"`, `"results"`), the parts its
+`node.routines` (a `Routines`, by name: `node.routines.Start_SelfTest`), and so are an ecu.toml's
+`[[routine]]` tables, each as `Start_<name>` and, where it declares them, `Stop_<name>` and
+`RequestResults_<name>` — the file gives their records' sizes alone, so the option is bytes, and
+the answer an `info` label (`running`, `done`, `stopped`, `failed`) and a number `byte1`, `byte2` …
+per byte of its record. Each is a `Routine` — its `name`, the routine `id`, the `control` (`"start"`, `"stop"`, `"results"`), the parts its
 request carries past the identifier (`option`) and those its answer returns (`answer`), and its
 `gate` (`None`: any session). `diag.run_routine(name, value)` encodes the option as `write` encodes
 a value (one part's value, or the parts by label or as keywords; nothing for a request of no
@@ -2893,13 +2896,13 @@ run's model has a node of its name at its position, and refuses otherwise.
 | `node.authenticates` | Its `[uds] access` is `"authentication"`: it unlocks with `authenticate` (0x29) and answers 0x27 serviceNotSupported. |
 | `node.dids` | Its DIDs, a `Dids`: its own, then the ISO identification DIDs it does not declare. |
 | `node.faults` | Its `[[fault]]`s, a `NodeFaults` (`node.faults.SpeedImplausible`), each a `Fault`. |
-| `node.routines` | Its routine controls, a `Routines` (`node.routines.Start_SelfTest`, by position, `keys()`), each a `Routine`: an ODX node's 0x31 services (an ecu.toml's `[[routine]]` is not read yet). |
+| `node.routines` | Its routine controls, a `Routines` (`node.routines.Start_SelfTest`, by position, `keys()`), each a `Routine`: an ODX node's 0x31 services, or an ecu.toml's `[[routine]]` tables (`Start_`, `Stop_` and `RequestResults_` before the name). |
 | `node.targets` | Where the run reaches it, each a `NodeTarget`. |
 | `node.did(key)` | The listed `Did` that `key` names (its name, or its identifier); `None` for an identifier it does not list; `KeyError` for a name none has. |
 | `node.uds(channel=None)` | A `NodeClient` on it, on `channel` when it is reached on several. `Refused`, saying how it is reached, when no channel of the run reaches it. |
 | `NodeTarget.channel`, `NodeTarget.tx`, `NodeTarget.rx`, `NodeTarget.ext` | The `Channel`, and on CAN the request and response ids and whether they are 29-bit (`None`, `None`, `False` on DoIP). |
 | `Fault.name`, `Fault.dtc`, `Fault.dtc_name` | The fault's name, its 24-bit DTC and SAE J2012's display of it (`U0401-00`). |
-| `Routine.name`, `Routine.id`, `Routine.control` | Its service's name, the routine identifier, and `"start"`, `"stop"` or `"results"`. |
+| `Routine.name`, `Routine.id`, `Routine.control` | Its name, the routine identifier, and `"start"`, `"stop"` or `"results"`. |
 | `Routine.option`, `Routine.answer` | The parts its request carries past the identifier and those its positive answer returns, each a `DidPart` (none: the record carries nothing). |
 | `Routine.option_size`, `Routine.answer_size` | Those records' bytes, `None` where the description does not say. |
 | `Routine.gate` | A `Gate`, or `None` where none is declared: it runs in any session, unlocked. |

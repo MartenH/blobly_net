@@ -2,7 +2,8 @@
 // session it is in, 0x2F InputOutputControlByIdentifier on the IO DIDs it declares, 0x23 / 0x3D
 // memory by address inside the ranges it declares, and 0x31 RoutineControl with the answer each
 // routine control it declares gives. With nothing declared 0x2F, 0x23, 0x3D and 0x31 stay
-// serviceNotSupported.
+// serviceNotSupported, but for the routines and controls a described server's description declares
+// (described_app.v).
 module uds
 
 // did_active_session is ISO 14229-1's ActiveDiagnosticSessionDataIdentifier.

@@ -10,23 +10,66 @@ import blobly.candb
 import math
 import sync
 
-// SetValue is one signal of a message held at a physical value.
+// SetValue is one signal of a message held at a physical value; `control`: by a tester's 0x2F
+// (wire_live), which goes over a value a script sets and leaves what the ECU's application says of
+// the signal — a described server's live DID, once it is given back — as it is.
 pub struct SetValue {
 pub:
-	signal string
-	value  f64
+	signal  string
+	value   f64
+	control bool
 }
 
 // set_values is THE table of values set on simulated messages for the process.
 __global set_values = &ValueTable{}
 
 // ValueTable is the values set on simulated messages, by fault_key, each message's in the order
-// they were first set. Behind a mutex: a script writes it while a simulation loop reads it.
+// they were first set, and the signals testers control, by live_key — or any_key, for a server
+// that does not know the node's wire. Behind a mutex: a script and a diagnostic server write it
+// while a simulation loop reads it.
 pub struct ValueTable {
 mut:
-	mu     sync.Mutex
-	values map[string][]SetValue
-	gen    u64 // moved by every change: a value set or let go
+	mu       sync.Mutex
+	values   map[string][]SetValue
+	controls map[string]f64
+	gen      u64 // moved by every change: a value set or let go
+}
+
+// control holds the signal under `key` at `value`, or lets go of it.
+fn (mut t ValueTable) control(key string, held bool, value f64) {
+	t.mu.lock()
+	if held {
+		t.controls[key] = value
+	} else {
+		t.controls.delete(key)
+	}
+	t.gen++
+	t.mu.unlock()
+}
+
+// end_controls lets go of every signal a tester controls.
+fn (mut t ValueTable) end_controls() {
+	t.mu.lock()
+	t.controls.clear()
+	t.gen++
+	t.mu.unlock()
+}
+
+// with_controls is a message's set values followed by the controls of its signals, which so win;
+// the table's lock held.
+fn (t &ValueTable) with_controls(vs []SetValue, iface string, row string, node string, msg candb.Message) []SetValue {
+	mut out := vs.clone()
+	for s in msg.signals {
+		v := t.controls[live_key(iface, row, node, s.name)] or {
+			t.controls[any_key(node, s.name)] or { continue }
+		}
+		out << SetValue{
+			signal:  s.name
+			value:   v
+			control: true
+		}
+	}
+	return out
 }
 
 // put holds `signal` of the message under `key` at `value`, replacing a value set before. Into a
@@ -39,9 +82,9 @@ fn (mut t ValueTable) put(key string, signal string, value f64) {
 		i++
 	}
 	if i < vs.len {
-		vs[i] = SetValue{signal, value}
+		vs[i] = SetValue{ signal: signal, value: value }
 	} else {
-		vs << SetValue{signal, value}
+		vs << SetValue{ signal: signal, value: value }
 	}
 	t.values[key] = vs
 	t.gen++
@@ -75,8 +118,8 @@ fn (mut t ValueTable) clear() {
 	t.mu.unlock()
 }
 
-// apply_to stamps the table onto an engine: each message's set values, none where nothing is set;
-// only where it changed since the engine's last stamp, or everything is `fresh`.
+// apply_to stamps the table onto an engine: each message's set and controlled values, none where
+// nothing is set; only where it changed since the engine's last stamp, or everything is `fresh`.
 fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	t.mu.lock()
 	if !fresh && t.gen == e.value_gen {
@@ -87,7 +130,11 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := fault_key(iface, e.ecus[i].name, e.ecus[i].messages[j].msg.name)
-			e.ecus[i].messages[j].set = t.values[k] or { []SetValue{} }
+			mut vs := t.values[k] or { []SetValue{} }
+			if t.controls.len > 0 {
+				vs = t.with_controls(vs, iface, e.row, e.ecus[i].name, e.ecus[i].messages[j].msg)
+			}
+			e.ecus[i].messages[j].set = vs
 		}
 	}
 	t.mu.unlock()
@@ -108,7 +155,8 @@ pub fn signal_values(iface string, node string, msg string) []SetValue {
 	return set_values.get(fault_key(iface, node, msg))
 }
 
-// clear_signal_values lets go of every value set, on every message.
+// clear_signal_values lets go of every value set, on every message; a signal a tester controls
+// stays the tester's.
 pub fn clear_signal_values() {
 	set_values.clear()
 }

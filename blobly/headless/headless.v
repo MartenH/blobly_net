@@ -903,7 +903,10 @@ fn (mut r Run) diag_server_loop(iface string, row string, server uds.Server, rea
 	}
 	mut srv := server
 	for r.ctl.running {
-		req := ch.recv(50) or { continue }
+		req := ch.recv(50) or {
+			srv.idle()
+			continue
+		}
 		resp := srv.handle(req)
 		if resp.len > 0 {
 			ch.send(resp) or {}

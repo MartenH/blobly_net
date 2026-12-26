@@ -1,7 +1,8 @@
 """The system model from Python against projects/described-ecu-demo: zone_a of system_full, whose
 simulated server answers as its ecu.toml describes it — the coverage tests/diag_nodes.lua has:
 nodes by name, their DIDs listed, read and written through the node's layout, a gated write
-refused with what it needs, DTCs named by the description's faults. Plus what only a host sees: the
+refused with what it needs, routines run by name, a signal taken over with 0x2F, DTCs named by the
+description's faults. Plus what only a host sees: the
 typed errors, a node kept across a stop and a start, and a project the model reaches nowhere."""
 import os
 import shutil
@@ -119,6 +120,24 @@ class TestDescribedNode:
                                                           ("U0164-00", "SafetyCmdTimeout")]
         assert diag.extended("U0401-00").dtc.fault == "SpeedImplausible"
         assert diag.supported_dtcs()[0].fault == "SpeedImplausible"
+
+    def test_its_routines_run_by_name_and_its_signal_is_taken_over(self, net, zone_a, diag):
+        assert [r.name for r in zone_a.routines] == [
+            "Start_ActuatorSelfTest", "Start_SensorCalibration", "Stop_SensorCalibration",
+            "RequestResults_SensorCalibration"]
+        with pytest.raises(blobly.WriteGated):
+            diag.run_routine("Start_ActuatorSelfTest", b"\x14")
+        diag.session(0x03)
+        assert diag.run_routine("Start_ActuatorSelfTest", b"\x14") == {"info": "done", "byte1": 0, "byte2": 0}
+        with pytest.raises(blobly.WriteGated):
+            diag.run_routine("Start_SensorCalibration")
+        diag.security_access(1)
+        assert diag.run_routine("Start_SensorCalibration") == "running"
+        assert diag.run_routine("Stop_SensorCalibration") == "stopped"
+        assert diag.io_control(0xF1A0, 0x03, bytes([0, 0, 0, 45])) == bytes([0, 0, 0, 45])
+        assert net.channels.edge.expect_signal("SteeringFrame", "SteeringAngle", 45, 1000)
+        diag.session(0x01)  # gives the signal back
+        assert net.channels.edge.expect_signal("SteeringFrame", "SteeringAngle", 180, 1000)
 
     def test_a_node_outlives_a_stop_and_a_start(self, net, zone_a, diag):
         assert diag.read("SteerLimit") in (200, 300, 360)

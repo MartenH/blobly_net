@@ -2,6 +2,8 @@ module sim
 
 import blobly.candb
 import blobly.project
+import blobly.transport
+import blobly.uds
 
 fn sig8(name string, bit int, length int) candb.Signal {
 	return candb.Signal{
@@ -111,7 +113,7 @@ fn test_set_values_are_kept_replaced_and_cleared() {
 	t.set_signal('ECU', 'Protected', 'Speed', 1) or { panic(err) }
 	t.set_signal('ECU', 'Protected', 'Speed', 2) or { panic(err) }
 	t.set_signal('ECU', 'Plain', 'Full', 3) or { panic(err) }
-	assert signal_values('inproc:SET', 'ECU', 'Protected') == [SetValue{'Speed', 2}]
+	assert signal_values('inproc:SET', 'ECU', 'Protected') == [SetValue{ signal: 'Speed', value: 2 }]
 	t.clear_signal('ECU', 'Protected', '') or { panic(err) }
 	assert signal_values('inproc:SET', 'ECU', 'Protected').len == 0
 	clear_faults()
@@ -140,8 +142,8 @@ fn test_a_set_leaves_a_stamped_engine_as_it_was() {
 			held = m.set.clone()
 		}
 	}
-	assert held == [SetValue{'Speed', 9}]
-	assert signal_values('inproc:SET', 'ECU', 'Protected') == [SetValue{'Speed', 4}]
+	assert held == [SetValue{ signal: 'Speed', value: 9 }]
+	assert signal_values('inproc:SET', 'ECU', 'Protected') == [SetValue{ signal: 'Speed', value: 4 }]
 	clear_all()
 }
 
@@ -220,9 +222,9 @@ fn test_a_set_multiplexed_signal_follows_its_switch() {
 		]
 	}
 	mut data := m.template()
-	apply_set(m, [SetValue{'Page1', 7}], mut data)
+	apply_set(m, [SetValue{ signal: 'Page1', value: 7 }], mut data)
 	assert data == [u8(0), 0], 'page 1 is not selected'
-	apply_set(m, [SetValue{'Page1', 7}, SetValue{'Mode', 1}], mut data)
+	apply_set(m, [SetValue{ signal: 'Page1', value: 7 }, SetValue{ signal: 'Mode', value: 1 }], mut data)
 	assert data == [u8(1), 7]
 }
 
@@ -291,10 +293,10 @@ fn test_a_set_switch_picks_the_generated_page() {
 		mut m := SimMessage{
 			msg:     two_page_message()
 			signals: gens
-			set:     [SetValue{'Mode', 2}]
+			set:     [SetValue{ signal: 'Mode', value: 2 }]
 		}
 		assert m.build(0).data == [u8(2), 22], '${order}'
-		m.set = [SetValue{'Mode', 2}, SetValue{'Page2', 33}]
+		m.set = [SetValue{ signal: 'Mode', value: 2 }, SetValue{ signal: 'Page2', value: 33 }]
 		assert m.build(0).data == [u8(2), 33], '${order}'
 	}
 }
@@ -363,7 +365,7 @@ fn test_a_response_carries_a_set_value() {
 							},
 						]
 					}
-					set: [SetValue{'B', 9}]
+					set: [SetValue{ signal: 'B', value: 9 }]
 				}]
 				rules:    [ResponseRule{
 					req_id:  0x300
@@ -448,4 +450,165 @@ fn test_a_later_protected_message_of_the_name_protects_the_name() {
 	assert set_refusal(t, 'ECU', 'Status', 'CRC', 1) == '"CRC" on "Status" is stamped by its E2E protection, which overwrites a value set on it'
 	assert signal_values('inproc:SET', 'ECU', 'Status').len == 0
 	clear_all()
+}
+
+// A signal a tester controls with 0x2F, from the described server to the node's frames.
+
+const ctl_iface = 'inproc:SET' // set_target's
+
+// a server of the node ECU that lets a tester control Speed under DID 0xF1A0, in the extended
+// session
+fn ctl_server() uds.Server {
+	return uds.server_from(uds.ServerSpec{
+		dids:     [uds.DidSpec{
+			id:     0xF1A0
+			source: .live
+			signal: 'Speed'
+			data:   [u8(0), 0]
+			fields: [uds.FieldSpec{
+				width: 2
+			}]
+		}]
+		controls: [uds.ControlSpec{
+			did:    0xF1A0
+			signal: 'Speed'
+			params: 0x0F
+			gate:   uds.GateSpec{
+				sessions: uds.in_extended
+			}
+			hi:     250
+			dflt:   30
+		}]
+	})
+}
+
+// the engine of set_engine on the row 'edge', a generator giving Speed 100
+fn ctl_engine() Engine {
+	mut e := set_engine()
+	e.row = 'edge'
+	e.ecus[0].messages[0].signals = [SimSignal{
+		name: 'Speed'
+		gen:  gen_const(100)
+	}]
+	return e
+}
+
+// ctl_send is one pass of a simulation loop at `t`: the frame it sent, its values published.
+fn ctl_send(mut e Engine, t f64) transport.CanFrame {
+	apply_injected(ctl_iface, mut e)
+	mut out := []transport.CanFrame{}
+	for f in e.due_frames(t) {
+		out << f
+	}
+	publish_live(ctl_iface, 'edge', &e)
+	assert out.len == 1
+	return out[0]
+}
+
+fn ctl_speed(f transport.CanFrame) f64 {
+	return set_msg().signals[1].physical(f.data)
+}
+
+fn ctl_reset() {
+	clear_live()
+	clear_signal_values()
+}
+
+fn test_a_controlled_signal_goes_out_over_everything_and_is_given_back() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut s := ctl_server()
+	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	mut e := ctl_engine()
+	assert ctl_speed(ctl_send(mut e, 0)) == 100
+	assert s.handle([u8(0x10), 0x03])[0] == 0x50
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200]) == [u8(0x6F), 0xF1, 0xA0, 0x03, 0, 200]
+	held := ctl_send(mut e, 10)
+	assert ctl_speed(held) == 200
+	mut want := held.data.clone()
+	set_e2e.apply(set_msg(), mut want, 1)
+	assert held.data == want, 'the checksum covers the value held'
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 200]
+
+	// a value a script sets waits beneath the tester's, and letting go of the script's leaves it
+	set_target().set_signal('ECU', 'Protected', 'Speed', 50) or { panic(err) }
+	assert ctl_speed(ctl_send(mut e, 20)) == 200
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F
+	assert ctl_speed(ctl_send(mut e, 30)) == 50
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 50]
+
+	// freeze takes what the node sends now, not what the tester last held
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x02]) == [u8(0x6F), 0xF1, 0xA0, 0x02, 0, 50]
+	clear_signal_values()
+	assert ctl_speed(ctl_send(mut e, 40)) == 50 // the tester's still
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x01]) == [u8(0x6F), 0xF1, 0xA0, 0x01, 0, 30]
+	assert ctl_speed(ctl_send(mut e, 50)) == 30
+
+	// the default session gives it back: the generator's again, on the wire and in the DID
+	assert s.handle([u8(0x10), 0x01])[0] == 0x50
+	assert ctl_speed(ctl_send(mut e, 60)) == 100
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
+}
+
+// what nothing drives reads its start value again once it is given back, never the tester's
+fn test_a_controlled_signal_nothing_drives_publishes_the_start_value() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut s := ctl_server()
+	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	mut e := ctl_engine()
+	e.ecus[0].messages[0].signals = []
+	assert ctl_speed(ctl_send(mut e, 0)) == 0
+	s.handle([u8(0x10), 0x03])
+	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
+	assert ctl_speed(ctl_send(mut e, 10)) == 200
+	s.handle([u8(0x2F), 0xF1, 0xA0, 0x00])
+	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 0]
+	assert ctl_speed(ctl_send(mut e, 20)) == 0
+}
+
+// two rows may each simulate a node of one name: a control reaches its own row's alone. A server
+// that does not know the wire (a DoIP entity) reaches the node wherever it is simulated.
+fn test_a_control_reaches_its_own_rows_node() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut s := ctl_server()
+	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	mut other := ctl_engine()
+	other.row = 'edge2'
+	mut e := ctl_engine()
+	s.handle([u8(0x10), 0x03])
+	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
+	apply_injected(ctl_iface, mut other)
+	assert other.ecus[0].messages[0].set.len == 0
+	assert ctl_speed(ctl_send(mut e, 0)) == 200
+	s.handle([u8(0x10), 0x01])
+	assert ctl_speed(ctl_send(mut e, 10)) == 100
+
+	mut d := ctl_server()
+	wire_live_node(mut d, 'ECU')
+	d.handle([u8(0x10), 0x03])
+	d.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
+	assert ctl_speed(ctl_send(mut e, 20)) == 210
+	apply_injected(ctl_iface, mut other)
+	assert other.ecus[0].messages[0].set.map(it.value) == [210.0]
+}
+
+// a new run holds nothing a tester of the last one did
+fn test_clear_live_ends_the_controls() {
+	ctl_reset()
+	mut s := ctl_server()
+	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	s.handle([u8(0x10), 0x03])
+	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
+	mut e := ctl_engine()
+	assert ctl_speed(ctl_send(mut e, 0)) == 200
+	clear_live()
+	assert ctl_speed(ctl_send(mut e, 10)) == 100
 }

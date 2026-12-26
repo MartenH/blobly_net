@@ -520,7 +520,10 @@ fn diag_server_loop(app &App, iface string, chan_name string, server uds.Server,
 	consumer_attached(a, iface, gen)
 	mut srv := server
 	for a.running {
-		req := ch.recv(50) or { continue }
+		req := ch.recv(50) or {
+			srv.idle()
+			continue
+		}
 		resp := srv.handle(req)
 		if resp.len > 0 {
 			ch.send(resp) or {}

@@ -125,7 +125,7 @@ fn (m SimMessage) recorded(t f64) []u8 {
 	mut data := m.rec.clone()
 	mut vals := []SetValue{cap: m.signals.len + m.set.len}
 	for s in m.signals {
-		vals << SetValue{s.name, s.gen.value(t, m.send_n)}
+		vals << SetValue{ signal: s.name, value: s.gen.value(t, m.send_n) }
 	}
 	vals << m.set
 	apply_set(m.msg, vals, mut data)

@@ -754,6 +754,21 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
   availability mask `0x7F`; `0x14` puts them back there. The `uds:` block's `dtcs:` set a
   status, so a test can seed a fault (one that failed gets its `freeze` snapshot), and its `dids:`
   replace a value or add a readable DID.
+- **its `[[routine]]`s through 0x31** — start, and stop and results where declared, in the routine's
+  sessions (`0x31` elsewhere, and for a routine it does not declare), behind its level (`0x33`), with
+  a start's record at its declared size (`0x13`), and in sequence (`0x24`: a start while it runs, a
+  stop while it does not, results before any start). There is no application to run one: a
+  synchronous routine is done when its start is answered (routineInfo 2, no `0x78` first), an
+  asynchronous one runs (1) until it is stopped (3) — by a stop, a session entry, S3 or its level
+  relocking — and the record behind the routineInfo byte is zeros of its declared size. A `uds:`
+  block's `routines:` entry for the same identifier answers in its place.
+- **the `control` of its live DIDs through 0x2F** — a tester takes the signal over on the wire:
+  every frame of the node carries the value (`03` as given, within the DBC's range and the field's
+  or `0x31`; `02` the one sent now; `01` the DBC's start value), its E2E checksum covering it, over a
+  generator and a value a script sets, and `0x22` reads it. `00`, entering the default session, S3
+  running out, an ECU reset, a session its gate leaves out, and any session entry for a control
+  that needs a level (its level relocking too) give the signal back to what drives it. An event message is sent on the change as
+  on any other.
 - **`io:`, `memory:` and `routines:` from the `uds:` block** — `0x2F`, `0x23`/`0x3D` and `0x31` as above, gated by
   the `[uds] services` table's rows for them like any other service (a stated table without the
   row is `0x11`; with no table `0x2F` runs in the extended and programming sessions, blobly_emb's
@@ -765,11 +780,14 @@ What it serves differently, each said when it starts: `0x28` is `serviceNotSuppo
 here gates the simulated traffic); the programming handoff `0x10 02` is `conditionsNotCorrect`
 once its gates pass (no bootloader is simulated); a `tx_saturations` DID reads 0, a `crash` DID
 (no crash) and a `can_errors` DID (nothing lost) read zeros, and a `[boot]` node's `0xF195`
-reads 0; DTC statuses start at power-on rather than at the node's history. A gate naming a
-session that is not one (`"extended "`) is closed rather than open, and said. Two
+reads 0; a routine runs no application (above); DTC statuses start at power-on rather than at the
+node's history. A gate naming a session that is not one (`"extended "`) is closed rather than open,
+and said. Two
 nodes addressed alike that the bus does not tell apart describe neither — no name decides it.
 `tests/diag_described.lua` runs against `projects/described-ecu-demo/`, a trimmed copy of system_full's
-zone_a; the same requests against the board on the bench gave the same answers but for those.
+zone_a; the same requests against the board on the bench gave the same answers but for those (the
+routines and the I/O control came after that run: their answers are blobly_emb's `comm/uds` rules,
+not yet compared on a board, and the `control` is the demo's own).
 
 ## The same ECU over Ethernet (DoIP)
 
@@ -1441,9 +1459,10 @@ See [scripting.md](scripting.md) for the test API.
 - **Diagnostics are stateless between requests beyond session and security state.** A
   simulated ECU serves the DIDs and DTCs the project — or its description — gives it; it does
   not model transfer (`0x34`-`0x37`); routines (`0x31`), memory (`0x23`/`0x3D`) and IO control
-  (`0x2F`) reach only what its `uds:` block declares — a routine answers the fixed record given
-  for each control, whatever the request carries — and neither writing a DID nor adjusting an IO
-  DID affects the signals the ECU transmits.
+  (`0x2F`) reach only what its `uds:` block or its description declares — a routine of the block
+  answers the fixed record given for each control, whatever the request carries, and one of the
+  description runs no application code. Neither writing a DID nor adjusting an `io:` DID affects
+  the signals the ECU transmits; the `control` of a description's live DID does.
 - **One logical address per DoIP channel.** An entity answers for itself; several ECUs over
   Ethernet means several channels.
 - **LIN is its own kind of row.** A LIN bus is a project row (`adapter: lin`, schema v12) that

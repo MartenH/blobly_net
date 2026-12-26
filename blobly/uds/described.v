@@ -23,9 +23,10 @@
 // names), so sysview fills a ServerSpec and this builds from it. What a simulated ECU cannot do it
 // refuses rather than acknowledges: 0x28 is serviceNotSupported (nothing here gates the simulated
 // traffic), and the programming handoff (0x10 02) is conditionsNotCorrect once its gates pass —
-// there is no bootloader to hand the ECU to. 0x2F, 0x23/0x3D and 0x31 are served for the IO DIDs,
-// memory ranges and routine controls a project declares (io_memory.v), behind their table rows like
-// any service.
+// there is no bootloader to hand the ECU to. 0x31 and 0x2F are served for the routines and the
+// controls the description declares (described_app.v), and they and 0x23/0x3D for the routine
+// controls, IO DIDs and memory ranges a project declares (io_memory.v), behind their table rows
+// like any service.
 module uds
 
 import time
@@ -103,6 +104,8 @@ pub mut:
 	// `[uds] services` given: exactly `services` are served; false = the default table
 	table    bool
 	services []ServiceSpec
+	routines []RoutineSpec // the routines 0x31 runs
+	controls []ControlSpec // the live signals 0x2F takes over
 	// `[boot]`: 0x10 02 is the programming handoff, gated by the handoff row when there is one
 	handoff          bool
 	handoff_row      bool
@@ -191,9 +194,11 @@ pub fn oem_key(seed []u8) []u8 {
 // server_from builds a server from a description.
 pub fn server_from(spec ServerSpec) Server {
 	mut s := Server{
-		described: true
-		spec:      spec
-		avail:     fault_availability
+		described:     true
+		spec:          spec
+		avail:         fault_availability
+		routine_state: []RoutineState{len: spec.routines.len}
+		control_state: []ControlState{len: spec.controls.len}
 	}
 	for d in spec.dids {
 		if d.id !in s.dids {
@@ -272,8 +277,9 @@ fn (spec ServerSpec) resp_cap() int {
 	return if spec.max_response > 0 { spec.max_response } else { isotp.max_pdu }
 }
 
-// security_mask is the 0x27 levels the server serves (bit L-1 for level L): every level a DID
-// gate, a service row or the handoff row names — a level nothing is gated on unlocks nothing.
+// security_mask is the 0x27 levels the server serves (bit L-1 for level L): every level the gate
+// of a DID, a control or a routine, a service row or the handoff row names — a level nothing is
+// gated on unlocks nothing.
 pub fn (spec ServerSpec) security_mask() u8 {
 	mut m := u8(0)
 	mut levels := []u8{}
@@ -283,6 +289,12 @@ pub fn (spec ServerSpec) security_mask() u8 {
 	}
 	for r in spec.services {
 		levels << r.level
+	}
+	for c in spec.controls {
+		levels << c.gate.level
+	}
+	for r in spec.routines {
+		levels << r.gate.level
 	}
 	levels << spec.handoff_level
 	for l in levels {
@@ -322,12 +334,26 @@ pub fn (mut s Server) handle_functional(req []u8) []u8 {
 // received is the ONE place a request reaches a described server, answered or ignored: S3 ends a
 // session no request has kept alive, then this request is stamped.
 fn (mut s Server) received(now i64) {
-	s3 := i64(if s.spec.s3_ms > 0 { s.spec.s3_ms } else { 5000 })
-	if s.session != 1 && s.rx_seen && now - s.last_rx_ms > s3 {
-		s.enter_session(1) // S3: no request for that long ends the session
-	}
+	s.expire(now)
 	s.last_rx_ms = now
 	s.rx_seen = true
+}
+
+// expire is S3: no request for that long ends the session.
+fn (mut s Server) expire(now i64) {
+	s3 := i64(if s.spec.s3_ms > 0 { s.spec.s3_ms } else { 5000 })
+	if s.session != 1 && s.rx_seen && now - s.last_rx_ms > s3 {
+		s.enter_session(1)
+	}
+}
+
+// idle is a described server's clock while no request comes: S3 then ends the session of a tester
+// that went away, and with it the signals it holds (0x2F). The loops that serve one call it
+// whenever a wait for a request finds none.
+pub fn (mut s Server) idle() {
+	if s.described {
+		s.expire(s.now_ms())
+	}
 }
 
 fn (s &Server) did_spec(id u16) ?DidSpec {
@@ -388,9 +414,9 @@ fn (s &Server) supported(sid u8) bool {
 		0x14, 0x19, 0x85 { s.spec.faults.len > 0 }
 		0x27 { s.spec.security_mask() != 0 && !s.spec.authenticates }
 		0x29 { s.spec.security_mask() != 0 && s.spec.authenticates }
-		0x2F { s.io_start.len > 0 }
+		0x2F { s.io_start.len > 0 || s.spec.controls.len > 0 }
 		0x23, 0x3D { s.memory.len > 0 }
-		0x31 { s.routines.len > 0 }
+		0x31 { s.routines.len > 0 || s.spec.routines.len > 0 }
 		else { false }
 	}
 }
@@ -417,22 +443,21 @@ fn (s &Server) row(sid u8) (ServiceSpec, bool) {
 }
 
 // enter_session relocks and voids an outstanding seed, every entry included the one already
-// active; it returns the IO controls the entry ends (io_ends: every one on entering the default
-// session — a reset and S3 included —, on another entry those the relock or the new session ends).
+// active; it returns the IO controls the entry ends (end_access: every one on entering the default
+// session — a reset and S3 included —, on another entry those the relock or the new session ends)
+// and stops a routine still running.
 fn (mut s Server) enter_session(session u8) {
 	s.unlocked = 0
 	s.seed_lvl = 0
 	s.sec_seed = []u8{}
 	s.auth_challenge = []u8{}
 	s.session = session
-	if s.io_ends(0, false, session) {
-		s.return_io_control()
-	}
+	s.end_access(0, false, session)
 }
 
-// io_ends: whether the 0x2F controls go back to the ECU — every one is gated by the "0x2F" row (its
-// level and sessions), and the rule is blobly_emb comm/uds io_ends: on a session entry (`session`
-// != 0) a return to default ends them, and any other entry relocks, so a control that needs a
+// io_ends: whether the IO DIDs a project declares go back to the ECU — every one is gated by the
+// "0x2F" row (its level and sessions), and the rule is blobly_emb comm/uds io_ends: on a session
+// entry (`session` != 0) a return to default ends them, and any other entry relocks, so a control that needs a
 // level ends, as does one whose sessions leave out the new one; else (`session` 0) when the relock
 // of `level` ends its level — or, `others`, the relock of every level but `level` (a grant)
 fn (s &Server) io_ends(level u8, others bool, session u8) bool {
@@ -441,20 +466,17 @@ fn (s &Server) io_ends(level u8, others bool, session u8) bool {
 	if session != 0 {
 		return session == 1 || sec != 0 || (listed && !in_mask(row.sessions, session))
 	}
-	return if others { sec != 0 && sec != level } else { level != 0 && sec == level }
+	return relocked(sec, level, others)
 }
 
 // relock: level `level` relocked without a session entry (0x29 00 deAuthenticate, the end of the
 // connection that earned it) — blobly_emb comm/uds relock: the unlock where it is that level, and
-// the 0x2F controls gated on it returned (the routines it gates are blobly_emb's; this server
-// performs none)
+// what it gates ended (end_access)
 fn (mut s Server) relock(level u8) {
 	if level != 0 && s.unlocked == level {
 		s.unlocked = 0
 	}
-	if s.io_ends(level, false, 0) {
-		s.return_io_control()
-	}
+	s.end_access(level, false, 0)
 }
 
 fn (mut s Server) answer_described(req []u8) []u8 {
@@ -483,10 +505,10 @@ fn (mut s Server) answer_described(req []u8) []u8 {
 		0x29 { s.d_auth(req, now) }
 		0x3E { s.d_tester_present(req) }
 		0x14, 0x19, 0x85 { s.answer_dtc(req) }
-		0x2F { s.io_control(req) }
+		0x2F { s.d_io_control(req) }
 		0x23 { s.read_memory(req) }
 		0x3D { s.write_memory(req) }
-		0x31 { s.routine_control(req) }
+		0x31 { s.d_routine(req) }
 		else { neg(sid, 0x11) }
 	}
 }
@@ -537,6 +559,7 @@ fn (mut s Server) d_reset(req []u8, now i64) []u8 {
 		return neg(0x11, 0x13)
 	}
 	s.enter_session(1)
+	s.routine_state = []RoutineState{len: s.spec.routines.len} // none started since power-on
 	// a reset with a wrong key counted since a served level's last correct key costs that level's
 	// full delay — after a lockout that has ended too, and one during a lockout restarts it — as
 	// comm/uds reset_state does, or resets would be the way around the attempt limit
@@ -601,13 +624,24 @@ fn (mut s Server) d_read(req []u8) []u8 {
 			continue
 		}
 		d := s.did_spec(id) or { continue }
-		if d.source == .live && id !in s.io_held {
-			s.refresh_live(d)
-		}
 		resp << [u8(id >> 8), u8(id)]
-		resp << s.dids[id] or { []u8{} }
+		resp << s.value_now(d)
 	}
 	return resp
+}
+
+// value_now is what DID `d` reads: a live one's signal as it is sent, which is a tester's value
+// while 0x2F controls it — under every DID that reads the signal —, any other's bytes.
+fn (mut s Server) value_now(d DidSpec) []u8 {
+	if d.source == .live && d.id !in s.io_held {
+		if d.fields.len == 1 {
+			if v := s.controlled(d.signal) {
+				return live_field_bytes(live_int(v), d.fields[0])
+			}
+		}
+		s.refresh_live(d)
+	}
+	return s.dids[d.id] or { []u8{} }
 }
 
 // refresh_live puts a live DID's signal value into the table (live_field_bytes); a server with no
@@ -793,14 +827,12 @@ fn (mut s Server) d_wrong(level u8, now i64, wrong u8) u8 {
 	return wrong
 }
 
-// d_granted: a correct key or proof of `level` — unlocked, its count cleared, and the controls of
-// another level it relocks returned (blobly_emb comm/uds sa_granted's end_levels)
+// d_granted: a correct key or proof of `level` — unlocked, its count cleared, and what needs
+// another level, which it relocks, ended (blobly_emb comm/uds sa_granted's end_levels)
 fn (mut s Server) d_granted(level u8) {
 	s.sa_failed[level - 1] = 0
 	s.sa_since[level - 1] = 0
-	if s.io_ends(level, true, 0) {
-		s.return_io_control()
-	}
+	s.end_access(level, true, 0)
 	s.unlocked = level
 }
 

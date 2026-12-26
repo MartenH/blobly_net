@@ -243,8 +243,10 @@ pub fn live_value_of_node(node string, signal string) ?uds.LiveValue {
 	return if found.len == 1 { found[0] } else { none }
 }
 
-// clear_live forgets every want and value: a new run registers its own.
+// clear_live forgets every want and value, and every signal a tester controls: a new run registers
+// its own.
 pub fn clear_live() {
+	set_values.end_controls()
 	live_table.mu.lock()
 	live_table.want.clear()
 	live_table.vals.clear()
@@ -264,7 +266,8 @@ pub fn live_value(iface string, chan_name string, node string, signal string) ?u
 // due_frames sent of its message carried: a value set on the signal (setsignal.v), else its
 // generator's, else the one read from that frame's payload — every signal of the message, so one
 // let go of goes back to what the frame carries. A signal that frame did not carry (a multiplexed one off its page) keeps the
-// value the last frame carrying it published.
+// value the last frame carrying it published; so does one a tester controls (0x2F) and nothing
+// else drives, since what is published is the application's value and not the tester's.
 pub fn publish_live(iface string, chan_name string, e &Engine) {
 	live_table.mu.rlock()
 	empty := live_table.want.len == 0
@@ -284,7 +287,7 @@ pub fn publish_live(iface string, chan_name string, e &Engine) {
 				}
 			}
 			for v in m.last_set {
-				if v.signal !in names {
+				if !v.control && v.signal !in names {
 					names << v.signal
 				}
 			}
@@ -297,7 +300,8 @@ pub fn publish_live(iface string, chan_name string, e &Engine) {
 				live_table.mu.rlock()
 				wanted := k in live_table.want || any_key(ecu.name, name) in live_table.want
 				live_table.mu.runlock()
-				if !wanted {
+				if !wanted || (m.last_set.any(it.control && it.signal == name)
+					&& !driven_last(m, name)) {
 					continue
 				}
 				v := last_sent_live(m, name)
@@ -321,13 +325,18 @@ fn carried_last(msg candb.Message, carried []bool, name string) bool {
 	return true
 }
 
+// driven_last is whether a value set on `name` or a generator gave it its value in the last frame
+// sent of `m`.
+fn driven_last(m SimMessage, name string) bool {
+	return m.last_set.any(!it.control && it.signal == name) || m.signals.any(it.name == name)
+}
+
 // last_sent_live is the live value of `name` in the last frame sent of `m`: the value set on it,
 // else its generator's, else the bits that frame's payload holds for it (a start value, or what
 // an injected out_of_range put there), taken as they are so a wide integer keeps every bit.
 fn last_sent_live(m SimMessage, name string) uds.LiveValue {
 	sig := m.msg.signal_named(name) or { return live_rounded(last_sent_value(m, name, none)) }
-	driven := m.last_set.any(it.signal == name) || m.signals.any(it.name == name)
-	if !driven && sig.is_scalar() && sig.fits(m.last_data.len) {
+	if !driven_last(m, name) && sig.is_scalar() && sig.fits(m.last_data.len) {
 		return live_raw(sig, sig.raw_value(m.last_data))
 	}
 	return live_encoded(sig, last_sent_value(m, name, sig))
@@ -337,7 +346,7 @@ fn last_sent_live(m SimMessage, name string) uds.LiveValue {
 // it, else its generator's, else what raw 0 decodes to in `sig`.
 fn last_sent_value(m SimMessage, name string, sig ?candb.Signal) f64 {
 	for v in m.last_set {
-		if v.signal == name {
+		if v.signal == name && !v.control {
 			return v.value
 		}
 	}
@@ -389,8 +398,9 @@ fn live_rounded(phys f64) uds.LiveValue {
 	}
 }
 
-// wire_live_node points a described server's live DIDs at node `node` on whichever wire the
-// project simulates it — a DoIP entity, whose node sends its frames on a CAN channel.
+// wire_live_node points a described server's live DIDs, and the signals it lets a tester control,
+// at node `node` on whichever wire the project simulates it — a DoIP entity, whose node sends its
+// frames on a CAN channel.
 pub fn wire_live_node(mut srv uds.Server, node string) {
 	mut any := false
 	for d in srv.spec.dids {
@@ -404,6 +414,11 @@ pub fn wire_live_node(mut srv uds.Server, node string) {
 	if any {
 		srv.signal_value = fn [node] (signal string) ?uds.LiveValue {
 			return live_value_of_node(node, signal)
+		}
+	}
+	if srv.spec.controls.len > 0 {
+		srv.control_signal = fn [node] (signal string, held bool, value i64) {
+			set_values.control(any_key(node, signal), held, f64(value))
 		}
 	}
 }
@@ -424,8 +439,8 @@ pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
 	return out
 }
 
-// wire_live points a described server's live DIDs at the simulation of node `node` of channel
-// `chan_name` on `iface`.
+// wire_live points a described server's live DIDs, and the signals it lets a tester control, at the
+// simulation of node `node` of channel `chan_name` on `iface`.
 pub fn wire_live(mut srv uds.Server, iface string, chan_name string, node string) {
 	mut any := false
 	for d in srv.spec.dids {
@@ -437,6 +452,11 @@ pub fn wire_live(mut srv uds.Server, iface string, chan_name string, node string
 	if any {
 		srv.signal_value = fn [iface, chan_name, node] (signal string) ?uds.LiveValue {
 			return live_value(iface, chan_name, node, signal)
+		}
+	}
+	if srv.spec.controls.len > 0 {
+		srv.control_signal = fn [iface, chan_name, node] (signal string, held bool, value i64) {
+			set_values.control(live_key(iface, chan_name, node, signal), held, f64(value))
 		}
 	}
 }

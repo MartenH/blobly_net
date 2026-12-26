@@ -60,7 +60,7 @@ pub fn sender_message_of(s project.Sender, dbs []candb.Database) ?candb.Message 
 pub fn sender_values(mut out []SetValue, s project.Sender, n int, el f64) {
 	out.clear()
 	for ss in s.signals {
-		out << SetValue{ss.name, sender_value(ss, n, el)}
+		out << SetValue{ signal: ss.name, value: sender_value(ss, n, el) }
 	}
 }
 
