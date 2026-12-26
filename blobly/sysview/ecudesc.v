@@ -9,7 +9,7 @@ import crypto.ed25519 as ed
 // identifier with a size and a layout where the file determines one, each `[[param]]` is a coded
 // value with its fields. blobly_emb's ecucheck validates the file; this reads what it finds and
 // says (`errs`) what it could not use, so a tester never refuses a node for one odd entry.
-// Its `[[routine]]` tables (RoutineControl, 0x31) are not read yet, and said in `errs`.
+// Its `[[routine]]` tables and a DID's `control` are routinetables.v's.
 
 // Field is one typed field of a signal or a parameter: `u8`/`u16`/`u32`, `i8`/`i16`/`i32`, `bool`.
 pub struct Field {
@@ -64,6 +64,9 @@ pub struct DidDesc {
 pub mut:
 	// its node unlocks by 0x29 Authentication (`[uds] access`): a gated write plans an authenticate
 	authenticates bool
+	// a live DID's `control`, by which 0x2F takes its signal over (routinetables.v); its range and
+	// default come from the DBC once the system's buses are read
+	control ControlDesc
 pub:
 	id   u16
 	kind DidKind
@@ -198,9 +201,10 @@ pub mut:
 	faults []FaultDesc
 	dids   []DidDesc
 	params []ParamDesc
-	// its routine controls (routines.v): an imported description's (ODX); an ecu.toml's
-	// [[routine]] is not read yet (said in errs)
+	// its routine controls by name (routines.v): an imported description's (ODX), or those of an
+	// ecu.toml's `[[routine]]` tables, which routine_tables holds as the node serves them
 	routines []RoutineDesc
+	routine_tables []RoutineTable
 	// the node's own ISO-TP ids ([isotp] rx_id / tx_id): its request and response
 	isotp_req u32
 	isotp_rsp u32
@@ -248,13 +252,14 @@ pub mut:
 }
 
 // security_levels is every 0x27 level the description's gates name — the DIDs' read and write
-// gates, the routines' and the `[uds] services` rows — each once, lowest first.
+// gates and their controls', the routines' and the `[uds] services` rows — each once, lowest first.
 pub fn (d &EcuDesc) security_levels() []int {
 	mut out := []int{}
 	mut all := d.service_levels.clone()
 	for x in d.dids {
 		all << x.read_gate.level
 		all << x.write_gate.level
+		all << x.control.gate.level
 	}
 	for r in d.routines {
 		all << r.gate.level
@@ -636,11 +641,7 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 			ranges:   field_ranges(pm, 'range')
 		}
 	}
-	// its routines are not read yet: said, so an empty listing is not taken for none declared
-	routines := tarr(doc, 'routine')
-	if routines.len > 0 {
-		d.errs << '${routines.len} [[routine]] not read (not yet: a tester runs them by identifier with routine)'
-	}
+	d.read_routines(doc)
 	for f in tarr(doc, 'fault') {
 		fm := f.as_map()
 		name := tstr(fm, 'name')
@@ -799,6 +800,14 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 				}
 			}
 		}
+		mut control := ControlDesc{}
+		if cv := xm['control'] {
+			taken := d.dids.filter(it.control.params != 0).map(it.name)
+			control = d.control_desc(cv, kind, name, fields, taken) or {
+				d.errs << 'did 0x${id:04X}: control: ${err}; not read'
+				ControlDesc{}
+			}
+		}
 		if name == '' {
 			name = uds.standard_did_name(u16(id))
 		}
@@ -816,6 +825,7 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 			write_gate: write_gate
 			ranges:     ranges
 			crash:      crash
+			control:    control
 		}
 	}
 	d.check_access()

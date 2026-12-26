@@ -3,12 +3,13 @@ module sysview
 import blobly.uds
 
 // routines.v — a node's RoutineControl (0x31) services by name (an imported description's: ODX,
-// odxnodes.v): each is one routine control — the routine's identifier, start, stop or request
-// results, the gate its service asks for — with the record its request carries and the record its
-// positive answer returns, each laid out for the DID codec (didcodec.v). A tester runs one by name
-// with its option's parts as texts and reads the answer's parts back, the run refused before
-// anything is sent as a gated write is (WriteGated). The Lua `uds.node`'s run_routine and the C
-// ABI's bb_routine_* / bb_uds_routine_described answer by these.
+// odxnodes.v; or an ecu.toml's `[[routine]]` tables': routinetables.v): each is one routine
+// control — the routine's identifier, start, stop or request results, the gate its service asks
+// for — with the record its request carries and the record its positive answer returns, each laid
+// out for the DID codec (didcodec.v). A tester runs one by name with its option's parts as texts
+// and reads the answer's parts back, the run refused before anything is sent as a gated write is
+// (WriteGated). The Lua `uds.node`'s run_routine and the C ABI's bb_routine_* /
+// bb_uds_routine_described answer by these.
 
 // RoutineDesc is one routine control a node describes.
 pub struct RoutineDesc {

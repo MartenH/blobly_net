@@ -26,6 +26,9 @@ pub mut:
 	// any is declared of (io_memory.v); empty = the service is not supported
 	routines    map[u32][]u8
 	routine_ids map[u16]bool
+	// what a described server knows of the routines and controls its description declares, by their
+	// place in it (described_app.v)
+	routine_state []RoutineState
 	// the IO DIDs a tester holds (a 0x2F other than returnControlToECU, not yet returned): a
 	// live one reads the held value rather than its signal
 	io_held map[u16]bool
@@ -49,6 +52,9 @@ pub mut:
 	// a live DID's signal value, for a described server whose owner simulates the signal; nil or
 	// none = the DID keeps its zeros
 	signal_value fn (name string) ?LiveValue = unsafe { nil }
+	// where the signals testers take over by 0x2F stand (described_app.v): the owner's that sends
+	// them, else the server's own
+	taken SignalControls = &OwnControls{}
 	// the described server's clock in ms (S3, the 0x27 lockout); nil = time.ticks()
 	clock          fn () i64 = unsafe { nil }
 	last_rx_ms     i64
@@ -116,7 +122,8 @@ pub fn default_server() Server {
 // with suppress-positive-response set (bit 7) is served on its sub-function without the bit, and
 // its positive response is withheld; a refusal is still answered (ISO 14229-1). 0x29 judges the bit
 // itself (d_auth), as blobly_emb's server does: 05 always answers (the challenge is the answer) and
-// so does 06 (the board's responsePending lifts the suppression); 00 honours it.
+// so does 06 (the board's responsePending lifts the suppression); 00 honours it. So does a
+// described server's 0x31 (d_routine), a routine's start and stop answered for the same reason.
 pub fn (mut s Server) handle(req []u8) []u8 {
 	if req.len == 0 {
 		return []
@@ -125,8 +132,8 @@ pub fn (mut s Server) handle(req []u8) []u8 {
 		s.take_snapshots()
 	}
 	_, subfn := echo_of(req) // the client's list: one answer to which services carry a sub-function
-	if subfn && req[0] != sid_read_dtc_information && req[0] != sid_authentication && req.len > 1
-		&& req[1] & 0x80 != 0 {
+	if subfn && req[0] != sid_read_dtc_information && req[0] != sid_authentication
+		&& !(s.described && req[0] == sid_routine_control) && req.len > 1 && req[1] & 0x80 != 0 {
 		mut plain := req.clone()
 		plain[1] &= 0x7F
 		resp := s.answer(plain)
@@ -291,7 +298,10 @@ pub fn (mut s Server) serve(mut ch isotp.Channel, stop chan bool) {
 			}
 			return
 		}
-		req := ch.recv(50) or { continue }
+		req := ch.recv(50) or {
+			s.idle()
+			continue
+		}
 		resp := s.handle(req)
 		if resp.len > 0 {
 			ch.send(resp) or {}

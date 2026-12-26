@@ -75,14 +75,16 @@ pub type DiagHandler = fn (req []u8) []u8
 // Host is what an entity serves behind, called on its serving thread: each diagnostic request,
 // physically or functionally addressed (sim.DoipHost hands a functional one to
 // uds.Server.handle_functional, which ignores what is physical only), answered with the UDS
-// response (empty = no reply); and the end of each tester connection, however it ends — what the
-// entity's server keeps for one connection (a seed or 0x29 challenge, an unlock, the session it
-// opened) ends with it, as blobly_emb's comm/diag remote_dropped ends it. `entity` is the entity
-// calling, so a host bound to several in turn can tell them apart.
+// response (empty = no reply); that a connection is idle, several times a second while no whole
+// message comes, so a server's own clock (S3) runs then too; and the end of each tester connection,
+// however it ends — what the entity's server keeps for one connection (a seed or 0x29 challenge, an
+// unlock, the session it opened) ends with it, as blobly_emb's comm/diag remote_dropped ends it.
+// `entity` is the entity calling, so a host bound to several in turn can tell them apart.
 pub interface Host {
 mut:
 	handle(req []u8) []u8
 	handle_functional(req []u8) []u8
+	connection_idle(entity &DoipServer)
 	connection_ended(entity &DoipServer)
 }
 
@@ -99,6 +101,8 @@ fn (mut h Handled) handle(req []u8) []u8 {
 fn (mut h Handled) handle_functional(req []u8) []u8 {
 	return h.handler(req)
 }
+
+fn (mut h Handled) connection_idle(_ &DoipServer) {}
 
 fn (mut h Handled) connection_ended(_ &DoipServer) {}
 
@@ -128,6 +132,7 @@ mut:
 	bound_port int
 	active     &net.TcpConn = unsafe { nil } // the in-progress accepted connection (nil between)
 	stopping   bool // set by close(): stop accepting/serving and tear down the active conn
+	told       i64  // when the host last heard that the connection asks nothing (next_bytes)
 	// ONE CLOSER of `active`: close() tears it down from another thread (Stop) and the serve
 	// loop closes it when the peer is done, and whichever is second must find nothing. Closed
 	// twice, the second close lands on an fd NUMBER the kernel may already have given the next
@@ -278,6 +283,51 @@ fn (mut s DoipServer) release_active() {
 	s.active_mu.unlock()
 }
 
+// idle_slice_ms is how often a host hears that its connection is idle.
+const idle_slice_ms = 100
+
+// next_message is the connection's next message, the host told while it has not come whole; ended
+// by `wait_ms` with nothing read, or by a stop.
+fn (mut s DoipServer) next_message(mut conn net.TcpConn, wait_ms int) !Message {
+	payload_type, payload_len := parse_header(s.next_bytes(mut conn, header_len, wait_ms)!)!
+	if payload_len > max_payload_len {
+		return error('DoIP payload too large: ${payload_len} > ${max_payload_len}')
+	}
+	return Message{
+		payload_type: payload_type
+		payload:      s.next_bytes(mut conn, int(payload_len), wait_ms)!
+	}
+}
+
+// next_bytes reads `n` bytes of the connection, however they arrive, telling the host every
+// idle_slice_ms of the connection's reading: neither a message its tester has only begun nor a
+// stream of whole ones that ask the host nothing (alive checks) holds S3 back.
+fn (mut s DoipServer) next_bytes(mut conn net.TcpConn, n int, wait_ms int) ![]u8 {
+	mut out := []u8{len: n}
+	mut got := 0
+	mut heard := time.ticks()
+	for got < n {
+		ready := transport.readable_within(conn.sock.handle, idle_slice_ms)
+		now := time.ticks()
+		if s.stopping || (!ready && now - heard >= wait_ms) {
+			return error('timeout')
+		}
+		if !ready || now - s.told >= idle_slice_ms {
+			s.host.connection_idle(s)
+			s.told = now
+		}
+		if ready {
+			r := conn.read_ptr(unsafe { &out[got] }, n - got)!
+			if r <= 0 {
+				return error('DoIP: connection closed')
+			}
+			got += r
+			heard = now
+		}
+	}
+	return out
+}
+
 // serve_connection handles one client: routing activation, then diagnostic
 // messages (ack + the host's reply) until the peer closes the connection. Per
 // ISO 13400, diagnostics are only dispatched after a successful routing
@@ -285,11 +335,12 @@ fn (mut s DoipServer) release_active() {
 fn (mut s DoipServer) serve_connection(mut conn net.TcpConn) {
 	mut activated := false
 	mut tester_source := u16(0) // the source address activated on this connection
+	s.told = time.ticks()
 	for {
 		if s.stopping {
 			return // Stop requested — drop the connection without serving further
 		}
-		msg := read_message(mut conn, 60000) or { return } // peer closed / timeout / closed by Stop
+		msg := s.next_message(mut conn, 60000) or { return } // peer closed / timeout / closed by Stop
 		match msg.payload_type {
 			pt_routing_activation_request {
 				ra := parse_routing_activation_request(msg.payload) or { continue }
@@ -516,7 +567,7 @@ pub fn (mut s DoipServer) close() {
 	}
 }
 
-// read_message reads one full DoIP message from a TCP stream (shared by client).
+// read_message reads one full DoIP message from a TCP stream, as a test's peer does.
 // The payload buffer comes straight from read_exact (already a fresh allocation),
 // so we build the Message directly rather than reassembling the wire bytes and
 // re-parsing them.

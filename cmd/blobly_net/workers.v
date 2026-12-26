@@ -377,6 +377,7 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 		}
 	}
 	for a.running {
+		s.idle() // S3 runs while the node is switched off or its bus will not open, too
 		a.mu.lock()
 		on := a.sim_enabled[key] or { true }
 		a.mu.unlock()
@@ -520,7 +521,10 @@ fn diag_server_loop(app &App, iface string, chan_name string, server uds.Server,
 	consumer_attached(a, iface, gen)
 	mut srv := server
 	for a.running {
-		req := ch.recv(50) or { continue }
+		req := ch.recv(50) or {
+			srv.idle()
+			continue
+		}
 		resp := srv.handle(req)
 		if resp.len > 0 {
 			ch.send(resp) or {}

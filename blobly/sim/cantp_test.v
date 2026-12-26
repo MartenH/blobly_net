@@ -376,10 +376,10 @@ fn test_a_change_waits_for_the_transfer_before_it() {
 		ecus: [ecu_from_dbc(db, 'A')]
 	}
 	e.due_frames(0)
-	e.ecus[0].messages[0].set = [SetValue{'S', 1.0}]
+	e.ecus[0].messages[0].set = [SetValue{ signal: 'S', value: 1.0 }]
 	assert on_id(e.due_frames(10), 0x300) == ['100c010000000000']
 	// changed again while the first still awaits its Flow Control: nothing yet
-	e.ecus[0].messages[0].set = [SetValue{'S', 2.0}]
+	e.ecus[0].messages[0].set = [SetValue{ signal: 'S', value: 2.0 }]
 	assert on_id(e.due_frames(30), 0x300).len == 0
 	// and the loop sleeps until the transfer's own deadline, not on the change it owes
 	assert e.next_due_ms() or { -1.0 } == 1010.0

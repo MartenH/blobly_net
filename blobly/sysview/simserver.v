@@ -63,8 +63,9 @@ fn be_bytes(v i64, w int) []u8 {
 // description may leave out): a table row for any other is refused, and said.
 const performed_sids = [u8(0x10), 0x11, 0x14, 0x19, 0x22, 0x27, 0x29, 0x2E, 0x3E, 0x85]
 
-// declared_sids are served only for what the project declares (IO DIDs, memory ranges,
-// routines), under the table's gates.
+// declared_sids are served only for what is declared, under the table's gates: the routines and the
+// controlled signals of the description, and the IO DIDs, memory ranges and routine controls of the
+// project.
 const declared_sids = [u8(0x23), 0x2F, 0x31, 0x3D]
 
 // boot_sw_version_did is the DID a [boot] node answers with its running image's sw_version
@@ -166,6 +167,29 @@ pub fn (d &EcuDesc) server_spec(remote bool) (uds.ServerSpec, []string) {
 			status_index: status_index
 		}
 	}
+	mut controls := []uds.ControlSpec{}
+	for x in d.dids {
+		c := x.control
+		if c.params == 0 || controls.any(it.did == x.id)
+			|| !dids.any(it.id == x.id && it.signal == x.name && it.fields.len == 1) {
+			continue
+		}
+		controls << uds.ControlSpec{
+			did:    x.id
+			signal: x.name
+			params: c.params
+			gate:   gate_spec(c.gate)
+			lo:     c.min
+			hi:     c.max
+			dflt:   c.dflt
+		}
+		if !c.resolved {
+			notes << "DID 0x${x.id:04X}: no message of the node's databases sends ${x.name}; 0x2F takes its type's range, its default ${c.dflt}"
+		}
+	}
+	if d.routine_tables.len > 0 {
+		notes << "0x31 runs no application code: a synchronous routine is done when its start is answered, an asynchronous one runs until it is stopped, and their records are zeros (a project's `uds: routines:` states an answer)"
+	}
 	if d.boot && !dids.any(it.id == boot_sw_version_did) {
 		dids << uds.DidSpec{
 			id:   boot_sw_version_did
@@ -182,7 +206,9 @@ pub fn (d &EcuDesc) server_spec(remote bool) (uds.ServerSpec, []string) {
 		if bad.len > 0 {
 			notes << '[uds] services 0x${r.sid:02X}: session ${bad.join(', ')} is no session; not allowed there'
 		}
-		if r.sid in declared_sids {
+		if (r.sid == 0x31 && d.routine_tables.len > 0) || (r.sid == 0x2F && controls.len > 0) {
+			// served as the description declares them
+		} else if r.sid in declared_sids {
 			notes << '[uds] services 0x${r.sid:02X} is simulated only for the io:/memory:/routines: a project node\'s uds: block declares; otherwise refused (serviceNotSupported)'
 		} else if r.sid !in performed_sids {
 			notes << '[uds] services 0x${r.sid:02X} is not simulated; it is refused (serviceNotSupported)'
@@ -227,6 +253,17 @@ pub fn (d &EcuDesc) server_spec(remote bool) (uds.ServerSpec, []string) {
 		dids:              dids
 		table:             d.services_table
 		services:          services
+		routines:          d.routine_tables.map(uds.RoutineSpec{
+			id:          it.id
+			gate:        gate_spec(it.gate)
+			async:       it.async
+			stop:        it.stop
+			results:     it.results
+			start_in:    it.start_in
+			start_out:   it.start_out
+			results_out: it.results_out
+		})
+		controls:          controls
 		handoff:           d.boot
 		handoff_row:       handoff_row
 		handoff_sessions:  handoff_sessions

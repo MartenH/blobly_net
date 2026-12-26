@@ -10,23 +10,108 @@ import blobly.candb
 import math
 import sync
 
-// SetValue is one signal of a message held at a physical value.
+// SetValue is one signal of a message held at a physical value; `control`: by a tester's 0x2F
+// (wire_live), which goes over a value a script sets and leaves what the ECU's application says of
+// the signal — a described server's live DID, once it is given back — as it is.
 pub struct SetValue {
 pub:
-	signal string
-	value  f64
+	signal  string
+	value   f64
+	control bool
 }
 
 // set_values is THE table of values set on simulated messages for the process.
 __global set_values = &ValueTable{}
 
 // ValueTable is the values set on simulated messages, by fault_key, each message's in the order
-// they were first set. Behind a mutex: a script writes it while a simulation loop reads it.
+// they were first set, and the signals testers control. Behind a mutex: a script and a diagnostic
+// server write it while a simulation loop reads it.
 pub struct ValueTable {
 mut:
-	mu     sync.Mutex
-	values map[string][]SetValue
-	gen    u64 // moved by every change: a value set or let go
+	mu       sync.Mutex
+	values   map[string][]SetValue
+	controls []Control
+	gen      u64 // moved by every change
+}
+
+// Control is a signal of an ECU a tester controls: the value it is held at, and the server it was
+// last taken through. The ECU has one signal of a name, whichever of its servers — on two rows, or
+// on CAN and DoIP — a tester asks and on however many rows it is simulated, so the frames of every
+// simulated node that is the ECU carry it: `nodes`, by sim_node_key, since a name does not say
+// which ECU a node is (simulations_of).
+struct Control {
+	ecu    string
+	signal string
+	nodes  []string
+	value  i64
+	by     voidptr
+}
+
+// index_of is the control of an ECU's signal, -1 for none; the table's lock held.
+fn (t &ValueTable) index_of(ecu string, signal string) int {
+	for i, c in t.controls {
+		if c.ecu == ecu && c.signal == signal {
+			return i
+		}
+	}
+	return -1
+}
+
+fn (mut t ValueTable) held(ecu string, signal string) ?i64 {
+	t.mu.lock()
+	defer {
+		t.mu.unlock()
+	}
+	i := t.index_of(ecu, signal)
+	return if i >= 0 { t.controls[i].value } else { none }
+}
+
+fn (mut t ValueTable) hold(c Control) {
+	t.mu.lock()
+	i := t.index_of(c.ecu, c.signal)
+	if i >= 0 {
+		t.controls[i] = c
+	} else {
+		t.controls << c
+	}
+	t.gen++
+	t.mu.unlock()
+}
+
+// give_back lets go of an ECU's signal; `by`: only where that server took it last, nil for
+// whichever did.
+fn (mut t ValueTable) give_back(ecu string, signal string, by voidptr) {
+	t.mu.lock()
+	i := t.index_of(ecu, signal)
+	if i >= 0 && (by == unsafe { nil } || t.controls[i].by == by) {
+		t.controls.delete(i)
+		t.gen++
+	}
+	t.mu.unlock()
+}
+
+// end_controls lets go of every signal a tester controls.
+fn (mut t ValueTable) end_controls() {
+	t.mu.lock()
+	t.controls.clear()
+	t.gen++
+	t.mu.unlock()
+}
+
+// with_controls is the set values of a message of the simulated node `node` (sim_node_key)
+// followed by the controls of its signals, which so win; the table's lock held.
+fn (t &ValueTable) with_controls(vs []SetValue, node string, msg candb.Message) []SetValue {
+	mut out := vs.clone()
+	for c in t.controls {
+		if node in c.nodes && msg.signals.any(it.name == c.signal) {
+			out << SetValue{
+				signal:  c.signal
+				value:   f64(c.value)
+				control: true
+			}
+		}
+	}
+	return out
 }
 
 // put holds `signal` of the message under `key` at `value`, replacing a value set before. Into a
@@ -39,9 +124,9 @@ fn (mut t ValueTable) put(key string, signal string, value f64) {
 		i++
 	}
 	if i < vs.len {
-		vs[i] = SetValue{signal, value}
+		vs[i] = SetValue{ signal: signal, value: value }
 	} else {
-		vs << SetValue{signal, value}
+		vs << SetValue{ signal: signal, value: value }
 	}
 	t.values[key] = vs
 	t.gen++
@@ -75,8 +160,8 @@ fn (mut t ValueTable) clear() {
 	t.mu.unlock()
 }
 
-// apply_to stamps the table onto an engine: each message's set values, none where nothing is set;
-// only where it changed since the engine's last stamp, or everything is `fresh`.
+// apply_to stamps the table onto an engine: each message's set and controlled values, none where
+// nothing is set; only where it changed since the engine's last stamp, or everything is `fresh`.
 fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	t.mu.lock()
 	if !fresh && t.gen == e.value_gen {
@@ -85,9 +170,14 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	}
 	e.value_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {
+		node := if t.controls.len > 0 { sim_node_key(iface, e.row, e.ecus[i].name) } else { '' }
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := fault_key(iface, e.ecus[i].name, e.ecus[i].messages[j].msg.name)
-			e.ecus[i].messages[j].set = t.values[k] or { []SetValue{} }
+			mut vs := t.values[k] or { []SetValue{} }
+			if t.controls.len > 0 {
+				vs = t.with_controls(vs, node, e.ecus[i].messages[j].msg)
+			}
+			e.ecus[i].messages[j].set = vs
 		}
 	}
 	t.mu.unlock()
@@ -108,7 +198,8 @@ pub fn signal_values(iface string, node string, msg string) []SetValue {
 	return set_values.get(fault_key(iface, node, msg))
 }
 
-// clear_signal_values lets go of every value set, on every message.
+// clear_signal_values lets go of every value set, on every message; a signal a tester controls
+// stays the tester's.
 pub fn clear_signal_values() {
 	set_values.clear()
 }
@@ -224,12 +315,18 @@ fn phys_of(sig candb.Signal, raw f64) f64 {
 // message does not have, one its protection overwrites or its payload does not hold, and a value
 // the signal cannot carry.
 pub fn (t FaultTarget) set_signal(node string, msg string, signal string, value f64) ! {
+	t.takes(node, msg, signal, value)!
+	set_value(t.iface, node, msg, signal, value)
+}
+
+// takes refuses a `value` that would not reach the wire as it is, held on `signal` of `node`'s
+// `msg`: what set_signal and a tester's 0x2F (drop_unsendable_controls) both go by.
+fn (t FaultTarget) takes(node string, msg string, signal string, value f64) ! {
 	for sig in t.settable(node, msg, signal)! {
 		if why := encodable_refusal(sig, value) {
 			return error('${signal} on "${msg}": ${why}')
 		}
 	}
-	set_value(t.iface, node, msg, signal, value)
 }
 
 // clear_signal lets go of the value set on `signal` of `node`'s `msg` on this channel ('' every

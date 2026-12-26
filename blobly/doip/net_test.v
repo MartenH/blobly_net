@@ -787,11 +787,12 @@ fn test_entity_answers_a_functional_target() {
 }
 
 // TallyHost answers a physical request with 0x01 and a functional one with 0x02, and counts the
-// connections that ended for the entity it was told of.
+// connections that ended for the entity it was told of and the times one was quiet.
 @[heap]
 struct TallyHost {
 mut:
 	entity &DoipServer = unsafe { nil }
+	idle   int
 	ended  int
 	others int
 }
@@ -804,6 +805,12 @@ fn (mut h TallyHost) handle_functional(req []u8) []u8 {
 	return [u8(0x02)]
 }
 
+fn (mut h TallyHost) connection_idle(entity &DoipServer) {
+	if voidptr(entity) == voidptr(h.entity) {
+		h.idle++
+	}
+}
+
 fn (mut h TallyHost) connection_ended(entity &DoipServer) {
 	if voidptr(entity) == voidptr(h.entity) {
 		h.ended++
@@ -812,8 +819,8 @@ fn (mut h TallyHost) connection_ended(entity &DoipServer) {
 	}
 }
 
-// An entity serving behind a Host hands it each request by its addressing, and the end of the
-// connection with itself.
+// An entity serving behind a Host hands it each request by its addressing, and the quiet and the
+// end of the connection with itself.
 fn test_an_entity_serves_behind_its_host() {
 	mut host := &TallyHost{}
 	mut srv := new_hosted(ServerCfg{ logical_address: 0x1000 }, mut host)
@@ -835,6 +842,38 @@ fn test_an_entity_serves_behind_its_host() {
 	assert ch.recv(2000) or { []u8{} } == [u8(0x01)]
 	ch.send_to(0xE400, [u8(0x3E), 0x00]) or { assert false, 'send_to: ${err}' }
 	assert ch.recv(2000) or { []u8{} } == [u8(0x02)]
+	// a tester that asks nothing is told of, on a connection that stays open
+	for _ in 0 .. 400 {
+		if host.idle > 1 {
+			break
+		}
+		time.sleep(5 * time.millisecond)
+	}
+	assert host.idle > 1 && host.ended == 0
+	// one that has sent part of a message is too, whether it stalls there or sends on slowly
+	msg := diagnostic_message(0x0E80, 0x1000, [u8(0x22)])
+	for i, part in [msg[..3], msg[3..9], msg[9..]] {
+		before := host.idle
+		ch.conn.write(part) or { assert false, 'write: ${err}' }
+		for _ in 0 .. 400 {
+			if i == 2 || host.idle > before + 1 {
+				break
+			}
+			time.sleep(5 * time.millisecond)
+		}
+		assert i == 2 || host.idle > before + 1, 'after part ${i}'
+	}
+	assert ch.recv(2000) or { []u8{} } == [u8(0x01)]
+	// and one whose messages, whole and close together, ask the host nothing
+	before := host.idle
+	for _ in 0 .. 400 {
+		if host.idle > before + 1 {
+			break
+		}
+		ch.conn.write(alive_check_response(0x0E80)) or { assert false, 'write: ${err}' }
+		time.sleep(5 * time.millisecond)
+	}
+	assert host.idle > before + 1
 	ch.close()
 	for _ in 0 .. 200 {
 		if host.ended > 0 {

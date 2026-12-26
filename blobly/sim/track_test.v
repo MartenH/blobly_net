@@ -123,7 +123,7 @@ fn test_a_recorded_payload_is_protected_afresh_and_takes_a_value_set() {
 	// a generator of the node, and then a value a script holds, are written over the recorded payload
 	mut s := tracked_engine(two_events)
 	s.ecus[0].messages[0].signals = [SimSignal{'Kind', gen_const(7)}, SimSignal{'Arg', gen_const(8)}]
-	s.ecus[0].messages[0].set = [SetValue{'Arg', 9}]
+	s.ecus[0].messages[0].set = [SetValue{ signal: 'Arg', value: 9 }]
 	assert sent_of(mut s, 0x100, every(10, 400)) == ['100 0709', '400 0709']
 	// in one pass, the multiplexor first: a generator's signal on the page a set value selects
 	// is written, though the recorded payload selects another
@@ -138,7 +138,7 @@ fn test_a_recorded_payload_is_protected_afresh_and_takes_a_value_set() {
 	}
 	pe.attach_track(trk)
 	pe.ecus[0].messages[0].signals = [SimSignal{'A', gen_const(20)}]
-	pe.ecus[0].messages[0].set = [SetValue{'Page', 0}]
+	pe.ecus[0].messages[0].set = [SetValue{ signal: 'Page', value: 0 }]
 	assert sent_of(mut pe, 0x100, every(10, 100)) == ['100 0014']
 }
 

@@ -450,6 +450,21 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 		}
 	}
 	r.nm_wires = nm_wires(&desc_sys, proj.channels, os.dir(proj_path), mut db_files)
+	// every row before the first is brought up: a described server is held to the frames its node
+	// sends on any of them
+	for ci, ch in proj.channels {
+		if ch.enabled {
+			r.chans << Channel{
+				cfg:     ch
+				db:      row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), mut db_files)
+				sources: row_sources(ch, os.dir(proj_path), mut db_files)
+				nm:      r.nm_config(ch)
+				row:     ci
+				live:    proj.live_on_wire(ci)
+			}
+		}
+	}
+	can_rows := r.chans.filter(it.cfg.kind() == .can).map(it.fault_target())
 	for ci, ch in proj.channels {
 		if !ch.enabled {
 			continue
@@ -458,14 +473,6 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 		nodes := ch.all_nodes()
 		for w in project.frame_format_warnings(ch, [db]) {
 			o.err('warning: ${w}')
-		}
-		r.chans << Channel{
-			cfg:     ch
-			db:      db
-			sources: row_sources(ch, os.dir(proj_path), mut db_files)
-			nm:      r.nm_config(ch)
-			row:     ci
-			live:    proj.live_on_wire(ci)
 		}
 		// DoIP is a different carrier, not a CAN bus: no frames, no ISO-TP, and the entity is
 		// reached by logical address over TCP. Nothing outside blobly/doip ever started one,
@@ -508,7 +515,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				// the single VIN both identity surfaces use. An entity that came up differently
 				// depending on which side started it would make a bench result depend on how the
 				// tool was launched.
-				ent := sim.doip_entity_described(ch, nodes, &desc_sys, can_sims(proj)) or {
+				ent := sim.doip_entity_described(ch, nodes, &desc_sys, can_rows) or {
 					// REFUSE, not continue. Leaving the channel in place let scripts dial the
 					// endpoint anyway, and if another DoIP process holds it the suite passes
 					// against that one — the wrong-ECU failure the bind check below prevents,
@@ -599,7 +606,8 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 					o.err('${ch.name}: ${w}')
 				}
 				mut servers := sim.uds_nodes(peers)
-				for n in sim.describe_uds_nodes(&desc_sys, mut servers, peers, owners, ch.iface) {
+				for n in sim.describe_uds_nodes(&desc_sys, mut servers, peers, owners, ch.iface,
+					can_rows) {
 					o.err('${ch.name}: ${n}')
 				}
 				// Same hazard as the DoIP branch: falling back to the built-in server when
@@ -617,7 +625,8 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 					continue
 				}
 				if decision == .builtin {
-					dflt := sim.describe_default(&desc_sys, ch.name, ch.iface, 0x7E0, 0x7E8)
+					dflt := sim.describe_default(&desc_sys, ch.name, ch.iface, 0x7E0, 0x7E8,
+						can_rows)
 					for n in dflt.notes {
 						o.err(n)
 					}
@@ -903,7 +912,10 @@ fn (mut r Run) diag_server_loop(iface string, row string, server uds.Server, rea
 	}
 	mut srv := server
 	for r.ctl.running {
-		req := ch.recv(50) or { continue }
+		req := ch.recv(50) or {
+			srv.idle()
+			continue
+		}
 		resp := srv.handle(req)
 		if resp.len > 0 {
 			ch.send(resp) or {}
@@ -984,18 +996,6 @@ fn (mut r Run) build_node(db candb.Database, cfg project.NodeCfg) sim.SimEcu {
 		r.say('${cfg.name}: ${w}')
 	}
 	return sim.from_project(db, cfg)
-}
-
-// can_sims is every node the project simulates on an enabled CAN channel: the frames a described
-// DoIP entity's live DIDs read.
-fn can_sims(proj project.Project) []project.NodeCfg {
-	mut out := []project.NodeCfg{}
-	for c in proj.channels {
-		if c.enabled && c.kind() == .can {
-			out << c.all_nodes()
-		}
-	}
-	return out
 }
 
 // described_system is the system.toml sysview.find_system finds for the project, loaded; an empty

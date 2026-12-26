@@ -121,6 +121,7 @@ pub mut:
 	last_n   int = -1 // that frame's send index; -1 = none handed out (all dropped, or not due yet)
 	last_set  []SetValue // the values set when that frame was built
 	last_data []u8 // that frame's payload: which signals it carried (candb.Message.carried)
+	last_mono u64  // when it was sent on the host's monotonic clock: which of two frames is newer
 	ev       ChangeState // sending on a change (Message.on_change)
 	// sent by the row's track (candb.Message.by_track, track.v): the payload of the occurrence
 	// being sent
@@ -289,11 +290,12 @@ fn (m SimMessage) change_raws(t f64, rule candb.ChangeSends) ([]u64, []bool) {
 	return out, repeats
 }
 
-// set_value_of is the value `set` holds `signal` at, none where it holds none.
+// set_value_of is the value `set` holds `signal` at, its last entry's as payload_of encodes it;
+// none where it holds none.
 fn set_value_of(set []SetValue, signal string) ?f64 {
-	for v in set {
-		if v.signal == signal {
-			return v.value
+	for i := set.len - 1; i >= 0; i-- {
+		if set[i].signal == signal {
+			return set[i].value
 		}
 	}
 	return none
@@ -336,7 +338,7 @@ fn (m SimMessage) set_moves(before []SetValue, t f64, rule candb.ChangeSends) (b
 fn (m SimMessage) payload(t f64, set []SetValue) []u8 {
 	mut vals := []SetValue{cap: m.signals.len + set.len}
 	for s in m.signals {
-		vals << SetValue{s.name, s.gen.value(t, m.send_n)}
+		vals << SetValue{ signal: s.name, value: s.gen.value(t, m.send_n) }
 	}
 	vals << set
 	mut data := payload_of(m.msg, vals)
@@ -440,7 +442,7 @@ mut:
 
 // LastSent is a message's frame as step built it: whose, and when (s), its send index, the values
 // set and its payload — what its message's `last_t`/`last_n`/`last_set`/`last_data` become once
-// the frame is on the wire.
+// the frame is on the wire (SimMessage.sent).
 struct LastSent {
 	ecu  string
 	msg  string
@@ -685,14 +687,20 @@ fn (mut e Engine) record_sent(last LastSent) {
 		}
 		for mut m in ecu.messages {
 			if m.msg.name == last.msg && last.n > m.last_n {
-				m.last_t = last.t
-				m.last_n = last.n
-				m.last_set = last.set
-				m.last_data = last.data
+				m.sent(last)
 				return
 			}
 		}
 	}
+}
+
+// sent makes `last`, now on the wire, the message's last sent.
+fn (mut m SimMessage) sent(last LastSent) {
+	m.last_t = last.t
+	m.last_n = last.n
+	m.last_set = last.set
+	m.last_data = last.data
+	m.last_mono = time.sys_mono_now()
 }
 
 // waits is whether the answer a Request is owed stays owed for now: one that goes out as an
@@ -733,18 +741,18 @@ fn (mut m SimMessage) answer(now_ms f64, mut e Engine, ecu string, send fn (f tr
 // pacer, which makes it the last sent once whole).
 fn (mut m SimMessage) emit(now_ms f64, mut e Engine, ecu string, send fn (f transport.CanFrame) bool) {
 	mut f := m.build(now_ms / 1000.0)
-	if m.fault.apply_post(m.msg, m.e2e, mut f.data) && e.emit(f, m.msg, send, LastSent{
-		ecu:  ecu
-		msg:  m.msg.name
-		t:    now_ms / 1000.0
-		n:    m.send_n
-		set:  m.set
-		data: f.data
-	}) {
-		m.last_t = now_ms / 1000.0
-		m.last_n = m.send_n
-		m.last_set = m.set
-		m.last_data = f.data
+	if m.fault.apply_post(m.msg, m.e2e, mut f.data) {
+		last := LastSent{
+			ecu:  ecu
+			msg:  m.msg.name
+			t:    now_ms / 1000.0
+			n:    m.send_n
+			set:  m.set
+			data: f.data
+		}
+		if e.emit(f, m.msg, send, last) {
+			m.sent(last)
+		}
 	}
 	m.send_n++ // generators keep running: a drop is a lost frame, not a stopped ECU
 	// The PROTECTION counter is what freezes. A dropped frame still advances it, so
@@ -947,7 +955,8 @@ pub fn (mut h BusHold) let_go() {
 // body the GUI's and the headless runner's loops run each pass.
 pub fn serve_pass(mut e Engine, mut bus transport.Bus, send fn (f transport.CanFrame) bool, t0_ns u64, iface string, row int, chan_name string) {
 	// the tables stamped where they changed, so a fault a script injects mid-run takes effect on
-	// the next frame
+	// the next frame; a tester's controls are filed by the row
+	e.row = chan_name
 	apply_injected(iface, mut e)
 	transmit(mut e, send, since_ms(t0_ns), iface, row, chan_name)
 	if frame := bus.recv(e.recv_wait_ms(since_ms(t0_ns))) {

@@ -63,6 +63,14 @@ fn (mut h DoipHost) answer(req []u8, functional bool) []u8 {
 	return if functional { h.server.handle_functional(req) } else { h.server.handle(req) }
 }
 
+// connection_idle: the tester's connection is quiet, for the entity bound last (connection_ended) —
+// the server's clock runs on, and S3 ends a session left alone.
+pub fn (mut h DoipHost) connection_idle(entity &doip.DoipServer) {
+	if voidptr(entity) == voidptr(h.entity) {
+		h.server.idle()
+	}
+}
+
 // connection_ended: an entity's tester connection ended — what the server kept for it (a seed or
 // 0x29 challenge, an unlock, the session it opened) ends with it, as on the board (comm/diag
 // remote_dropped), for the entity bound LAST: a host bound to a new entity (the GUI's watcher

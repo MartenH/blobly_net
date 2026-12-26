@@ -1188,11 +1188,7 @@ fn (mut app App) start() {
 		}
 		if sc.nodes.len > 0 {
 			// the nodes that announce on the wire's NM cluster, published for the run above
-			mut wire_nm := ?nm.Config(none)
-			if c := app.nm_cfg[transport.destination_key_for(sc.pch.adapter, sc.iface)] {
-				wire_nm = c
-			}
-			anns, nm_notes := nm.announcements(wire_nm, sc.nodes)
+			anns, nm_notes := nm.announcements(app.nm_of(sc), sc.nodes)
 			for n in nm_notes {
 				app.notify('${sc.who}: ${n}')
 			}
@@ -1264,7 +1260,7 @@ fn (mut app App) start() {
 		}
 		mut diag_nodes := sim.uds_nodes(peers)
 		for n in sim.describe_uds_nodes(&desc_sys, mut diag_nodes, peers, owners.map(it.name),
-			sc.iface) {
+			sc.iface, app.can_rows()) {
 			app.notify(n)
 		}
 		decision := sim.diag_servers(diag_nodes, peers, app.proj.channels, sc.pch)
@@ -1277,7 +1273,8 @@ fn (mut app App) start() {
 			continue // `builtin_uds: false`: frames without diagnostics
 		}
 		if decision == .builtin {
-			dflt := sim.describe_default(&desc_sys, sc.pch.name, sc.iface, diag_tx_id, diag_rx_id)
+			dflt := sim.describe_default(&desc_sys, sc.pch.name, sc.iface, diag_tx_id, diag_rx_id,
+				app.can_rows())
 			for n in dflt.notes {
 				app.notify(n)
 			}
@@ -1379,7 +1376,7 @@ fn (mut app App) start_doip_hosts(desc_sys sysview.System) {
 			app.notify('${who}: DoIP tester only (no simulated entity)')
 			continue
 		}
-		ent := sim.doip_entity_described(c, nodes, &desc_sys, app.can_sims()) or {
+		ent := sim.doip_entity_described(c, nodes, &desc_sys, app.can_rows()) or {
 			app.notify('${who}: ${err}')
 			app.notify('${who}: DoIP entity NOT started')
 			continue
@@ -1400,16 +1397,28 @@ fn (mut app App) start_doip_hosts(desc_sys sysview.System) {
 	}
 }
 
-// can_sims is every node this run simulates on a CAN channel: the frames a described DoIP entity's
-// live DIDs read.
-fn (app &App) can_sims() []project.NodeCfg {
-	mut out := []project.NodeCfg{}
+// can_rows is every CAN row this run simulates on, whose frames a described server's live DIDs
+// read and its 0x2F controls.
+fn (app &App) can_rows() []sim.FaultTarget {
+	mut out := []sim.FaultTarget{}
 	for sc in app.sims {
 		if sc.pch.kind() == .can {
-			out << sc.nodes
+			out << sim.FaultTarget{
+				channel: sc.pch.name
+				iface:   sc.iface
+				db:      sc.db
+				nodes:   sc.nodes
+				nm:      app.nm_of(sc)
+				row:     sc.proj_idx
+			}
 		}
 	}
 	return out
+}
+
+// nm_of is the NM configuration of a simulated row's wire as this run published it.
+fn (app &App) nm_of(sc SimCfg) ?nm.Config {
+	return app.nm_cfg[transport.destination_key_for(sc.pch.adapter, sc.iface)] or { return none }
 }
 
 // described_system is the system.toml the simulated diagnostic servers are described by — the

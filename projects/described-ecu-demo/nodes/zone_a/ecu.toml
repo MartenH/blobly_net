@@ -1,7 +1,8 @@
 # zone_a's diagnostic description: a trimmed copy of blobly_emb's
 # examples/system_full/nodes/zone_a/ecu.toml (origin/main a8728c9) — its parameter, faults,
-# [uds], [boot], [isotp] and DIDs as written there; the partitions, function blocks and IO,
-# which a diagnostic server does not read, left out.
+# [uds], [boot], [isotp], DIDs and routines as written there; the partitions, function blocks and
+# IO, which a diagnostic server does not read, left out. One thing is the demo's own: the `control`
+# of DID 0xF1A0, which the real zone_a does not offer.
 
 [[param]]
 name    = "SteerLimit"
@@ -67,8 +68,9 @@ id    = 0xF189
 ascii = "system_full"
 
 [[did]]
-id     = 0xF1A0
-signal = "SteeringAngle"
+id      = 0xF1A0
+signal  = "SteeringAngle"
+control = { parameters = ["reset_to_default", "freeze_current_state", "short_term_adjustment"] }
 
 [[did]]
 id    = 0x0110
@@ -87,3 +89,19 @@ tx_saturations = true
 id    = 0x0102
 bytes = "00"
 write = { session = ["extended"], security = 1 }
+
+[[routine]]
+id         = 0x0201
+name       = "ActuatorSelfTest"
+start_in   = 1
+start_out  = 2
+timeout_ms = 10000
+
+[[routine]]
+id          = 0x0202
+name        = "SensorCalibration"
+mode        = "async"
+stop        = true
+results     = true
+results_out = 2
+security    = 1
