@@ -234,6 +234,18 @@ fields = { v = "u8" }
 producer = "ecu"
 bus = "main"
 
+[[signal]]
+name = "Beyond"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Wide"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
 [[node]]
 name = "ecu"
 ecu = "ecu.toml"
@@ -242,7 +254,7 @@ buses = ["main"]
 	all := 'control = { parameters = ["reset_to_default", "freeze_current_state", "short_term_adjustment"] }'
 	mut ecu := ''
 	for i, s in ['Speed', 'Angle', 'Lamp', 'Huge', 'Half', 'Coarse', 'Between', 'Paged', 'Page',
-		'Stamped', 'Apart'] {
+		'Stamped', 'Apart', 'Beyond', 'Wide'] {
 		ecu += '[[did]]\nid = ${0xF1A0 + i}\nsignal = "${s}"\n${all}\n'
 	}
 	os.write_file(os.join_path(dir, 'ecu.toml'), ecu) or { panic(err) }
@@ -267,6 +279,10 @@ BO_ 260 Again: 8 ecu
 BO_ 261 Last: 8 ecu
  SG_ Speed : 0|8@1+ (1,0) [100|200] "km/h" other
  SG_ Apart : 16|8@1+ (1,0) [20|30] "" other
+BO_ 262 Short: 2 ecu
+ SG_ Beyond : 8|16@1+ (1,0) [0|100] "" other
+BO_ 263 Blob: 16 ecu
+ SG_ Wide : 0|72@1+ (1,0) [0|100] "" other
 BO_ 257 Other: 8 other
  SG_ Lamp : 0|1@1+ (1,0) [1|1] "" ecu
 BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 100000;
@@ -294,7 +310,9 @@ BA_ "E2EProfile" BO_ 260 "sum8";
 		'factor 2.0 and offset 0.0 of Coarse do not carry every whole value',
 		'Between starts at 1.5, which is not a value of its u8 field in 0..100',
 		'Paged is multiplexed in the DBC', 'Page is a multiplexor in the DBC',
-		'Stamped is stamped by the E2E protection of Again', 'no u8 is in the DBC range [20.0|30.0] of Apart'] {
+		'Stamped is stamped by the E2E protection of Again', 'no u8 is in the DBC range [20.0|30.0] of Apart',
+		'Beyond lies past the 2-byte payload of Short',
+		'Wide is 72 bits wide: a value is encoded into 1 .. 64'] {
 		assert d.dids[3 + i].control.params == 0
 		assert 'did 0x${0xF1A3 + i:04X}: control: ${why}; not read' in d.errs, d.errs.str()
 	}

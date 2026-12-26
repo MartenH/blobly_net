@@ -336,12 +336,18 @@ fn phys_of(sig candb.Signal, raw f64) f64 {
 // message does not have, one its protection overwrites or its payload does not hold, and a value
 // the signal cannot carry.
 pub fn (t FaultTarget) set_signal(node string, msg string, signal string, value f64) ! {
+	t.takes(node, msg, signal, value)!
+	set_value(t.iface, node, msg, signal, value)
+}
+
+// takes refuses a `value` that would not reach the wire as it is, held on `signal` of `node`'s
+// `msg`: what set_signal and a tester's 0x2F (drop_unsendable_controls) both go by.
+fn (t FaultTarget) takes(node string, msg string, signal string, value f64) ! {
 	for sig in t.settable(node, msg, signal)! {
 		if why := encodable_refusal(sig, value) {
 			return error('${signal} on "${msg}": ${why}')
 		}
 	}
-	set_value(t.iface, node, msg, signal, value)
 }
 
 // clear_signal lets go of the value set on `signal` of `node`'s `msg` on this channel ('' every

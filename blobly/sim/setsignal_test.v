@@ -1,6 +1,7 @@
 module sim
 
 import blobly.candb
+import blobly.nm
 import blobly.project
 import blobly.transport
 import blobly.uds
@@ -672,20 +673,85 @@ fn test_controls_held_before_the_first_frame_are_one() {
 	assert ctl_speed(ctl_send(mut e, 10)) == 100
 }
 
-// what a protect: entry stamps is not a tester's to hold
-fn test_a_protected_signal_has_no_control() {
-	mut s := ctl_server()
-	node := project.NodeCfg{
-		name:    'ECU'
-		protect: [project.ProtectCfg{ message: 'Protected', counter: 'Speed' }]
+// A signal a tester may control under 0x2F is one whose frames carry what the tester holds, on every
+// row the node sends it on: a script's set value is refused by the same rule.
+fn test_a_signal_no_frame_carries_as_held_has_no_control() {
+	row := set_target()
+	kept, none_said := controls_left('ECU', 'Speed', [row])
+	assert kept == 1 && none_said == []
+	// a node that is not simulated, or sends no such signal there, says nothing of the frames
+	for who, signal in {
+		'Other': 'CRC'
+		'ECU':   'Elsewhere'
+	} {
+		n, said := controls_left(who, signal, [row])
+		assert n == 1 && said == []
 	}
-	assert drop_protected_controls(mut s, 'Other', [node]) == []string{}
-	assert s.spec.controls.len == 1
-	assert drop_protected_controls(mut s, 'ECU', [node]) == [
-		'DID 0xF1A0: Speed is stamped by a protect: entry, so 0x2F does not control it',
-	]
+	announcing := FaultTarget{
+		...row
+		nodes: [project.NodeCfg{
+			...row.nodes[0]
+			nm: project.NodeNm{
+				id:  0x123
+				nid: 0x11
+			}
+		}]
+		nm:    nm.Config{
+			lo:       0x100
+			hi:       0x13F
+			cycle_ms: 100
+		}
+	}
+	narrow := FaultTarget{
+		...row
+		db: candb.Database{
+			nodes:    ['ECU']
+			messages: [candb.Message{
+				...set_msg()
+				signals: [sig8('Speed', 8, 7)]
+			}]
+		}
+	}
+	for c in [
+		ControlCase{'CRC', row, 'stamped by its E2E protection'},
+		ControlCase{'Beyond', row, 'lies past the 1-byte payload of Plain'},
+		ControlCase{'Speed', announcing, 'announces NM on'},
+		ControlCase{'Speed', narrow, '250.0 is past what the 7-bit unsigned "Speed" holds'},
+	] {
+		n, said := controls_left('ECU', c.signal, [FaultTarget{}, c.row])
+		assert n == 0, c.signal
+		assert said.len == 1
+		assert said[0].starts_with('DID 0xF1A0: 0x2F does not control ${c.signal}: '), said[0]
+		assert said[0].contains(c.why), said[0]
+	}
+}
+
+struct ControlCase {
+	signal string
+	row    FaultTarget
+	why    string
+}
+
+// controls_left is how many controls ctl_server's server of `node` keeps when its control is of
+// `signal`, what is said of the others, and that 0x2F answers by it.
+fn controls_left(node string, signal string, rows []FaultTarget) (int, []string) {
+	of_speed := ctl_server()
+	mut s := uds.server_from(uds.ServerSpec{
+		...of_speed.spec
+		dids:     [uds.DidSpec{
+			...of_speed.spec.dids[0]
+			signal: signal
+		}]
+		controls: [uds.ControlSpec{
+			...of_speed.spec.controls[0]
+			signal: signal
+		}]
+	})
+	said := drop_unsendable_controls(mut s, node, rows)
 	s.handle([u8(0x10), 0x03])
-	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])[0] == 0x7F
+	answer := s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
+	assert (answer[0] == 0x6F) == (s.spec.controls.len == 1)
+	return s.spec.controls.len, said
 }
 
 // a new run holds nothing a tester of the last one did

@@ -115,9 +115,9 @@ pub fn describe(sys &sysview.System, t sysview.TargetAddr, name string, cfg ?pro
 // describe_uds_nodes gives every server a description covers its described content, the live
 // DIDs reading the simulation of the node on `iface`. `chans` is each peer's channel name (the
 // bus a tie between two nodes of one address is settled by), by the peer's index as UdsNode.src,
-// and `sims` every node the project simulates on CAN: an ECU may send a signal on another row.
+// and `rows` every CAN row the project simulates on: an ECU may send a signal on another row.
 // Returns what to tell the operator: which node each server answers as, and every note.
-pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []project.NodeCfg, chans []string, iface string, sims []project.NodeCfg) []string {
+pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []project.NodeCfg, chans []string, iface string, rows []FaultTarget) []string {
 	mut out := []string{}
 	for mut u in nodes {
 		cfg := if u.src >= 0 && u.src < peers.len { peers[u.src].uds } else { none }
@@ -132,8 +132,8 @@ pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []proj
 			u.described = d.node
 			wire_live(mut u.server, iface, chans[u.src] or { '' }, u.name)
 			out << '${u.name}: diagnostics as described for ${d.node} (${os.file_name(sys.path)})'
-			out << drop_protected_controls(mut u.server, u.name, sims).map('${u.name}: ${it}')
-			out << live_gaps(u.server, u.name, sims).map('${u.name}: ${it}')
+			out << drop_unsendable_controls(mut u.server, u.name, rows).map('${u.name}: ${it}')
+			out << live_gaps(u.server, u.name, rows).map('${u.name}: ${it}')
 		}
 		out << d.notes
 	}
@@ -142,16 +142,16 @@ pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []proj
 
 // describe_default is a channel's built-in server (on `rx`/`tx`): the node a description
 // addresses so, or uds.default_server().
-// Its live DIDs read the simulation of the node of the described node's name on the channel, `sims`
-// every node the project simulates on CAN.
-pub fn describe_default(sys &sysview.System, chan_name string, iface string, rx u32, tx u32, sims []project.NodeCfg) Described {
+// Its live DIDs read the simulation of the node of the described node's name on the channel, `rows`
+// every CAN row the project simulates on.
+pub fn describe_default(sys &sysview.System, chan_name string, iface string, rx u32, tx u32, rows []FaultTarget) Described {
 	mut d := describe(sys, sysview.TargetAddr{ req: rx, rsp: tx, bus: chan_name }, '', none,
 		false)
 	if d.ok {
 		mut srv := d.server
 		wire_live(mut srv, iface, chan_name, d.node)
 		mut notes := ['${chan_name}: the built-in server answers as described for ${d.node} (${os.file_name(sys.path)})']
-		notes << drop_protected_controls(mut srv, d.node, sims).map('${chan_name}: ${it}')
+		notes << drop_unsendable_controls(mut srv, d.node, rows).map('${chan_name}: ${it}')
 		notes << d.notes
 		return Described{
 			...d
@@ -530,38 +530,57 @@ pub fn (mut c NodeControls) give_back(signal string, own bool) {
 	set_values.give_back(c.of(signal), if own { voidptr(c) } else { unsafe { nil } })
 }
 
-// drop_protected_controls takes from `srv` each control of a signal that a `protect:` entry of node
-// `node` (`sims`: the nodes the project simulates on CAN) has as its counter or checksum, which is
-// stamped over whatever a tester holds; a note for each.
-fn drop_protected_controls(mut srv uds.Server, node string, sims []project.NodeCfg) []string {
-	mut stamped := []string{}
-	for n in sims {
-		if n.name == node {
-			for p in n.protect {
-				stamped << [p.counter, p.crc]
+// drop_unsendable_controls takes from `srv` each control of a signal that a frame of node `node`
+// would not carry as a tester holds it, by the rule a script's set value is refused by
+// (FaultTarget.takes) on every one of `rows` the node sends the signal on: 0x2F would answer that
+// it holds a value no frame shows. A note for each.
+fn drop_unsendable_controls(mut srv uds.Server, node string, rows []FaultTarget) []string {
+	mut kept := []uds.ControlSpec{}
+	mut out := []string{}
+	for c in srv.spec.controls {
+		if why := unsendable(c, node, rows) {
+			out << 'DID 0x${c.did:04X}: 0x2F does not control ${c.signal}: ${why}'
+		} else {
+			kept << c
+		}
+	}
+	if out.len > 0 {
+		srv.spec = uds.ServerSpec{
+			...srv.spec
+			controls: kept
+		}
+	}
+	return out
+}
+
+// unsendable is why a frame of `node` on one of `rows` does not carry every value of control `c`,
+// if one does not.
+fn unsendable(c uds.ControlSpec, node string, rows []FaultTarget) ?string {
+	for t in rows {
+		if !t.nodes.any(it.name == node) {
+			continue
+		}
+		for m in t.db.messages_from(node) {
+			if m.signals.any(it.name == c.signal) {
+				for end in [c.lo, c.hi] {
+					t.takes(node, m.name, c.signal, f64(end)) or { return err.msg() }
+				}
 			}
 		}
 	}
-	gone := srv.spec.controls.filter(it.signal in stamped)
-	if gone.len > 0 {
-		srv.spec = uds.ServerSpec{
-			...srv.spec
-			controls: srv.spec.controls.filter(it.signal !in stamped)
-		}
-	}
-	return gone.map('DID 0x${it.did:04X}: ${it.signal} is stamped by a protect: entry, so 0x2F does not control it')
+	return none
 }
 
 // live_gaps: a note for each live DID of `srv` whose signal no simulated node `node` generates
-// (`sims`: the nodes the project simulates on CAN) — it reads zeros (the default of a signal a
+// (`rows`: the CAN rows the project simulates on) — it reads zeros (the default of a signal a
 // tester may control), or the start value a simulated node of that name sends.
-pub fn live_gaps(srv uds.Server, node string, sims []project.NodeCfg) []string {
+pub fn live_gaps(srv uds.Server, node string, rows []FaultTarget) []string {
 	mut out := []string{}
 	for d in srv.spec.dids {
 		if d.source != .live {
 			continue
 		}
-		if !sims.any(it.name == node && it.signals.any(it.signal == d.signal)) {
+		if !rows.any(it.nodes.any(it.name == node && it.signals.any(it.signal == d.signal))) {
 			unsent := if srv.spec.controls.any(it.signal == d.signal) { 'its default' } else { 'zeros' }
 			out << 'DID 0x${d.id:04X} reads ${d.signal}, which no simulated ${node} generates; it reads ${unsent}, or the start value a simulated ${node} sends'
 		}

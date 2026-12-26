@@ -288,6 +288,12 @@ fn resolved_control(c ControlDesc, f Field, m candb.Message, sig candb.Signal) !
 	if m.e2e.any(sig.name in [it.counter, it.crc]) {
 		return error('${sig.name} is stamped by the E2E protection of ${m.name}')
 	}
+	if !m.holds(sig, m.payload_len()) {
+		return error('${sig.name} lies past the ${m.payload_len()}-byte payload of ${m.name}')
+	}
+	if !sig.is_scalar() {
+		return error(sig.scalar_refusal())
+	}
 	if sig.is_multiplexor {
 		return error('${sig.name} is a multiplexor in the DBC')
 	}

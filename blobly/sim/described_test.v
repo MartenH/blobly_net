@@ -594,7 +594,7 @@ fn test_a_described_doip_entity_reads_its_node_simulated_on_can() {
 		}]
 	}]
 	clear_live()
-	e := doip_entity_described(ch, [], &sys, sims) or { panic(err) }
+	e := doip_entity_described(ch, [], &sys, [FaultTarget{ nodes: sims }]) or { panic(err) }
 	assert !e.notes.any(it.contains('reads zeros'))
 	mut s := e.server
 	assert h(mut s, [u8(0x22), 0x01, 0x30]) == [u8(0x62), 0x01, 0x30, 0, 0, 0, 0]

@@ -54,8 +54,8 @@ pub fn doip_entity(ch project.Channel, nodes []project.NodeCfg) !DoipEntity {
 // doip_entity_described is doip_entity whose server is the one `sys` describes for the node at
 // the channel's logical address (describe), when it describes one: its F190 is then the identity
 // as a configured node's is. Its live DIDs read the described node as the project simulates it on
-// CAN (`sims`, every node simulated there): a DoIP entity sends no frames of its own.
-pub fn doip_entity_described(ch project.Channel, nodes []project.NodeCfg, sys &sysview.System, sims []project.NodeCfg) !DoipEntity {
+// CAN (`rows`, every CAN row it simulates on): a DoIP entity sends no frames of its own.
+pub fn doip_entity_described(ch project.Channel, nodes []project.NodeCfg, sys &sysview.System, rows []FaultTarget) !DoipEntity {
 	mut declared := 0
 	for n in nodes {
 		if _ := n.uds {
@@ -76,8 +76,8 @@ pub fn doip_entity_described(ch project.Channel, nodes []project.NodeCfg, sys &s
 		srv = d.server
 		wire_live_node(mut srv, d.node)
 		notes.prepend('diagnostics as described for ${d.node} (${os.file_name(sys.path)})')
-		notes << drop_protected_controls(mut srv, d.node, sims)
-		notes << live_gaps(srv, d.node, sims)
+		notes << drop_unsendable_controls(mut srv, d.node, rows)
+		notes << live_gaps(srv, d.node, rows)
 	}
 	configured := built.len > 0 || d.ok
 
