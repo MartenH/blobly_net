@@ -11,18 +11,37 @@ const crash_fields = [
 	Field{'thread', 'u8'}, // its id in the node's trace manifest
 	Field{'count', 'u8'}, // crashes in a row, this one included
 	Field{'handler', 'u16'}, // its id in the manifest
-	Field{'exception', 'u8'}, // the exception that ended it
+	Field{'exception', 'u8'}, // the exception that ended it, or crash_refused
 	Field{'interrupt', 'u8'}, // the vector number of the interrupt it happened in, 0 = none
 	Field{'pc', 'u32'},
 	Field{'lr', 'u32'},
 	Field{'address', 'u32'}, // what the instruction tried to reach, 0 = not known
 	Field{'cfsr', 'u32'},
-	Field{'hfsr', 'u32'},
+	Field{'hfsr', 'u32'}, // with crash_refused, the access that was refused
 ]
 
 const crash_no_thread = 0 // in an interrupt, or before the kernel ran
 const crash_unnamed = 0xFF // a thread the manifest gives no id
 const crash_no_handler = 0xFFFF
+// no exception of a core's: the chip itself refused one of its bus masters an access (blobly_emb's
+// boards/common/crash.h, CRASH_REFUSED)
+const crash_refused = 13
+
+// refused_access is the access the chip refused: a write or a read, and where to.
+fn refused_access(v map[string]u32) string {
+	kind := if v['hfsr'] & (1 << 11) != 0 { 'write to' } else { 'read of' }
+	return '${kind} 0x${v['address']:08X}'
+}
+
+// refused_master is whose access it was, where no core took a fault for it.
+fn refused_master(v map[string]u32) string {
+	return match v['hfsr'] & 0xF {
+		0, 1 { 'core ${v['hfsr'] & 0xF}' }
+		2 { 'DMA or another bus master' }
+		3 { 'the security core' }
+		else { 'bus master ${v['hfsr'] & 0xF}' }
+	}
+}
 
 // crash_text is the value in words.
 fn crash_text(data []u8) string {
@@ -53,13 +72,23 @@ fn crash_text(data []u8) string {
 	what := match v['exception'] {
 		2 { 'NMI' }
 		3 { 'HardFault' }
+		crash_refused { 'the chip refused its ${refused_access(v)},' }
 		else { 'exception ${v['exception']}' }
 	}
 	mut s := 'core ${v['core']}, ${where}: ${what} at 0x${v['pc']:08X}, called from 0x${v['lr']:08X}'
-	if v['address'] != 0 {
-		s += ', reaching for 0x${v['address']:08X}'
+	if v['exception'] == crash_refused {
+		if v['cfsr'] == 0 { // no core took a fault, so there is no program to name
+			s = 'the chip refused a ${refused_access(v)} by ${refused_master(v)}'
+		} else {
+			s += ', CFSR 0x${v['cfsr']:08X}'
+		}
+		s += ', access 0x${v['hfsr']:08X}'
+	} else {
+		if v['address'] != 0 {
+			s += ', reaching for 0x${v['address']:08X}'
+		}
+		s += ', CFSR 0x${v['cfsr']:08X}, HFSR 0x${v['hfsr']:08X}'
 	}
-	s += ', CFSR 0x${v['cfsr']:08X}, HFSR 0x${v['hfsr']:08X}'
 	for c in 0 .. 8 {
 		if c != v['core'] && v['cores'] & (1 << c) != 0 {
 			s += ', core ${c} crashed too'

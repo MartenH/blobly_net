@@ -78,3 +78,19 @@ fn test_both_cores_are_named() {
 	rest := '08021234' + '08025679' + '00000000' + '00010000' + '40000000'
 	assert d.decode_did(0x0121, hex('00030702' + 'ffff0300' + rest)) == 'core 0, thread 7: HardFault at 0x08021234, called from 0x08025679, CFSR 0x00010000, HFSR 0x40000000, core 1 crashed too, 2 crashes in a row'
 }
+
+// The chip refused an access: whose, where to, and the program only where a core took a fault for it.
+fn test_a_refused_access_is_told_as_one() {
+	d := parse_ecu_desc(toml.parse_text(crash_toml) or { panic(err) }, crash_sigs)
+	// the bytes blobly_emb's ecu/crash_test.v holds its layout to
+	golden := '00010001' + 'ffff0d00' + '00000000' + '00000000' + '20400100' + '00000000' + '00000802'
+	assert d.decode_did(0x0121, hex(golden)) == 'the chip refused a write to 0x20400100 by DMA or another bus master, access 0x00000802'
+	for access, whose in {
+		'00000001': 'core 1'
+		'00000003': 'the security core'
+	} {
+		assert d.decode_did(0x0121, hex(golden[..48] + access)) == 'the chip refused a read of 0x20400100 by ${whose}, access 0x${access}'
+	}
+	own := '01020702' + '01040d00' + '08021234' + '08025679' + '20400100' + '00008200' + '00000801'
+	assert d.decode_did(0x0121, hex(own)) == 'core 1, thread 7, handler 260: the chip refused its write to 0x20400100, at 0x08021234, called from 0x08025679, CFSR 0x00008200, access 0x00000801, 2 crashes in a row'
+}
