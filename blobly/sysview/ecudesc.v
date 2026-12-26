@@ -49,7 +49,7 @@ pub enum DidKind {
 	param_status // one status byte per parameter
 	tx_saturations // the count of sent values held to their DBC range: a u32, big-endian
 	unknown      // none of the above: its size is not known here
-	fields       // values the ECU holds, laid out by an imported description (ODX) or a crash record
+	fields       // values the ECU holds, laid out by an imported description (ODX), a crash record or a CAN bus's error counts
 	text         // a text the ECU holds, of the size an imported description (ODX) gives
 	data         // bytes the ECU holds, of the size an imported description (ODX) gives, if any
 }
@@ -734,6 +734,12 @@ pub fn parse_ecu_desc(doc toml.Doc, signals map[string][]Field) EcuDesc {
 			name = 'sent values saturated'
 			fields = [Field{'count', 'u32'}]
 			size = 4
+		} else if bus := xm['can_errors'] {
+			// blobly_emb's comm/uds can_errors.v: what the driver of that CAN bus counted since start
+			kind = .fields
+			name = 'CAN errors on ${bus.string()}'
+			fields = [Field{'rx_overruns', 'u32'}, Field{'busoff_recoveries', 'u32'}]
+			size = 8
 		} else if key_is_true(xm, 'crash') {
 			kind = .fields
 			name = 'crash record'
