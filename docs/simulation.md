@@ -763,9 +763,9 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
 
 What it serves differently, each said when it starts: `0x28` is `serviceNotSupported` (nothing
 here gates the simulated traffic); the programming handoff `0x10 02` is `conditionsNotCorrect`
-once its gates pass (no bootloader is simulated); a `tx_saturations` DID reads 0, a `crash` DID reads
-zeros (no crash) and a `[boot]` node's `0xF195` reads 0; DTC statuses start at power-on rather than at the node's history. A
-gate naming a session that is not one (`"extended "`) is closed rather than open, and said. Two
+once its gates pass (no bootloader is simulated); a `tx_saturations` DID reads 0, a `crash` DID
+(no crash) and a `can_errors` DID (nothing lost) read zeros, and a `[boot]` node's `0xF195`
+reads 0; DTC statuses start at power-on rather than at the node's history. A gate naming a session that is not one (`"extended "`) is closed rather than open, and said. Two
 nodes addressed alike that the bus does not tell apart describe neither — no name decides it.
 `tests/diag_described.lua` runs against `projects/described-ecu-demo/`, a trimmed copy of system_full's
 zone_a; the same requests against the board on the bench gave the same answers but for those.
