@@ -132,6 +132,7 @@ mut:
 	bound_port int
 	active     &net.TcpConn = unsafe { nil } // the in-progress accepted connection (nil between)
 	stopping   bool // set by close(): stop accepting/serving and tear down the active conn
+	told       i64  // when the host last heard that the connection asks nothing (next_bytes)
 	// ONE CLOSER of `active`: close() tears it down from another thread (Stop) and the serve
 	// loop closes it when the peer is done, and whichever is second must find nothing. Closed
 	// twice, the second close lands on an fd NUMBER the kernel may already have given the next
@@ -299,21 +300,21 @@ fn (mut s DoipServer) next_message(mut conn net.TcpConn, wait_ms int) !Message {
 }
 
 // next_bytes reads `n` bytes of the connection, however they arrive, telling the host every
-// idle_slice_ms until it has them: a message its tester has only begun does not hold S3 back.
+// idle_slice_ms of the connection's reading: neither a message its tester has only begun nor a
+// stream of whole ones that ask the host nothing (alive checks) holds S3 back.
 fn (mut s DoipServer) next_bytes(mut conn net.TcpConn, n int, wait_ms int) ![]u8 {
 	mut out := []u8{len: n}
 	mut got := 0
 	mut heard := time.ticks()
-	mut told := heard
 	for got < n {
 		ready := transport.readable_within(conn.sock.handle, idle_slice_ms)
 		now := time.ticks()
 		if s.stopping || (!ready && now - heard >= wait_ms) {
 			return error('timeout')
 		}
-		if !ready || now - told >= idle_slice_ms {
+		if !ready || now - s.told >= idle_slice_ms {
 			s.host.connection_idle(s)
-			told = now
+			s.told = now
 		}
 		if ready {
 			r := conn.read_ptr(unsafe { &out[got] }, n - got)!
@@ -334,6 +335,7 @@ fn (mut s DoipServer) next_bytes(mut conn net.TcpConn, n int, wait_ms int) ![]u8
 fn (mut s DoipServer) serve_connection(mut conn net.TcpConn) {
 	mut activated := false
 	mut tester_source := u16(0) // the source address activated on this connection
+	s.told = time.ticks()
 	for {
 		if s.stopping {
 			return // Stop requested — drop the connection without serving further

@@ -864,6 +864,16 @@ fn test_an_entity_serves_behind_its_host() {
 		assert i == 2 || host.idle > before + 1, 'after part ${i}'
 	}
 	assert ch.recv(2000) or { []u8{} } == [u8(0x01)]
+	// and one whose messages, whole and close together, ask the host nothing
+	before := host.idle
+	for _ in 0 .. 400 {
+		if host.idle > before + 1 {
+			break
+		}
+		ch.conn.write(alive_check_response(0x0E80)) or { assert false, 'write: ${err}' }
+		time.sleep(5 * time.millisecond)
+	}
+	assert host.idle > before + 1
 	ch.close()
 	for _ in 0 .. 200 {
 		if host.ended > 0 {

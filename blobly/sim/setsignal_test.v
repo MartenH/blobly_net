@@ -502,7 +502,7 @@ fn ctl_send(mut e Engine, t f64) transport.CanFrame {
 	for f in e.due_frames(t) {
 		out << f
 	}
-	publish_live(ctl_iface, 'edge', &e)
+	publish_live(ctl_iface, e.row, &e)
 	assert out.len == 1
 	return out[0]
 }
@@ -573,35 +573,35 @@ fn test_a_controlled_signal_nothing_drives_publishes_the_start_value() {
 	assert ctl_speed(ctl_send(mut e, 20)) == 0
 }
 
-// two rows may each simulate a node of one name: a control reaches its own row's alone. A server
-// that does not know the wire (a DoIP entity) reaches the node wherever it is simulated.
-fn test_a_control_reaches_its_own_rows_node() {
+// an ECU on two buses has one signal, whichever of its servers a tester asks: every row that sends
+// it carries the value held last, one held before the first frame too, and gives it back
+fn test_a_control_reaches_every_row_of_the_node() {
 	ctl_reset()
 	defer {
 		ctl_reset()
 	}
-	mut s := ctl_server()
-	wire_live(mut s, ctl_iface, 'edge', 'ECU')
-	mut other := ctl_engine()
-	other.row = 'edge2'
+	mut can := ctl_server()
+	wire_live(mut can, ctl_iface, 'edge', 'ECU')
+	mut doip := ctl_server()
+	wire_live_node(mut doip, 'ECU')
+	can.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
+	can.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 150])
 	mut e := ctl_engine()
-	apply_injected(ctl_iface, mut other) // both rows' loops are up
-	apply_injected(ctl_iface, mut e)
-	s.handle([u8(0x10), 0x03])
-	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
-	apply_injected(ctl_iface, mut other)
-	assert other.ecus[0].messages[0].set.len == 0
-	assert ctl_speed(ctl_send(mut e, 0)) == 200
-	s.handle([u8(0x10), 0x01])
+	mut second := ctl_engine()
+	second.row = 'edge2'
+	mut another := ctl_engine()
+	another.ecus[0].name = 'Other'
+	assert ctl_speed(ctl_send(mut e, 0)) == 150
+	assert ctl_speed(ctl_send(mut second, 0)) == 150
+	assert ctl_speed(ctl_send(mut another, 0)) == 100
+	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
+	assert doip.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
+	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F
 	assert ctl_speed(ctl_send(mut e, 10)) == 100
-
-	mut d := ctl_server()
-	wire_live_node(mut d, 'ECU')
-	d.handle([u8(0x10), 0x03])
-	d.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
-	assert ctl_speed(ctl_send(mut e, 20)) == 210
-	apply_injected(ctl_iface, mut other)
-	assert other.ecus[0].messages[0].set.map(it.value) == [210.0]
+	assert ctl_speed(ctl_send(mut second, 10)) == 100
+	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
 }
 
 // an ECU on two buses: its server on one row controls, and reads, a signal it sends on the other
@@ -653,29 +653,6 @@ fn test_two_servers_of_one_node_share_its_controls() {
 	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])[0] == 0x6F
 	assert can.handle([u8(0x11), 0x01]) == [u8(0x51), 0x01]
 	assert ctl_speed(ctl_send(mut e, 50)) == 100
-}
-
-// two servers of one node may each hold its signal before its simulation has started: the last
-// value stands, for both, and giving it back leaves none
-fn test_controls_held_before_the_first_frame_are_one() {
-	ctl_reset()
-	defer {
-		ctl_reset()
-	}
-	mut can := ctl_server()
-	wire_live(mut can, ctl_iface, 'edge', 'ECU')
-	mut doip := ctl_server()
-	wire_live_node(mut doip, 'ECU')
-	can.handle([u8(0x10), 0x03])
-	doip.handle([u8(0x10), 0x03])
-	doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
-	can.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 150])
-	mut e := ctl_engine()
-	assert ctl_speed(ctl_send(mut e, 0)) == 150
-	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
-	assert doip.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
-	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F
-	assert ctl_speed(ctl_send(mut e, 10)) == 100
 }
 
 // A signal a tester may control under 0x2F is one whose frames carry what the tester holds, on every

@@ -764,20 +764,21 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
   block's `routines:` entry for the same identifier answers in its place.
 - **the `control` of its live DIDs through 0x2F** — a tester takes the signal over on the wire:
   every frame of the node carries the value (`03` as given, within the DBC's range and the field's
-  or `0x31`; `02` the one sent now; `01` the DBC's start value), its E2E checksum covering it, over a
-  generator and a value a script sets, and `0x22` reads it. `00`, entering the default session, S3
-  running out, an ECU reset, a session its gate leaves out, and any session entry for a control
-  that needs a level (its level relocking too) give the signal back to what drives it. An event message is sent on the change as
-  on any other. The signal may be sent on another row that simulates the node, and a node served on
-  CAN and over DoIP has one: what either tester holds, both read, the last value held goes out, and
-  it is given back by `00` from either, by an ECU reset (which CAN serves), or by what ends the hold
-  of the one that took it last. A signal sent in several messages takes only the values all of them carry. A control blobly_emb
-  would not generate (a multiplexed signal, a factor that leaves out whole values, a range or a start
-  value that is not whole), and one whose frames would not carry the value held — by the rule a
-  [value a script sets](#setting-a-signal) is refused by: a counter or checksum E2E
-  protection stamps, a signal past its message's payload, the frame the node announces NM on —, is
-  said at Start and not served; the project's databases are held to these rules as the system
-  model's are.
+  or `0x31`; `02` the one sent now; `01` the DBC's start value), its E2E checksum covering it, over
+  a generator and a value a script sets, and `0x22` reads it. `00`, entering the default session,
+  S3 running out, an ECU reset, a session its gate leaves out, and any session entry for a control
+  that needs a level (its level relocking too) give the signal back to what drives it. An event
+  message is sent on the change as on any other. The node has one such signal, on however many rows
+  it is simulated and whether a tester asks on CAN or over DoIP: what either tester holds, both
+  read, the last value held goes out on every row that sends the signal, and it is given back by
+  `00` from either, by an ECU reset (which CAN serves), or by what ends the hold of the one that
+  took it last. A signal sent in several messages takes only the values all of them carry. A
+  control blobly_emb would not generate (a multiplexed signal, a factor that leaves out whole
+  values, a range or a start value that is not whole), and one whose frames would not carry the
+  value held — by the rule a [value a script sets](#setting-a-signal) is refused by: a counter or
+  checksum E2E protection stamps, a signal past its message's payload, the frame the node announces
+  NM on —, is said at Start and not served; the project's databases are held to these rules as the
+  system model's are.
 - **`io:`, `memory:` and `routines:` from the `uds:` block** — `0x2F`, `0x23`/`0x3D` and `0x31` as above, gated by
   the `[uds] services` table's rows for them like any other service (a stated table without the
   row is `0x11`; with no table `0x2F` runs in the extended and programming sessions, blobly_emb's

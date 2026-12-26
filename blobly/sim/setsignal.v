@@ -30,74 +30,62 @@ pub struct ValueTable {
 mut:
 	mu       sync.Mutex
 	values   map[string][]SetValue
-	controls []Control // the one taken last at the end
-	gen      u64 // moved by every change: a value set or let go, a row found to send a signal
+	controls []Control
+	gen      u64 // moved by every change
 }
 
-// Control is a signal a tester controls: which (LiveRef), the value it is held at, and the server
-// it was last taken through.
+// Control is a signal of a node a tester controls: the value it is held at, and the server it was
+// last taken through. The ECU has one signal of a name, whichever of its servers — on two rows, or
+// on CAN and DoIP — a tester asks and on however many rows it is simulated, so every row's frames
+// carry it.
 struct Control {
-	at    LiveRef
-	value i64
-	by    voidptr
+	node   string
+	signal string
+	value  i64
+	by     voidptr
 }
 
-// index_of is the control of the signal `at` means, -1 for none; the table's lock held. Two servers
-// of one node — on two rows, or on CAN and DoIP — mean one signal where one row sends it.
-fn (t &ValueTable) index_of(at LiveRef) int {
-	row := at.row()
+// index_of is the control of a node's signal, -1 for none; the table's lock held.
+fn (t &ValueTable) index_of(node string, signal string) int {
 	for i, c in t.controls {
-		if c.at.row() == row {
+		if c.node == node && c.signal == signal {
 			return i
 		}
 	}
 	return -1
 }
 
-fn (mut t ValueTable) held(at LiveRef) ?i64 {
+fn (mut t ValueTable) held(node string, signal string) ?i64 {
 	t.mu.lock()
 	defer {
 		t.mu.unlock()
 	}
-	i := t.index_of(at)
+	i := t.index_of(node, signal)
 	return if i >= 0 { t.controls[i].value } else { none }
 }
 
 fn (mut t ValueTable) hold(c Control) {
 	t.mu.lock()
-	i := t.index_of(c.at)
+	i := t.index_of(c.node, c.signal)
 	if i >= 0 {
-		t.controls.delete(i)
+		t.controls[i] = c
+	} else {
+		t.controls << c
 	}
-	t.controls << c
 	t.gen++
 	t.mu.unlock()
 }
 
-// give_back lets go of the signal `at` means; `by`: only where that server took it last, nil for
+// give_back lets go of a node's signal; `by`: only where that server took it last, nil for
 // whichever did.
-fn (mut t ValueTable) give_back(at LiveRef, by voidptr) {
+fn (mut t ValueTable) give_back(node string, signal string, by voidptr) {
 	t.mu.lock()
-	i := t.index_of(at)
+	i := t.index_of(node, signal)
 	if i >= 0 && (by == unsafe { nil } || t.controls[i].by == by) {
 		t.controls.delete(i)
 		t.gen++
 	}
 	t.mu.unlock()
-}
-
-// join keeps the control taken last of each signal, the table's lock held: two servers of one node
-// may each hold a signal before the row that sends it is known.
-fn (mut t ValueTable) join() {
-	mut seen := []string{}
-	for i := t.controls.len - 1; i >= 0; i-- {
-		row := t.controls[i].at.row()
-		if row in seen {
-			t.controls.delete(i)
-		} else {
-			seen << row
-		}
-	}
 }
 
 // end_controls lets go of every signal a tester controls.
@@ -108,22 +96,14 @@ fn (mut t ValueTable) end_controls() {
 	t.mu.unlock()
 }
 
-// changed has every engine stamp the table again on its next pass.
-fn (mut t ValueTable) changed() {
-	t.mu.lock()
-	t.gen++
-	t.mu.unlock()
-}
-
 // with_controls is a message's set values followed by the controls of its signals, which so win;
 // the table's lock held.
-fn (t &ValueTable) with_controls(vs []SetValue, iface string, row string, node string, msg candb.Message) []SetValue {
+fn (t &ValueTable) with_controls(vs []SetValue, node string, msg candb.Message) []SetValue {
 	mut out := vs.clone()
 	for c in t.controls {
-		if c.at.node == node && msg.signals.any(it.name == c.at.signal)
-			&& c.at.row() in [live_key(iface, row, node, c.at.signal), c.at.any()] {
+		if c.node == node && msg.signals.any(it.name == c.signal) {
 			out << SetValue{
-				signal:  c.at.signal
+				signal:  c.signal
 				value:   f64(c.value)
 				control: true
 			}
@@ -186,17 +166,13 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 		t.mu.unlock()
 		return
 	}
-	if live_table.note_rows(iface, mut e, fresh) {
-		t.join()
-		t.gen++ // a control another engine stamped may be this row's
-	}
 	e.value_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := fault_key(iface, e.ecus[i].name, e.ecus[i].messages[j].msg.name)
 			mut vs := t.values[k] or { []SetValue{} }
 			if t.controls.len > 0 {
-				vs = t.with_controls(vs, iface, e.row, e.ecus[i].name, e.ecus[i].messages[j].msg)
+				vs = t.with_controls(vs, e.ecus[i].name, e.ecus[i].messages[j].msg)
 			}
 			e.ecus[i].messages[j].set = vs
 		}

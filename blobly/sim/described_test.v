@@ -769,12 +769,7 @@ fn test_a_wide_start_value_is_published_bit_for_bit() {
 		return true
 	})
 	publish_live('inproc:EDGE', 'edge', &e)
-	v := LiveRef{
-		iface:     'inproc:EDGE'
-		chan_name: 'edge'
-		node:      'zone_a'
-		signal:    'Wide'
-	}.value() or { panic('not published') }
+	v := live_value('inproc:EDGE', 'edge', 'zone_a', 'Wide') or { panic('not published') }
 	assert v.bits == 9007199254740993
 	clear_live()
 }
