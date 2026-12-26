@@ -86,6 +86,20 @@ fn (mut t ValueTable) give_back(at LiveRef, by voidptr) {
 	t.mu.unlock()
 }
 
+// join keeps the control taken last of each signal, the table's lock held: two servers of one node
+// may each hold a signal before the row that sends it is known.
+fn (mut t ValueTable) join() {
+	mut seen := []string{}
+	for i := t.controls.len - 1; i >= 0; i-- {
+		row := t.controls[i].at.row()
+		if row in seen {
+			t.controls.delete(i)
+		} else {
+			seen << row
+		}
+	}
+}
+
 // end_controls lets go of every signal a tester controls.
 fn (mut t ValueTable) end_controls() {
 	t.mu.lock()
@@ -173,6 +187,7 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 		return
 	}
 	if live_table.note_rows(iface, mut e, fresh) {
+		t.join()
 		t.gen++ // a control another engine stamped may be this row's
 	}
 	e.value_gen = t.gen

@@ -222,6 +222,18 @@ fields = { v = "u8" }
 producer = "ecu"
 bus = "main"
 
+[[signal]]
+name = "Stamped"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
+[[signal]]
+name = "Apart"
+fields = { v = "u8" }
+producer = "ecu"
+bus = "main"
+
 [[node]]
 name = "ecu"
 ecu = "ecu.toml"
@@ -229,7 +241,8 @@ buses = ["main"]
 ') or { panic(err) }
 	all := 'control = { parameters = ["reset_to_default", "freeze_current_state", "short_term_adjustment"] }'
 	mut ecu := ''
-	for i, s in ['Speed', 'Angle', 'Lamp', 'Huge', 'Half', 'Coarse', 'Between', 'Paged', 'Page'] {
+	for i, s in ['Speed', 'Angle', 'Lamp', 'Huge', 'Half', 'Coarse', 'Between', 'Paged', 'Page',
+		'Stamped', 'Apart'] {
 		ecu += '[[did]]\nid = ${0xF1A0 + i}\nsignal = "${s}"\n${all}\n'
 	}
 	os.write_file(os.join_path(dir, 'ecu.toml'), ecu) or { panic(err) }
@@ -247,17 +260,32 @@ BO_ 258 Limits: 8 ecu
 BO_ 259 Pages: 8 ecu
  SG_ Page M : 0|8@1+ (1,0) [0|3] "" other
  SG_ Paged m1 : 8|8@1+ (1,0) [0|100] "" other
+BO_ 260 Again: 8 ecu
+ SG_ Speed : 0|8@1+ (1,0) [0|240] "km/h" other
+ SG_ Stamped : 8|8@1+ (1,0) [0|255] "" other
+ SG_ Apart : 16|8@1+ (1,0) [0|10] "" other
+BO_ 261 Last: 8 ecu
+ SG_ Speed : 0|8@1+ (1,0) [100|200] "km/h" other
+ SG_ Apart : 16|8@1+ (1,0) [20|30] "" other
 BO_ 257 Other: 8 other
  SG_ Lamp : 0|1@1+ (1,0) [1|1] "" ecu
 BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 100000;
 BA_DEF_DEF_ "GenSigStartValue" 0;
 BA_ "GenSigStartValue" SG_ 256 Speed 1230;
 BA_ "GenSigStartValue" SG_ 258 Between 3;
+BA_ "GenSigStartValue" SG_ 260 Speed 110;
+BA_ "GenSigStartValue" SG_ 261 Speed 120;
+BA_ "GenSigStartValue" SG_ 261 Apart 25;
+BA_DEF_ BO_ "E2ECrcSignal" STRING;
+BA_DEF_ BO_ "E2EProfile" STRING;
+BA_ "E2ECrcSignal" BO_ 260 "Stamped";
+BA_ "E2EProfile" BO_ 260 "sum8";
 ') or { panic(err) }
 	sys := load(os.join_path(dir, 'system.toml'))!
 	d := sys.nodes[0].desc
 	speed, angle, lamp := d.dids[0].control, d.dids[1].control, d.dids[2].control
-	assert speed.resolved && speed.min == 0 && speed.max == 250 && speed.dflt == 123
+	// what every message it is sent in carries, and the first one's start value
+	assert speed.resolved && speed.min == 100 && speed.max == 200 && speed.dflt == 123
 	assert angle.resolved && angle.min == -128 && angle.max == 127 && angle.dflt == 0
 	assert lamp.resolved && lamp.min == 0 && lamp.max == 1 && lamp.dflt == 0
 	// blobly_emb generates none of these, whose frames could not carry the value a tester is told
@@ -265,7 +293,8 @@ BA_ "GenSigStartValue" SG_ 258 Between 3;
 		'the DBC range of Half ends at 100.5, which is not a value of its u8 field',
 		'factor 2.0 and offset 0.0 of Coarse do not carry every whole value',
 		'Between starts at 1.5, which is not a value of its u8 field in 0..100',
-		'Paged is multiplexed in the DBC', 'Page is a multiplexor in the DBC'] {
+		'Paged is multiplexed in the DBC', 'Page is a multiplexor in the DBC',
+		'Stamped is stamped by the E2E protection of Again', 'no u8 is in the DBC range [20.0|30.0] of Apart'] {
 		assert d.dids[3 + i].control.params == 0
 		assert 'did 0x${0xF1A3 + i:04X}: control: ${why}; not read' in d.errs, d.errs.str()
 	}

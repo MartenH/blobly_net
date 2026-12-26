@@ -771,8 +771,10 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
   on any other. The signal may be sent on another row that simulates the node, and a node served on
   CAN and over DoIP has one: what either tester holds, both read, the last value held goes out, and
   it is given back by `00` from either or by what ends the hold of the one that took it last. A
-  control blobly_emb would not generate (a multiplexed signal, a factor that leaves out whole values,
-  a range or a start value that is not whole) is said at Start and not served.
+  signal sent in several messages takes only the values all of them carry. A control blobly_emb
+  would not generate (a multiplexed signal, a factor that leaves out whole values, a range or a start
+  value that is not whole), and one of a counter or checksum that E2E protection stamps, is said at
+  Start and not served.
 - **`io:`, `memory:` and `routines:` from the `uds:` block** — `0x2F`, `0x23`/`0x3D` and `0x31` as above, gated by
   the `[uds] services` table's rows for them like any other service (a stated table without the
   row is `0x11`; with no table `0x2F` runs in the extended and programming sessions, blobly_emb's

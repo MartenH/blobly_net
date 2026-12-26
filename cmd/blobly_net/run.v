@@ -1277,7 +1277,8 @@ fn (mut app App) start() {
 			continue // `builtin_uds: false`: frames without diagnostics
 		}
 		if decision == .builtin {
-			dflt := sim.describe_default(&desc_sys, sc.pch.name, sc.iface, diag_tx_id, diag_rx_id)
+			dflt := sim.describe_default(&desc_sys, sc.pch.name, sc.iface, diag_tx_id, diag_rx_id,
+				app.can_sims())
 			for n in dflt.notes {
 				app.notify(n)
 			}

@@ -255,42 +255,39 @@ fn (d &EcuDesc) gated(sid u8, key string, allowed []string, m map[string]toml.An
 }
 
 // resolve_controls gives the controls of the nodes on `bus` the range and the default of the
-// signal they take over, from the message its node sends it in: what the value may be is the DBC's
-// [min|max] as the signal's bits carry it, and the default its start value (GenSigStartValue).
+// signal they take over, from the messages its node sends it in: what the value may be is the
+// DBC's [min|max] as the signal's bits carry it, and the default its start value (GenSigStartValue).
 fn (mut sys System) resolve_controls(bus string, db candb.Database) {
 	for mut n in sys.nodes {
 		if bus !in n.buses {
 			continue
 		}
 		for mut x in n.desc.dids {
-			if x.control.params == 0 || x.control.resolved || x.fields.len != 1 {
-				continue
-			}
-			sig := sent_signal(db, n.name, x.name) or { continue }
-			x.control = resolved_control(x.control, x.fields[0], sig) or {
-				n.desc.errs << 'did 0x${x.id:04X}: control: ${err}; not read'
-				ControlDesc{}
+			for m in db.messages {
+				if x.control.params == 0 || x.fields.len != 1 {
+					break
+				}
+				if n.name !in m.senders() {
+					continue
+				}
+				sig := m.signal_named(x.name) or { continue }
+				x.control = resolved_control(x.control, x.fields[0], m, sig) or {
+					n.desc.errs << 'did 0x${x.id:04X}: control: ${err}; not read'
+					ControlDesc{}
+				}
 			}
 		}
 	}
 }
 
-// sent_signal is signal `name` of the message node `node` sends it in.
-fn sent_signal(db candb.Database, node string, name string) ?candb.Signal {
-	for m in db.messages {
-		if node in m.senders() {
-			if s := m.signal_named(name) {
-				return s
-			}
-		}
+// resolved_control is control `c` of a field `f` with the range signal `sig` of message `m` gives
+// it, within the one another message of the signal gave it, and the default of the first. A signal
+// whose frames could not carry every value the control takes, as it is, has none, as in blobly_emb
+// (loom2v io_mux_refusal, io_bounds).
+fn resolved_control(c ControlDesc, f Field, m candb.Message, sig candb.Signal) !ControlDesc {
+	if m.e2e.any(sig.name in [it.counter, it.crc]) {
+		return error('${sig.name} is stamped by the E2E protection of ${m.name}')
 	}
-	return none
-}
-
-// resolved_control is control `c` of a field `f` with the range and default signal `sig` gives it.
-// A signal whose frames could not carry every value the control takes, as it is, has none, as in
-// blobly_emb (loom2v io_mux_refusal, io_bounds).
-fn resolved_control(c ControlDesc, f Field, sig candb.Signal) !ControlDesc {
 	if sig.is_multiplexor {
 		return error('${sig.name} is a multiplexor in the DBC')
 	}
@@ -300,7 +297,7 @@ fn resolved_control(c ControlDesc, f Field, sig candb.Signal) !ControlDesc {
 	none_fits := 'no ${f.typ} is in the DBC range [${sig.minimum}|${sig.maximum}] of ${sig.name}'
 	sent_lo, sent_hi := sent_range(sig) or { return error(none_fits) }
 	t := field_range(f)
-	lo, hi := math.max(math.ceil(sent_lo), f64(t.min)), math.min(math.floor(sent_hi), f64(t.max))
+	lo, hi := math.max(math.ceil(sent_lo), f64(c.min)), math.min(math.floor(sent_hi), f64(c.max))
 	if !(lo <= hi) {
 		return error(none_fits)
 	}
@@ -312,12 +309,17 @@ fn resolved_control(c ControlDesc, f Field, sig candb.Signal) !ControlDesc {
 	if !is_whole(1 / sig.factor) || !is_whole(sig.offset / sig.factor) {
 		return error('factor ${sig.factor} and offset ${sig.offset} of ${sig.name} do not carry every whole value')
 	}
-	mut dflt := nearest_zero(i64(lo), i64(hi))
+	mut dflt := if c.resolved { c.dflt } else { nearest_zero(i64(lo), i64(hi)) }
 	if start := sig.start() {
 		if !is_whole(start) || start < lo || start > hi {
 			return error('${sig.name} starts at ${start}, which is not a value of its ${f.typ} field in ${i64(lo)}..${i64(hi)}')
 		}
-		dflt = i64(math.round(start))
+		if !c.resolved {
+			dflt = i64(math.round(start))
+		}
+	}
+	if dflt < lo || dflt > hi {
+		return error('${sig.name} starts at ${dflt} in another message, which is not in the ${i64(lo)}..${i64(hi)} that ${m.name} leaves')
 	}
 	return ControlDesc{
 		...c

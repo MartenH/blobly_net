@@ -649,6 +649,45 @@ fn test_two_servers_of_one_node_share_its_controls() {
 	assert ctl_speed(ctl_send(mut e, 40)) == 100
 }
 
+// two servers of one node may each hold its signal before its simulation has started: the last
+// value stands, for both, and giving it back leaves none
+fn test_controls_held_before_the_first_frame_are_one() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut can := ctl_server()
+	wire_live(mut can, ctl_iface, 'edge', 'ECU')
+	mut doip := ctl_server()
+	wire_live_node(mut doip, 'ECU')
+	can.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x10), 0x03])
+	doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
+	can.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 150])
+	mut e := ctl_engine()
+	assert ctl_speed(ctl_send(mut e, 0)) == 150
+	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
+	assert doip.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 150]
+	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x00])[0] == 0x6F
+	assert ctl_speed(ctl_send(mut e, 10)) == 100
+}
+
+// what a protect: entry stamps is not a tester's to hold
+fn test_a_protected_signal_has_no_control() {
+	mut s := ctl_server()
+	node := project.NodeCfg{
+		name:    'ECU'
+		protect: [project.ProtectCfg{ message: 'Protected', counter: 'Speed' }]
+	}
+	assert drop_protected_controls(mut s, 'Other', [node]) == []string{}
+	assert s.spec.controls.len == 1
+	assert drop_protected_controls(mut s, 'ECU', [node]) == [
+		'DID 0xF1A0: Speed is stamped by a protect: entry, so 0x2F does not control it',
+	]
+	s.handle([u8(0x10), 0x03])
+	assert s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])[0] == 0x7F
+}
+
 // a new run holds nothing a tester of the last one did
 fn test_clear_live_ends_the_controls() {
 	ctl_reset()

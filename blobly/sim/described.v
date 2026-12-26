@@ -132,6 +132,7 @@ pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []proj
 			u.described = d.node
 			wire_live(mut u.server, iface, chans[u.src] or { '' }, u.name)
 			out << '${u.name}: diagnostics as described for ${d.node} (${os.file_name(sys.path)})'
+			out << drop_protected_controls(mut u.server, u.name, sims).map('${u.name}: ${it}')
 			out << live_gaps(u.server, u.name, sims).map('${u.name}: ${it}')
 		}
 		out << d.notes
@@ -141,14 +142,16 @@ pub fn describe_uds_nodes(sys &sysview.System, mut nodes []UdsNode, peers []proj
 
 // describe_default is a channel's built-in server (on `rx`/`tx`): the node a description
 // addresses so, or uds.default_server().
-// Its live DIDs read the simulation of the node of the described node's name on the channel.
-pub fn describe_default(sys &sysview.System, chan_name string, iface string, rx u32, tx u32) Described {
+// Its live DIDs read the simulation of the node of the described node's name on the channel, `sims`
+// every node the project simulates on CAN.
+pub fn describe_default(sys &sysview.System, chan_name string, iface string, rx u32, tx u32, sims []project.NodeCfg) Described {
 	mut d := describe(sys, sysview.TargetAddr{ req: rx, rsp: tx, bus: chan_name }, '', none,
 		false)
 	if d.ok {
 		mut srv := d.server
 		wire_live(mut srv, iface, chan_name, d.node)
 		mut notes := ['${chan_name}: the built-in server answers as described for ${d.node} (${os.file_name(sys.path)})']
+		notes << drop_protected_controls(mut srv, d.node, sims).map('${chan_name}: ${it}')
 		notes << d.notes
 		return Described{
 			...d
@@ -525,6 +528,28 @@ pub fn (mut c NodeControls) hold(signal string, value i64) {
 
 pub fn (mut c NodeControls) give_back(signal string, own bool) {
 	set_values.give_back(c.of(signal), if own { voidptr(c) } else { unsafe { nil } })
+}
+
+// drop_protected_controls takes from `srv` each control of a signal that a `protect:` entry of node
+// `node` (`sims`: the nodes the project simulates on CAN) has as its counter or checksum, which is
+// stamped over whatever a tester holds; a note for each.
+fn drop_protected_controls(mut srv uds.Server, node string, sims []project.NodeCfg) []string {
+	mut stamped := []string{}
+	for n in sims {
+		if n.name == node {
+			for p in n.protect {
+				stamped << [p.counter, p.crc]
+			}
+		}
+	}
+	gone := srv.spec.controls.filter(it.signal in stamped)
+	if gone.len > 0 {
+		srv.spec = uds.ServerSpec{
+			...srv.spec
+			controls: srv.spec.controls.filter(it.signal !in stamped)
+		}
+	}
+	return gone.map('DID 0x${it.did:04X}: ${it.signal} is stamped by a protect: entry, so 0x2F does not control it')
 }
 
 // live_gaps: a note for each live DID of `srv` whose signal no simulated node `node` generates

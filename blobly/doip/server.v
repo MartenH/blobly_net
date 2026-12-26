@@ -75,8 +75,8 @@ pub type DiagHandler = fn (req []u8) []u8
 // Host is what an entity serves behind, called on its serving thread: each diagnostic request,
 // physically or functionally addressed (sim.DoipHost hands a functional one to
 // uds.Server.handle_functional, which ignores what is physical only), answered with the UDS
-// response (empty = no reply); that a connection is idle, several times a second while its tester
-// sends nothing, so a server's own clock (S3) runs then too; and the end of each tester connection,
+// response (empty = no reply); that a connection is idle, several times a second while no whole
+// message comes, so a server's own clock (S3) runs then too; and the end of each tester connection,
 // however it ends — what the entity's server keeps for one connection (a seed or 0x29 challenge, an
 // unlock, the session it opened) ends with it, as blobly_emb's comm/diag remote_dropped ends it.
 // `entity` is the entity calling, so a host bound to several in turn can tell them apart.
@@ -285,17 +285,46 @@ fn (mut s DoipServer) release_active() {
 // idle_slice_ms is how often a host hears that its connection is idle.
 const idle_slice_ms = 100
 
-// next_message is the connection's next message, waited for up to `wait_ms`, the host told while
-// none comes.
+// next_message is the connection's next message, the host told while it has not come whole; ended
+// by `wait_ms` with nothing read, or by a stop.
 fn (mut s DoipServer) next_message(mut conn net.TcpConn, wait_ms int) !Message {
-	until := time.ticks() + wait_ms
-	for !transport.readable_within(conn.sock.handle, idle_slice_ms) {
-		if s.stopping || time.ticks() >= until {
+	payload_type, payload_len := parse_header(s.next_bytes(mut conn, header_len, wait_ms)!)!
+	if payload_len > max_payload_len {
+		return error('DoIP payload too large: ${payload_len} > ${max_payload_len}')
+	}
+	return Message{
+		payload_type: payload_type
+		payload:      s.next_bytes(mut conn, int(payload_len), wait_ms)!
+	}
+}
+
+// next_bytes reads `n` bytes of the connection, however they arrive, telling the host every
+// idle_slice_ms until it has them: a message its tester has only begun does not hold S3 back.
+fn (mut s DoipServer) next_bytes(mut conn net.TcpConn, n int, wait_ms int) ![]u8 {
+	mut out := []u8{len: n}
+	mut got := 0
+	mut heard := time.ticks()
+	mut told := heard
+	for got < n {
+		ready := transport.readable_within(conn.sock.handle, idle_slice_ms)
+		now := time.ticks()
+		if s.stopping || (!ready && now - heard >= wait_ms) {
 			return error('timeout')
 		}
-		s.host.connection_idle(s)
+		if !ready || now - told >= idle_slice_ms {
+			s.host.connection_idle(s)
+			told = now
+		}
+		if ready {
+			r := conn.read_ptr(unsafe { &out[got] }, n - got)!
+			if r <= 0 {
+				return error('DoIP: connection closed')
+			}
+			got += r
+			heard = now
+		}
 	}
-	return read_message(mut conn, wait_ms)
+	return out
 }
 
 // serve_connection handles one client: routing activation, then diagnostic
@@ -536,7 +565,7 @@ pub fn (mut s DoipServer) close() {
 	}
 }
 
-// read_message reads one full DoIP message from a TCP stream (shared by client).
+// read_message reads one full DoIP message from a TCP stream, as a test's peer does.
 // The payload buffer comes straight from read_exact (already a fresh allocation),
 // so we build the Message directly rather than reassembling the wire bytes and
 // re-parsing them.

@@ -76,6 +76,7 @@ pub fn doip_entity_described(ch project.Channel, nodes []project.NodeCfg, sys &s
 		srv = d.server
 		wire_live_node(mut srv, d.node)
 		notes.prepend('diagnostics as described for ${d.node} (${os.file_name(sys.path)})')
+		notes << drop_protected_controls(mut srv, d.node, sims)
 		notes << live_gaps(srv, d.node, sims)
 	}
 	configured := built.len > 0 || d.ok

@@ -850,7 +850,19 @@ fn test_an_entity_serves_behind_its_host() {
 		time.sleep(5 * time.millisecond)
 	}
 	assert host.idle > 1 && host.ended == 0
-	ch.send([u8(0x22)]) or { assert false, 'send: ${err}' }
+	// one that has sent part of a message is too, whether it stalls there or sends on slowly
+	msg := diagnostic_message(0x0E80, 0x1000, [u8(0x22)])
+	for i, part in [msg[..3], msg[3..9], msg[9..]] {
+		before := host.idle
+		ch.conn.write(part) or { assert false, 'write: ${err}' }
+		for _ in 0 .. 400 {
+			if i == 2 || host.idle > before + 1 {
+				break
+			}
+			time.sleep(5 * time.millisecond)
+		}
+		assert i == 2 || host.idle > before + 1, 'after part ${i}'
+	}
 	assert ch.recv(2000) or { []u8{} } == [u8(0x01)]
 	ch.close()
 	for _ in 0 .. 200 {

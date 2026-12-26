@@ -618,7 +618,8 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 					continue
 				}
 				if decision == .builtin {
-					dflt := sim.describe_default(&desc_sys, ch.name, ch.iface, 0x7E0, 0x7E8)
+					dflt := sim.describe_default(&desc_sys, ch.name, ch.iface, 0x7E0, 0x7E8,
+						can_sims(proj))
 					for n in dflt.notes {
 						o.err(n)
 					}
