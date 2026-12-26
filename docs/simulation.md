@@ -768,11 +768,12 @@ From the node's `ecu.toml` it serves, as blobly_emb's own server does (`comm/uds
   a generator and a value a script sets, and `0x22` reads it. `00`, entering the default session,
   S3 running out, an ECU reset, a session its gate leaves out, and any session entry for a control
   that needs a level (its level relocking too) give the signal back to what drives it. An event
-  message is sent on the change as on any other. The node has one such signal, on however many rows
+  message is sent on the change as on any other. The ECU has one such signal, on however many rows
   it is simulated and whether a tester asks on CAN or over DoIP: what either tester holds, both
   read, the last value held goes out on every row that sends the signal, and it is given back by
   `00` from either, by an ECU reset (which CAN serves), or by what ends the hold of the one that
-  took it last. A signal sent in several messages takes only the values all of them carry. A
+  took it last. A node of the same name on another row is that ECU too, unless the nodes of the name
+  that have a `uds:` block of their own answer as different ECUs. A signal sent in several messages takes only the values all of them carry. A
   control blobly_emb would not generate (a multiplexed signal, a factor that leaves out whole
   values, a range or a start value that is not whole), and one whose frames would not carry the
   value held — by the rule a [value a script sets](#setting-a-signal) is refused by: a counter or

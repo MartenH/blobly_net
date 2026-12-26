@@ -1,5 +1,7 @@
 module uds
 
+import blobly.transport
+
 // FakeClock is a clock the test moves.
 @[heap]
 struct FakeClock {
@@ -95,6 +97,44 @@ fn test_a_described_server_returns_io_control_on_default_reset_and_s3() {
 	adjust_io(mut s)
 	now.t += 5001 // past S3
 	assert s.handle([u8(0x22), 0x12, 0x34]) == [u8(0x62), 0x12, 0x34, 0x00]
+}
+
+// a channel whose carrier is gone
+struct GoneChannel {
+	iface string
+	tx_id u32
+	rx_id u32
+}
+
+fn (mut c GoneChannel) send(_ []u8) ! {
+	return error('bus is closed')
+}
+
+fn (mut c GoneChannel) recv(_ int) ![]u8 {
+	return error('bus is closed')
+}
+
+fn (mut c GoneChannel) close() {}
+
+fn (mut c GoneChannel) diagnostics() transport.BusDiagnostics {
+	return transport.BusDiagnostics{}
+}
+
+// a tester cut off by a bus that fails is one gone quiet: S3 ends what it left
+fn test_s3_runs_through_a_failed_bus() {
+	mut now := &FakeClock{}
+	mut s := gated(now)
+	s.declare_io(0x1234, 1)
+	adjust_io(mut s)
+	mut link := NodeLink{
+		phys: GoneChannel{}
+	}
+	now.t += 5001
+	mut why := ''
+	s.serve_step(mut link, 0) or { why = err.msg() }
+	assert why == 'bus is closed' // for its loop to back off by
+	assert s.session == 1
+	assert s.io_held.len == 0
 }
 
 fn test_suppressed_positive_answers_are_withheld() {

@@ -33,12 +33,13 @@ pub mut:
 //
 // A physical receive that fails for any reason but silence or that cut-short transfer is
 // returned, so a loop whose bus has failed can back off (and reopen) instead of spinning on an
-// error that comes back at once.
+// error that comes back at once. The server's clock runs on through one as through silence: a
+// tester cut off is one gone quiet, and S3 ends what it left.
 pub fn (mut s Server) serve_step(mut l NodeLink, wait_ms int) ! {
 	s.serve_functional(mut l)
 	req := l.phys.recv(wait_ms) or {
+		s.idle()
 		if is_silence(err.msg()) || err.msg() in [isotp.stall_note, isotp.ncr_note] {
-			s.idle()
 			return
 		}
 		return err

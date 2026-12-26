@@ -74,10 +74,11 @@ pub fn doip_entity_described(ch project.Channel, nodes []project.NodeCfg, sys &s
 	mut notes := d.notes.clone()
 	if d.ok {
 		srv = d.server
-		wire_live_node(mut srv, d.node)
+		sims := simulations_of(sys, d.node, rows)
+		wire_live(mut srv, d.node, '', sims)
 		notes.prepend('diagnostics as described for ${d.node} (${os.file_name(sys.path)})')
-		notes << drop_unsendable_controls(mut srv, d.node, rows)
-		notes << live_gaps(srv, d.node, rows)
+		notes << drop_unsendable_controls(mut srv, sims)
+		notes << live_gaps(srv, d.node, sims)
 	}
 	configured := built.len > 0 || d.ok
 

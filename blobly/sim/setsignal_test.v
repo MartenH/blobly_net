@@ -511,6 +511,23 @@ fn ctl_speed(f transport.CanFrame) f64 {
 	return set_msg().signals[1].physical(f.data)
 }
 
+// ctl_wire points `s` at the node ECU simulated on `rows` of ctl_iface; `own` is the server's own
+// row, '' over DoIP.
+fn ctl_wire(mut s uds.Server, own string, rows []string) {
+	mut sims := []SimNode{}
+	for r in rows {
+		sims << SimNode{
+			row:  FaultTarget{
+				channel: r
+				iface:   ctl_iface
+			}
+			name: 'ECU'
+		}
+	}
+	wire_live(mut s, 'ECU', if own != '' { sim_node_key(ctl_iface, own, 'ECU') } else { '' },
+		sims)
+}
+
 fn ctl_reset() {
 	clear_live()
 	clear_signal_values()
@@ -522,7 +539,7 @@ fn test_a_controlled_signal_goes_out_over_everything_and_is_given_back() {
 		ctl_reset()
 	}
 	mut s := ctl_server()
-	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	ctl_wire(mut s, 'edge', ['edge'])
 	mut e := ctl_engine()
 	assert ctl_speed(ctl_send(mut e, 0)) == 100
 	assert s.handle([u8(0x10), 0x03])[0] == 0x50
@@ -561,7 +578,7 @@ fn test_a_controlled_signal_nothing_drives_publishes_the_start_value() {
 		ctl_reset()
 	}
 	mut s := ctl_server()
-	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	ctl_wire(mut s, 'edge', ['edge'])
 	mut e := ctl_engine()
 	e.ecus[0].messages[0].signals = []
 	assert ctl_speed(ctl_send(mut e, 0)) == 0
@@ -580,10 +597,11 @@ fn test_a_control_reaches_every_row_of_the_node() {
 	defer {
 		ctl_reset()
 	}
+	rows := ['edge', 'edge2']
 	mut can := ctl_server()
-	wire_live(mut can, ctl_iface, 'edge', 'ECU')
+	ctl_wire(mut can, 'edge', rows)
 	mut doip := ctl_server()
-	wire_live_node(mut doip, 'ECU')
+	ctl_wire(mut doip, '', rows)
 	can.handle([u8(0x10), 0x03])
 	doip.handle([u8(0x10), 0x03])
 	doip.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 210])
@@ -602,6 +620,41 @@ fn test_a_control_reaches_every_row_of_the_node() {
 	assert ctl_speed(ctl_send(mut e, 10)) == 100
 	assert ctl_speed(ctl_send(mut second, 10)) == 100
 	assert can.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
+	// over DoIP, where no row is the server's own, a freeze keeps the value sent last
+	second.ecus[0].messages[0].signals = [SimSignal{
+		name: 'Speed'
+		gen:  gen_const(120)
+	}]
+	assert ctl_speed(ctl_send(mut second, 20)) == 120
+	assert doip.handle([u8(0x2F), 0xF1, 0xA0, 0x02]) == [u8(0x6F), 0xF1, 0xA0, 0x02, 0, 120]
+	assert ctl_speed(ctl_send(mut e, 20)) == 120
+	assert ctl_speed(ctl_send(mut second, 30)) == 120
+}
+
+// two rows may each simulate an ECU of one name: a tester of one takes nothing of the other's
+fn test_nodes_of_one_name_that_are_different_ecus_share_no_control() {
+	ctl_reset()
+	defer {
+		ctl_reset()
+	}
+	mut servers := []uds.Server{}
+	for row in ['edge', 'edge2'] {
+		mut s := ctl_server()
+		wire_live(mut s, 'described_${row}', sim_node_key(ctl_iface, row, 'ECU'), [])
+		s.handle([u8(0x10), 0x03])
+		servers << s
+	}
+	mut e := ctl_engine()
+	mut second := ctl_engine()
+	second.row = 'edge2'
+	assert servers[0].handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])[0] == 0x6F
+	assert ctl_speed(ctl_send(mut e, 0)) == 200
+	assert ctl_speed(ctl_send(mut second, 0)) == 100
+	assert servers[1].handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 100]
+	assert servers[1].handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 150])[0] == 0x6F
+	assert servers[1].handle([u8(0x11), 0x01]) == [u8(0x51), 0x01]
+	assert ctl_speed(ctl_send(mut e, 10)) == 200
+	assert ctl_speed(ctl_send(mut second, 10)) == 100
 }
 
 // an ECU on two buses: its server on one row controls, and reads, a signal it sends on the other
@@ -611,7 +664,7 @@ fn test_a_control_reaches_the_row_that_sends_the_signal() {
 		ctl_reset()
 	}
 	mut s := ctl_server()
-	wire_live(mut s, 'inproc:BODY', 'body', 'ECU')
+	ctl_wire(mut s, 'body', ['edge'])
 	assert s.handle([u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 30] // no frame yet
 	mut e := ctl_engine()
 	assert ctl_speed(ctl_send(mut e, 0)) == 100
@@ -631,9 +684,9 @@ fn test_two_servers_of_one_node_share_its_controls() {
 		ctl_reset()
 	}
 	mut can := ctl_server()
-	wire_live(mut can, ctl_iface, 'edge', 'ECU')
+	ctl_wire(mut can, 'edge', ['edge'])
 	mut doip := ctl_server()
-	wire_live_node(mut doip, 'ECU')
+	ctl_wire(mut doip, '', ['edge'])
 	mut e := ctl_engine()
 	assert ctl_speed(ctl_send(mut e, 0)) == 100
 	can.handle([u8(0x10), 0x03])
@@ -659,14 +712,14 @@ fn test_two_servers_of_one_node_share_its_controls() {
 // row the node sends it on: a script's set value is refused by the same rule.
 fn test_a_signal_no_frame_carries_as_held_has_no_control() {
 	row := set_target()
-	kept, none_said := controls_left('ECU', 'Speed', [row])
+	kept, none_said := controls_left('Speed', [row])
 	assert kept == 1 && none_said == []
 	// a node that is not simulated, or sends no such signal there, says nothing of the frames
-	for who, signal in {
-		'Other': 'CRC'
-		'ECU':   'Elsewhere'
+	for signal, rows in {
+		'CRC':       []FaultTarget{}
+		'Elsewhere': [row]
 	} {
-		n, said := controls_left(who, signal, [row])
+		n, said := controls_left(signal, rows)
 		assert n == 1 && said == []
 	}
 	announcing := FaultTarget{
@@ -715,7 +768,7 @@ fn test_a_signal_no_frame_carries_as_held_has_no_control() {
 		ControlCase{'Speed', announcing, 'announces NM on'},
 		ControlCase{'Speed', narrow, '250.0 is past what the 7-bit unsigned "Speed" holds'},
 	] {
-		n, said := controls_left('ECU', c.signal, [FaultTarget{}, c.row])
+		n, said := controls_left(c.signal, [c.row])
 		assert n == 0, c.signal
 		assert said.len == 1
 		assert said[0].starts_with('DID 0xF1A0: 0x2F does not control ${c.signal}: '), said[0]
@@ -729,9 +782,9 @@ struct ControlCase {
 	why    string
 }
 
-// controls_left is how many controls ctl_server's server of `node` keeps when its control is of
-// `signal`, what is said of the others, and that 0x2F answers by it.
-fn controls_left(node string, signal string, rows []FaultTarget) (int, []string) {
+// controls_left is how many controls ctl_server's server, its ECU simulated as ECU on `rows`, keeps
+// when its control is of `signal`, what is said of the others, and that 0x2F answers by it.
+fn controls_left(signal string, rows []FaultTarget) (int, []string) {
 	of_speed := ctl_server()
 	mut s := uds.server_from(uds.ServerSpec{
 		...of_speed.spec
@@ -744,7 +797,10 @@ fn controls_left(node string, signal string, rows []FaultTarget) (int, []string)
 			signal: signal
 		}]
 	})
-	said := drop_unsendable_controls(mut s, node, rows)
+	said := drop_unsendable_controls(mut s, rows.map(SimNode{
+		row:  it
+		name: 'ECU'
+	}))
 	s.handle([u8(0x10), 0x03])
 	answer := s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
 	assert (answer[0] == 0x6F) == (s.spec.controls.len == 1)
@@ -755,7 +811,7 @@ fn controls_left(node string, signal string, rows []FaultTarget) (int, []string)
 fn test_clear_live_ends_the_controls() {
 	ctl_reset()
 	mut s := ctl_server()
-	wire_live(mut s, ctl_iface, 'edge', 'ECU')
+	ctl_wire(mut s, 'edge', ['edge'])
 	s.handle([u8(0x10), 0x03])
 	s.handle([u8(0x2F), 0xF1, 0xA0, 0x03, 0, 200])
 	mut e := ctl_engine()

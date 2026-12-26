@@ -527,6 +527,11 @@ fn candb_msg(signal string) candb.Message {
 	}
 }
 
+// edge_node is the simulated node `name` on the row 'edge' of inproc:EDGE.
+fn edge_node(name string) string {
+	return sim_node_key('inproc:EDGE', 'edge', name)
+}
+
 fn one_signal_engine(node string, signal string, value f64, f Fault) Engine {
 	return Engine{
 		ecus: [
@@ -552,7 +557,7 @@ fn test_a_live_did_reads_the_simulated_signal() {
 	sys := dx_load('live')
 	mut s := zone_a(sys)
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	wire_live(mut s, 'zone_a', edge_node('zone_a'), [])
 	assert h(mut s, [u8(0x22), 0xF1, 0xA0]) == [u8(0x62), 0xF1, 0xA0, 0, 0, 0, 0] // not sent yet
 	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{})
 	assert e.due_frames(0).len == 1
@@ -561,11 +566,66 @@ fn test_a_live_did_reads_the_simulated_signal() {
 	clear_live()
 }
 
+// which simulated nodes are a described ECU: by what a node's own server answers as, never by a
+// name two ECUs carry
+fn test_the_simulated_nodes_of_a_described_ecu() {
+	sys := dx_load('simulations')
+	uds_at := fn (rx u64) ?project.UdsCfg {
+		return project.UdsCfg{
+			rx: rx
+			tx: rx + 8
+		}
+	}
+	row := fn (channel string, nodes []project.NodeCfg) FaultTarget {
+		return FaultTarget{
+			channel: channel
+			iface:   'inproc:${channel}'
+			nodes:   nodes
+		}
+	}
+	found := fn [sys] (ecu string, rows []FaultTarget) []string {
+		return simulations_of(&sys, ecu, rows).map('${it.row.channel}/${it.name}')
+	}
+	sut := project.NodeCfg{
+		name: 'SUT'
+	}
+	zone := project.NodeCfg{
+		...sut
+		uds: uds_at(0x7C0)
+	}
+	domain := project.NodeCfg{
+		...sut
+		uds: uds_at(0x7B0)
+	}
+	named := project.NodeCfg{
+		name: 'zone_a'
+	}
+	// two ECUs under one name, and a third node of that name which may be either
+	rows := [row('edge', [zone]), row('compute', [domain, named]), row('body', [sut])]
+	assert found('zone_a', rows) == ['edge/SUT', 'compute/zone_a']
+	assert found('domain', rows) == ['compute/SUT']
+	assert found('sysnode', rows) == []
+	// one ECU under it: the node with no server of its own is that one's
+	assert found('zone_a', [rows[0], rows[2]]) == ['edge/SUT', 'body/SUT']
+	// a server of that name no description covers is another ECU
+	unknown := project.NodeCfg{
+		...sut
+		uds: uds_at(0x700)
+	}
+	assert found('zone_a', [rows[0], rows[2], row('tel', [unknown])]) == ['edge/SUT']
+	// a node whose server does not start has none
+	broken := project.NodeCfg{
+		...named
+		uds: uds_at(0)
+	}
+	assert found('zone_a', [row('edge', [broken])]) == ['edge/zone_a']
+}
+
 fn test_a_dropped_frame_publishes_nothing() {
 	sys := dx_load('drop')
 	mut s := zone_a(sys)
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	wire_live(mut s, 'zone_a', edge_node('zone_a'), [])
 	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{
 		kind: .drop
 	})
@@ -594,7 +654,11 @@ fn test_a_described_doip_entity_reads_its_node_simulated_on_can() {
 		}]
 	}]
 	clear_live()
-	e := doip_entity_described(ch, [], &sys, [FaultTarget{ nodes: sims }]) or { panic(err) }
+	e := doip_entity_described(ch, [], &sys, [FaultTarget{
+		channel: 'compute'
+		iface:   'inproc:COMPUTE'
+		nodes:   sims
+	}]) or { panic(err) }
 	assert !e.notes.any(it.contains('reads zeros'))
 	mut s := e.server
 	assert h(mut s, [u8(0x22), 0x01, 0x30]) == [u8(0x62), 0x01, 0x30, 0, 0, 0, 0]
@@ -692,7 +756,7 @@ fn test_a_refused_send_publishes_nothing() {
 	sys := dx_load('refused')
 	mut s := zone_a(sys)
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	wire_live(mut s, 'zone_a', edge_node('zone_a'), [])
 	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{})
 	e.step(0, fn (f transport.CanFrame) bool {
 		return false
@@ -713,7 +777,7 @@ fn test_a_live_did_reads_the_value_set_on_its_signal() {
 	sys := dx_load('liveset')
 	mut s := zone_a(sys)
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	wire_live(mut s, 'zone_a', edge_node('zone_a'), [])
 	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{})
 	e.step(0, fn (f transport.CanFrame) bool {
 		return true
@@ -739,7 +803,7 @@ fn test_a_live_did_reads_the_start_value_the_frame_carries() {
 	sys := dx_load('livestart')
 	mut s := zone_a(sys)
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'zone_a')
+	wire_live(mut s, 'zone_a', edge_node('zone_a'), [])
 	mut e := one_signal_engine('zone_a', 'SteeringAngle', 300, Fault{})
 	e.ecus[0].messages[0].signals = []
 	e.ecus[0].messages[0].msg.signals[0].has_start = true
@@ -764,12 +828,12 @@ fn test_a_wide_start_value_is_published_bit_for_bit() {
 		start_raw: 9007199254740993
 	}
 	clear_live()
-	want_live('zone_a', 'Wide')
+	want_live(edge_node('zone_a'), 'Wide')
 	e.step(0, fn (f transport.CanFrame) bool {
 		return true
 	})
 	publish_live('inproc:EDGE', 'edge', &e)
-	v := live_value('inproc:EDGE', 'edge', 'zone_a', 'Wide') or { panic('not published') }
+	v := live_value('', [edge_node('zone_a')], 'Wide') or { panic('not published') }
 	assert v.bits == 9007199254740993
 	clear_live()
 }
@@ -918,7 +982,7 @@ fn test_a_published_live_value_keeps_a_u64_past_i64_and_rounds_a_fraction() {
 		]
 	})
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'big')
+	wire_live(mut s, 'big', edge_node('big'), [])
 	mut e := Engine{
 		ecus: [
 			SimEcu{
@@ -956,7 +1020,7 @@ fn test_a_live_did_follows_a_signal_without_a_generator_back_to_raw_zero() {
 		dids: [live_did(0x0102, 'Temp', uds.FieldSpec{ width: 2, signed: true })]
 	})
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'bare')
+	wire_live(mut s, 'bare', edge_node('bare'), [])
 	mut m := live_msg(0x141, candb.Signal{
 		name:   'Temp'
 		length: 8
@@ -989,7 +1053,7 @@ fn test_a_live_did_on_a_multiplexed_signal_waits_for_its_page() {
 			live_did(0x0202, 'Page2', uds.FieldSpec{ width: 1 })]
 	})
 	clear_live()
-	wire_live(mut s, 'inproc:EDGE', 'edge', 'mux')
+	wire_live(mut s, 'mux', edge_node('mux'), [])
 	page := fn (name string, v int) candb.Signal {
 		return candb.Signal{
 			name:              name

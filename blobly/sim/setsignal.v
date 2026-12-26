@@ -34,39 +34,41 @@ mut:
 	gen      u64 // moved by every change
 }
 
-// Control is a signal of a node a tester controls: the value it is held at, and the server it was
+// Control is a signal of an ECU a tester controls: the value it is held at, and the server it was
 // last taken through. The ECU has one signal of a name, whichever of its servers — on two rows, or
-// on CAN and DoIP — a tester asks and on however many rows it is simulated, so every row's frames
-// carry it.
+// on CAN and DoIP — a tester asks and on however many rows it is simulated, so the frames of every
+// simulated node that is the ECU carry it: `nodes`, by sim_node_key, since a name does not say
+// which ECU a node is (simulations_of).
 struct Control {
-	node   string
+	ecu    string
 	signal string
+	nodes  []string
 	value  i64
 	by     voidptr
 }
 
-// index_of is the control of a node's signal, -1 for none; the table's lock held.
-fn (t &ValueTable) index_of(node string, signal string) int {
+// index_of is the control of an ECU's signal, -1 for none; the table's lock held.
+fn (t &ValueTable) index_of(ecu string, signal string) int {
 	for i, c in t.controls {
-		if c.node == node && c.signal == signal {
+		if c.ecu == ecu && c.signal == signal {
 			return i
 		}
 	}
 	return -1
 }
 
-fn (mut t ValueTable) held(node string, signal string) ?i64 {
+fn (mut t ValueTable) held(ecu string, signal string) ?i64 {
 	t.mu.lock()
 	defer {
 		t.mu.unlock()
 	}
-	i := t.index_of(node, signal)
+	i := t.index_of(ecu, signal)
 	return if i >= 0 { t.controls[i].value } else { none }
 }
 
 fn (mut t ValueTable) hold(c Control) {
 	t.mu.lock()
-	i := t.index_of(c.node, c.signal)
+	i := t.index_of(c.ecu, c.signal)
 	if i >= 0 {
 		t.controls[i] = c
 	} else {
@@ -76,11 +78,11 @@ fn (mut t ValueTable) hold(c Control) {
 	t.mu.unlock()
 }
 
-// give_back lets go of a node's signal; `by`: only where that server took it last, nil for
+// give_back lets go of an ECU's signal; `by`: only where that server took it last, nil for
 // whichever did.
-fn (mut t ValueTable) give_back(node string, signal string, by voidptr) {
+fn (mut t ValueTable) give_back(ecu string, signal string, by voidptr) {
 	t.mu.lock()
-	i := t.index_of(node, signal)
+	i := t.index_of(ecu, signal)
 	if i >= 0 && (by == unsafe { nil } || t.controls[i].by == by) {
 		t.controls.delete(i)
 		t.gen++
@@ -96,12 +98,12 @@ fn (mut t ValueTable) end_controls() {
 	t.mu.unlock()
 }
 
-// with_controls is a message's set values followed by the controls of its signals, which so win;
-// the table's lock held.
+// with_controls is the set values of a message of the simulated node `node` (sim_node_key)
+// followed by the controls of its signals, which so win; the table's lock held.
 fn (t &ValueTable) with_controls(vs []SetValue, node string, msg candb.Message) []SetValue {
 	mut out := vs.clone()
 	for c in t.controls {
-		if c.node == node && msg.signals.any(it.name == c.signal) {
+		if node in c.nodes && msg.signals.any(it.name == c.signal) {
 			out << SetValue{
 				signal:  c.signal
 				value:   f64(c.value)
@@ -168,11 +170,12 @@ fn (mut t ValueTable) apply_to(iface string, mut e Engine, fresh bool) {
 	}
 	e.value_gen = t.gen
 	for i := 0; i < e.ecus.len; i++ {
+		node := if t.controls.len > 0 { sim_node_key(iface, e.row, e.ecus[i].name) } else { '' }
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := fault_key(iface, e.ecus[i].name, e.ecus[i].messages[j].msg.name)
 			mut vs := t.values[k] or { []SetValue{} }
 			if t.controls.len > 0 {
-				vs = t.with_controls(vs, e.ecus[i].name, e.ecus[i].messages[j].msg)
+				vs = t.with_controls(vs, node, e.ecus[i].messages[j].msg)
 			}
 			e.ecus[i].messages[j].set = vs
 		}
