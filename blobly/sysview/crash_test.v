@@ -94,3 +94,22 @@ fn test_a_refused_access_is_told_as_one() {
 	own := '01020702' + '01040d00' + '08021234' + '08025679' + '20400100' + '00008200' + '00000801'
 	assert d.decode_did(0x0121, hex(own)) == 'core 1, thread 7, handler 260: the chip refused its write to 0x20400100, at 0x08021234, called from 0x08025679, CFSR 0x00008200, access 0x00000801, 2 crashes in a row'
 }
+
+// The watchdog ended the run: which threads were late, and what ran when that was found.
+fn test_a_hang_says_who_was_late_and_what_ran() {
+	d := parse_ecu_desc(toml.parse_text(crash_toml) or { panic(err) }, crash_sigs)
+	at := '08021234' + '08025679' + '00000000' + '00000000'
+	nowhere := '00'.repeat(16)
+	// the bytes blobly_emb's ecu/crash_test.v holds its layout to: the comm thread loops above two others
+	assert d.decode_did(0x0121, hex('00010101' + 'ffff0800' + at + '00000006')) == 'core 0: threads 2 and 3 made no pass in time; thread 1 was running, at 0x08021234, called from 0x08025679'
+	assert d.decode_did(0x0121, hex('00010202' + '00040800' + at + '00000002')) == 'core 0: thread 2 made no pass in time; thread 2, handler 4 was running, at 0x08021234, called from 0x08025679, 2 crashes in a row'
+	assert d.decode_did(0x0121, hex('00010001' + 'ffff0800' + nowhere + '80000005')) == 'core 0: threads 1, 3 and 32 made no pass in time; nothing was running'
+	assert d.decode_did(0x0121, hex('00010001' + 'ffff081b' + at + '00000001')) == 'core 0: thread 1 made no pass in time; interrupt 27 was running, at 0x08021234, called from 0x08025679'
+}
+
+// The hardware watchdog: what ran, on a chip that warns before it resets, else no more than that.
+fn test_a_reset_by_the_hardware_watchdog() {
+	d := parse_ecu_desc(toml.parse_text(crash_toml) or { panic(err) }, crash_sigs)
+	assert d.decode_did(0x0121, hex('00010101' + 'ffff0900' + '08021234' + '08025679' + '00'.repeat(12))) == 'core 0: the hardware watchdog was not fed; thread 1 was running, at 0x08021234, called from 0x08025679'
+	assert d.decode_did(0x0121, hex('00010001' + 'ffff0900' + '00'.repeat(20))) == 'core 0: the hardware watchdog was not fed; what was running is not known'
+}
