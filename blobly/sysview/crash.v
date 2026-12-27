@@ -11,7 +11,7 @@ const crash_fields = [
 	Field{'thread', 'u8'}, // its id in the node's trace manifest
 	Field{'count', 'u8'}, // crashes in a row, this one included
 	Field{'handler', 'u16'}, // its id in the manifest
-	Field{'exception', 'u8'}, // the exception that ended it, or crash_refused, crash_hung, crash_watchdog
+	Field{'exception', 'u8'}, // the exception that ended it, or crash_refused, or one of crash_hung, crash_watchdog, crash_silent
 	Field{'interrupt', 'u8'}, // the vector number of the interrupt it happened in, 0 = none
 	Field{'pc', 'u32'},
 	Field{'lr', 'u32'},
@@ -29,6 +29,7 @@ const crash_refused = 13
 // nor these: the node's watchdog ended the run (blobly_emb's docs/watchdog.md)
 const crash_hung = 8 // a thread made no pass for longer than it may
 const crash_watchdog = 9 // the hardware watchdog was not fed: not even the kernel's tick ran
+const crash_silent = 10 // the second core stopped: the main core wrote its record, and knows nothing more
 
 // refused_access is the access the chip refused: a write or a read, and where to.
 fn refused_access(v map[string]u32) string {
@@ -64,6 +65,9 @@ fn late_threads(mask u32) string {
 // watchdog_text is a run the watchdog ended: what it found, then what ran at that moment, which is the
 // culprit where a thread loops, and nothing where one waits for what never comes.
 fn watchdog_text(v map[string]u32, where string) string {
+	if v['exception'] == crash_silent {
+		return 'core ${v['core']} stopped altogether, and nothing more is known of it'
+	}
 	hung := v['exception'] == crash_hung
 	what := if hung {
 		'${late_threads(v['hfsr'])} made no pass in time'
@@ -113,7 +117,7 @@ fn crash_text(data []u8) string {
 		else { 'exception ${v['exception']}' }
 	}
 	mut s := 'core ${v['core']}, ${where}: ${what} at 0x${v['pc']:08X}, called from 0x${v['lr']:08X}'
-	if v['exception'] in [crash_hung, crash_watchdog] {
+	if v['exception'] in [crash_hung, crash_watchdog, crash_silent] {
 		s = watchdog_text(v, where)
 	} else if v['exception'] == crash_refused {
 		if v['cfsr'] == 0 { // no core took a fault, so there is no program to name

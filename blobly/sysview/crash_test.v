@@ -113,3 +113,10 @@ fn test_a_reset_by_the_hardware_watchdog() {
 	assert d.decode_did(0x0121, hex('00010101' + 'ffff0900' + '08021234' + '08025679' + '00'.repeat(12))) == 'core 0: the hardware watchdog was not fed; thread 1 was running, at 0x08021234, called from 0x08025679'
 	assert d.decode_did(0x0121, hex('00010001' + 'ffff0900' + '00'.repeat(20))) == 'core 0: the hardware watchdog was not fed; what was running is not known'
 }
+
+// A second core that stopped altogether: its record is the main core's, and says that and no more.
+fn test_a_second_core_that_stopped() {
+	d := parse_ecu_desc(toml.parse_text(crash_toml) or { panic(err) }, crash_sigs)
+	assert d.decode_did(0x0121, hex('01020001' + 'ffff0a00' + '00'.repeat(20))) == 'core 1 stopped altogether, and nothing more is known of it'
+	assert d.decode_did(0x0121, hex('01020003' + 'ffff0a00' + '00'.repeat(20))) == 'core 1 stopped altogether, and nothing more is known of it, 3 crashes in a row'
+}
