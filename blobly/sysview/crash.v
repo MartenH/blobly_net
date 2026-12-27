@@ -1,6 +1,6 @@
 module sysview
 
-// What a node says of the crash it restarted from: blobly_emb's `[[did]] crash = true` (its
+// What a node says of the crash or the hang it restarted from: blobly_emb's `[[did]] crash = true` (its
 // ecu/crash.v lays the 28 bytes out, docs/lifecycle.md "A crash" says when it is filled) and its
 // `[[fault]] on = "crash"`, the DTC of the same crash.
 
@@ -11,13 +11,13 @@ const crash_fields = [
 	Field{'thread', 'u8'}, // its id in the node's trace manifest
 	Field{'count', 'u8'}, // crashes in a row, this one included
 	Field{'handler', 'u16'}, // its id in the manifest
-	Field{'exception', 'u8'}, // the exception that ended it, or crash_refused
+	Field{'exception', 'u8'}, // the exception that ended it, or crash_refused, crash_hung, crash_watchdog
 	Field{'interrupt', 'u8'}, // the vector number of the interrupt it happened in, 0 = none
 	Field{'pc', 'u32'},
 	Field{'lr', 'u32'},
 	Field{'address', 'u32'}, // what the instruction tried to reach, 0 = not known
 	Field{'cfsr', 'u32'},
-	Field{'hfsr', 'u32'}, // with crash_refused, the access that was refused
+	Field{'hfsr', 'u32'}, // with crash_refused, the access that was refused; with crash_hung, the late threads
 ]
 
 const crash_no_thread = 0 // in an interrupt, or before the kernel ran
@@ -26,6 +26,9 @@ const crash_no_handler = 0xFFFF
 // no exception of a core's: the chip itself refused one of its bus masters an access (blobly_emb's
 // boards/common/crash.h, CRASH_REFUSED)
 const crash_refused = 13
+// nor these: the node's watchdog ended the run (blobly_emb's docs/watchdog.md)
+const crash_hung = 8 // a thread made no pass for longer than it may
+const crash_watchdog = 9 // the hardware watchdog was not fed: not even the kernel's tick ran
 
 // refused_access is the access the chip refused: a write or a read, and where to.
 fn refused_access(v map[string]u32) string {
@@ -41,6 +44,40 @@ fn refused_master(v map[string]u32) string {
 		3 { 'the security core' }
 		else { 'bus master ${v['hfsr'] & 0xF}' }
 	}
+}
+
+// late_threads names the threads that made no pass: bit 0 is thread 1.
+fn late_threads(mask u32) string {
+	mut ids := []string{}
+	for i in 0 .. 32 {
+		if mask & (u32(1) << i) != 0 {
+			ids << '${i + 1}'
+		}
+	}
+	return match ids.len {
+		0 { 'a thread' }
+		1 { 'thread ${ids[0]}' }
+		else { 'threads ${ids[..ids.len - 1].join(', ')} and ${ids.last()}' }
+	}
+}
+
+// watchdog_text is a run the watchdog ended: what it found, then what ran at that moment, which is the
+// culprit where a thread loops, and nothing where one waits for what never comes.
+fn watchdog_text(v map[string]u32, where string) string {
+	hung := v['exception'] == crash_hung
+	what := if hung {
+		'${late_threads(v['hfsr'])} made no pass in time'
+	} else {
+		'the hardware watchdog was not fed'
+	}
+	running := if v['thread'] != crash_no_thread || v['interrupt'] != 0 {
+		'${where} was running, at 0x${v['pc']:08X}, called from 0x${v['lr']:08X}'
+	} else if hung {
+		'nothing was running'
+	} else {
+		'what was running is not known'
+	}
+	return 'core ${v['core']}: ${what}; ${running}'
 }
 
 // crash_text is the value in words.
@@ -76,7 +113,9 @@ fn crash_text(data []u8) string {
 		else { 'exception ${v['exception']}' }
 	}
 	mut s := 'core ${v['core']}, ${where}: ${what} at 0x${v['pc']:08X}, called from 0x${v['lr']:08X}'
-	if v['exception'] == crash_refused {
+	if v['exception'] in [crash_hung, crash_watchdog] {
+		s = watchdog_text(v, where)
+	} else if v['exception'] == crash_refused {
 		if v['cfsr'] == 0 { // no core took a fault, so there is no program to name
 			s = 'the chip refused a ${refused_access(v)} by ${refused_master(v)}'
 		} else {
