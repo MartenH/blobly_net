@@ -4,7 +4,8 @@
 // named once (`under_test:`) so every bus simulates each other node its database gives a
 // message to send. It writes references, never a copy of a database. With a recording, each bus
 // also gets the profile the recording teaches (learn.v), a file beside the project its row names
-// with `learned:`.
+// with `learned:`. A node the ECU under test sends diagnostic requests to gets the server that
+// answers them (diag.v).
 module restbus
 
 import arrays
@@ -224,8 +225,9 @@ fn counted(n int, one string, many string) string {
 // database; and what cover_file says of the whole. A bus is learned from the recorded bus its
 // plan names, else the one whose ids its databases define — of several, the one with the most
 // frames, the rest said. A bus that learns nothing gets no file; one with messages that came
-// on no cycle gets their frames as its track, in a file beside its profile.
-fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder string) !([]Profile, []string) {
+// on no cycle gets their frames as its track, in a file beside its profile. Also returned: per
+// row, the diagnostics of the recorded bus it learned from (diag.v), empty for a row with none.
+fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder string) !([]Profile, []DiagRead, []string) {
 	recording := plan.recording.trim_space()
 	mut pins := []Pin{}
 	for i, bp in plan.buses {
@@ -258,6 +260,7 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 	mut profiles := []Profile{}
 	mut notes := []string{}
 	mut files := []string{}
+	mut diag := []DiagRead{len: p.channels.len}
 	for i, row in p.channels {
 		// every row takes its name, learned or not, so a file is named as learned_files says
 		file := profile_file(folder, row.name, files)
@@ -273,6 +276,7 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 			}
 		}
 		l := b.learnt
+		diag[i] = b.diag
 		mut what := []string{}
 		if l.cycles > 0 {
 			what << counted(l.cycles, 'cycle its databases do not state', 'cycles its databases do not state')
@@ -335,7 +339,7 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 		notes << 'recorded bus ${m.bus}: read through no database: ${m.why}'
 	}
 	notes << rep.notes
-	return profiles, notes
+	return profiles, diag, notes
 }
 
 // create builds the project of a rest bus. `dir` is the directory its file will be in, which the
@@ -482,6 +486,7 @@ pub fn create(plan Plan, dir string) !Created {
 	made << project.under_test_notes(under_test, row_dbs)
 	// what the recording teaches each bus
 	mut profiles := []Profile{}
+	mut diag := []DiagRead{len: rows.len}
 	if plan.recording.trim_space() == '' {
 		for bp in plan.buses {
 			if bp.recorded.trim_space() != '' {
@@ -494,11 +499,18 @@ pub fn create(plan Plan, dir string) !Created {
 		} else {
 			'restbus'
 		}
-		learnt, taught := learn(plan, mut p, row_dbs, folder)!
+		learnt, read, taught := learn(plan, mut p, row_dbs, folder)!
 		profiles = learnt.clone()
+		diag = read.clone()
 		made << taught
-		p.version = project.version_for(p)
 	}
+	// the nodes that answer the ECU under test's diagnostic requests, each with its server
+	for i, db in row_dbs {
+		nodes, said_of := diagnostics(db, under_test, p.channels[i], diag[i])
+		p.channels[i].nodes << nodes
+		made << said_of.map('${p.channels[i].name}: ${it}')
+	}
+	p.version = project.version_for(p)
 	return Created{
 		project:  p
 		notes:    arrays.append(arrays.append(made, notes), said)

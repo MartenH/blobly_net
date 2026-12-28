@@ -143,6 +143,7 @@ pub:
 	// the frames of the messages `learnt` leaves to the track, from the recording's first frame
 	// on any bus read through a database, over the span all those buses share
 	track project.Track
+	diag DiagRead // a learning meter's: the bus's diagnostics (diag.v)
 }
 
 // Fields is a window's counter and checksum, and what the first judged frame held in them.
@@ -235,6 +236,7 @@ mut:
 	// transfers are filed in
 	groups    map[u32]int
 	ctp       isotp.Rejoiner // the messages the database carries by CAN TP, rejoined
+	diag      DiagRead // a learning meter's: who answers the ECU under test's diagnostic requests
 	frames    u64
 	remote    u64
 	transfers u64
@@ -263,6 +265,7 @@ fn meter_of(db candb.Database, under_test []string, learn bool) Meter {
 		learn:      learn
 		walker:     player.new_walker(db, under_test, true)
 		ctp:        project.tp_rejoiner(db)
+		diag:       if learn { diag_read(db, under_test) } else { DiagRead{} }
 	}
 }
 
@@ -301,6 +304,9 @@ pub fn (mut m Meter) add(read transport.CanFrame, read_s f64) {
 	if dec.verdict == .drop_remote {
 		m.remote++
 		return
+	}
+	if m.learn {
+		m.diag.add(&m.db, read, read_s, dec)
 	}
 	// a message the database carries by CAN TP is read once whole, at its transfer's beginning;
 	// its other frames, and the Flow Control that answers them, are the transport's
@@ -574,5 +580,6 @@ pub fn (m &Meter) done(bus string, name string, database string) BusReport {
 		missing:   missing
 		silent:    silent
 		learnt:    if m.learn { m.learnt() } else { Learnt{} }
+		diag:      m.diag
 	}
 }

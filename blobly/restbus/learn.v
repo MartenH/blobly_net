@@ -191,7 +191,8 @@ fn cycle_of(ms f64) int {
 // sends a message from the database, so one the database gives no cycle whose transfers it would
 // not go out as (misfits: another length, another address) is the track's though it came on a
 // cycle; with a cycle in the database it is sent as the database says, and counted in `misfits`.
-// Left out: the frame a node announces network management on, sent as its NM PDU. A message
+// Left out: the frame a node announces network management on, sent as its NM PDU, and the message
+// a node answers the ECU under test's diagnostic requests on, sent when asked (diag.v). A message
 // recorded under several identities — a J1939 group from several source addresses, or to several
 // — is read from the one with the most frames and transfers, and its track holds that one's
 // frames and every transfer of the group from that address. A profile is by name: of several messages of one name
@@ -219,10 +220,12 @@ pub fn (m &Meter) learnt() Learnt {
 	mut carried := []Carried{}
 	mut misfits := 0
 	mut named := map[string]bool{}
+	answers := m.diag.answers()
 	for msg in m.db.messages {
 		i := of[wire_key(msg.id, msg.ext)] or { continue }
 		t := m.tracks[i]
-		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0 {
+		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0
+			|| msg.diag.kind == .response || wire_key(msg.id, msg.ext) in answers {
 			continue
 		}
 		named[msg.name] = true
