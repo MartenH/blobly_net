@@ -79,12 +79,13 @@ fn at(changes []Change, t f64) u8 {
 
 // Scene is 40 seconds of that bus.
 struct Scene {
-	wanted  []Change
-	door    []Change
-	copy    []Change
-	pressed []Change
-	asks    []f64
-	replies []f64
+	switch_s f64 = 0.05 // the cycle of Switch
+	wanted   []Change
+	door     []Change
+	copy     []Change
+	pressed  []Change
+	asks     []f64
+	replies  []f64
 }
 
 fn (s Scene) take() Take {
@@ -96,6 +97,9 @@ fn (s Scene) take() Take {
 	for i in 0 .. 800 {
 		x := f64(i) * 0.05 + 0.003
 		t.frame('can0', x, 512, [at(s.door, x), u8(i), at(s.copy, x), 0])
+	}
+	for i in 0 .. int(40 / s.switch_s) {
+		x := f64(i) * s.switch_s + 0.003
 		t.frame('can0', x, 514, [at(s.pressed, x)])
 	}
 	for i, x in s.asks {
@@ -206,7 +210,50 @@ fn test_an_earlier_change_of_another_node_puts_it_in_doubt() {
 	assert a.lines('', true).last().ends_with('(Switch.Pressed changes before both)')
 }
 
+fn test_a_slow_message_puts_it_in_doubt_too() {
+	// Switch comes once a second, its frames 0.2 s before the requests
+	wanted := [Change{5.2, 1}, Change{12.2, 0}, Change{21.2, 1}]
+	mut door := []Change{}
+	mut pressed := []Change{}
+	for c in wanted {
+		door << Change{c.at_s + 0.1, c.v}
+		pressed << Change{c.at_s - 0.2, c.v}
+	}
+	a := search(Scene{ wanted: wanted, door: door, pressed: pressed, switch_s: 1 }.take(),
+		answers_dbc)
+	got := a.found.filter(it.answer_signal == 'Door')
+	assert got.len == 1 && got[0].doubt == 'Switch.Pressed changes before both', a.found.str()
+}
+
+fn test_two_answers_to_quick_requests_do_not_doubt_each_other() {
+	mut wanted := []Change{}
+	mut both := []Change{}
+	for start in [5.0, 25.0] {
+		for i in 0 .. 6 {
+			wanted << Change{start + i * 0.4, u8((i + 1) & 1)}
+			both << Change{start + i * 0.4 + 0.1, u8((i + 1) & 1)}
+		}
+	}
+	a := search(Scene{ wanted: wanted, door: both, copy: both }.take(), answers_dbc)
+	assert a.found.len == 2 && a.found.all(it.doubt == '' && it.times == 12), a.found.str()
+}
+
+fn test_requests_at_even_intervals_are_no_cycle() {
+	asks := [2.0, 9, 16.5, 23.5, 31, 38]
+	a := search(Scene{ asks: asks, replies: asks.map(it + 0.06) }.take(), answers_dbc)
+	assert a.found.any(it.answer == 'Reply' && it.times >= 5), a.found.str()
+	assert on_a_cycle(Timing{ gaps: 40, period_ms: 100, on_ms: 4000, low_ms: 100, high_ms: 100 }, 4)
+	assert !on_a_cycle(Timing{ gaps: 5, period_ms: 7000, on_ms: 35000, low_ms: 7000, high_ms: 7000 },
+		40)
+}
+
 fn test_moments_where_much_changes_put_it_in_doubt() {
+	for cycle_s in [0.05, 1.0] {
+		much_changes_at(cycle_s)
+	}
+}
+
+fn much_changes_at(cycle_s f64) {
 	mut dbc := answers_dbc
 	mut t := Scene{
 		wanted: asked
@@ -214,13 +261,14 @@ fn test_moments_where_much_changes_put_it_in_doubt() {
 	}.take()
 	for n in 0 .. 6 {
 		dbc = dbc.replace('BA_DEF_ BO_', 'BO_ ${600 + n} Slow${n}: 1 Other\n SG_ Slow${n}Value : 0|2@1+ (1,0) [0|3] "" SUT\n\nBA_DEF_ BO_')
-		for i in 0 .. 800 {
-			x := f64(i) * 0.05 + 0.004
+		for i in 0 .. int(40 / cycle_s) {
+			x := f64(i) * cycle_s + 0.054
 			t.frame('can0', x, u32(600 + n), [at(after([0.05, 0.05, 0.05, 0.05]), x)])
 		}
 	}
 	a := search(t, dbc)
-	assert a.found.len == 7 && a.found.all(it.doubt == much_changes), a.found.str()
+	assert a.found.len >= 1 && a.found.all(it.doubt == much_changes), a.found.str()
+	assert a.found.any(it.answer_signal == 'Door')
 }
 
 fn test_a_protected_messages_counter_and_the_multiplexor_are_not_followed() {

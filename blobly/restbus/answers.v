@@ -33,6 +33,9 @@ const chance_limit = 0.01
 const answer_within_s = 0.5
 const cycle_within_s = 1.0
 
+// cycle_gaps is the fewest gaps a message slower than cycle_within_s is called cyclic on here.
+const cycle_gaps = 10
+
 // moves_cap is the most changes of one signal kept, and values_cap the most values it may take: a
 // signal past either is one that moves all the time, a measured value or a counter.
 const moves_cap = 1000
@@ -176,6 +179,7 @@ struct Series {
 	to     []u64
 	window f64 // as an answer: how long after a request it still counts
 	cover  f64 // the share of the recording from which it comes within that window
+	near   f64 // the same, within answer_within_s
 }
 
 // Pair is a request and an answer that passed, by their places in the search's lists.
@@ -387,6 +391,12 @@ fn (s Search) moved(req Series, by f64) Series {
 	}
 }
 
+// on_a_cycle is whether a message the database gives no cycle came on one: a short one, or one
+// kept up long enough that a few requests made at even intervals are not taken for it.
+fn on_a_cycle(t Timing, span_s f64) bool {
+	return t.periodic(span_s) && (t.period_ms <= cycle_within_s * 1000 || t.gaps >= cycle_gaps)
+}
+
 // series_of is the signals' changes and the messages' frames of the meter's tracks of `owner`.
 fn (m &Meter) series_of(owner Owner) []Series {
 	span := m.last_s - m.first_s
@@ -396,7 +406,7 @@ fn (m &Meter) series_of(owner Owner) []Series {
 			continue
 		}
 		timing := t.gaps.timing()
-		if t.s.cycle_ms == 0 && t.came.at.len > 0 && !timing.periodic(span) {
+		if t.s.cycle_ms == 0 && t.came.at.len > 0 && !on_a_cycle(timing, span) {
 			out << m.series(i, -1, t.came, answer_within_s)
 		}
 		cycle := if timing.steady() { timing.period_ms / 1000 } else { 0.0 }
@@ -417,6 +427,7 @@ fn (m &Meter) series(track int, sig int, moves Moves, window f64) Series {
 		to:     moves.to
 		window: window
 		cover:  covered(moves.at, window, m.first_s, m.last_s)
+		near:   covered(moves.at, answer_within_s, m.first_s, m.last_s)
 	}
 }
 
@@ -445,13 +456,17 @@ fn (m &Meter) answers() Answers {
 	mut doubts := map[int]string{}
 	mut found := []Answer{cap: pairs.len}
 	busy := m.busy_moments(others)
+	mut answers_of := map[int][]int{} // by request
+	for p in pairs {
+		answers_of[p.req] << p.ans
+	}
 	for p in pairs {
 		if p.req !in doubts {
 			doubts[p.req] = if busy.around(requests[p.req].at) { much_changes } else { '' }
 		}
 		mut doubt := doubts[p.req]
 		if doubt == '' {
-			if e := s.earlier(requests[p.req], p.ans) {
+			if e := s.earlier(requests[p.req], answers_of[p.req]) {
 				doubt = '${m.word(others[e])} changes before both'
 			}
 		}
@@ -476,14 +491,15 @@ fn (m &Meter) answers() Answers {
 const much_changes = 'much of the bus changes at the same moments'
 
 // earlier is another node's series that comes before the request as an answer comes after one,
-// and rarely without it: what may have caused both the request and the answer `ans`.
-fn (s Search) earlier(req Series, ans int) ?int {
+// and rarely without it: what may have caused both the request and its answers. None of `answers`,
+// what follows the request itself: it comes before the next one where the requests come quickly.
+fn (s Search) earlier(req Series, answers []int) ?int {
 	for i, x in s.answers {
-		if i == ans || !led(x.at, req.at, answer_within_s) {
+		if i in answers || !led(x.at, req.at, answer_within_s) {
 			continue
 		}
 		hits := with_one_before(req.at, x.at, answer_within_s)
-		if hits >= needed(req.at.len) && at_random(req.at.len, hits, x.cover) <= chance_limit {
+		if hits >= needed(req.at.len) && at_random(req.at.len, hits, x.near) <= chance_limit {
 			return i
 		}
 	}
@@ -527,7 +543,7 @@ struct Busy {
 fn (m &Meter) busy_moments(others []Series) Busy {
 	mut by := map[int][]f64{}
 	for x in others {
-		if x.sig >= 0 && x.cover <= slow_cover {
+		if x.sig >= 0 && x.near <= slow_cover {
 			by[x.track] << x.at
 		}
 	}
