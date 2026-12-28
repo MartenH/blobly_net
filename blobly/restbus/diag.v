@@ -22,6 +22,9 @@ const answer_within_s = 5.0
 const requests_cap = 2000
 const answers_cap = 64
 
+// with_sub_function is the services whose second byte carries the bit asking for no positive answer.
+const with_sub_function = [u8(0x10), 0x11, 0x19, 0x27, 0x28, 0x29, 0x31, 0x83, 0x85, 0x86, 0x87]
+
 // IsotpLog rejoins the messages one identity carries by ISO-TP, classic frames or CAN-FD, from a
 // log's frames in order.
 struct IsotpLog {
@@ -105,12 +108,13 @@ mut:
 
 // DiagId is one identity of the bus as its diagnostics are read.
 struct DiagId {
-	id     u32
-	ext    bool
-	owner  Owner
-	name   string // the database's message, '' for none
-	sender string // of a message another node sends: that node, '' where several send it
-	stated bool   // the database says the message is diagnostics
+	id       u32
+	ext      bool
+	owner    Owner
+	name     string // the database's message, '' for none
+	sender   string // of a message another node sends: that node, '' where several send it
+	stated   bool   // the database says the message is diagnostics
+	to_every bool   // and that it is a request to every node
 mut:
 	log     IsotpLog
 	longest int  // the longest frame seen on it
@@ -128,10 +132,11 @@ struct DiagSeen {
 	rx int
 	tx int
 mut:
-	n    u64
-	ex   []Exchange
-	of   map[string][]int // a request's exchanges, by their places in `ex`
-	lost u64              // exchanges of requests past requests_cap
+	n     u64
+	ex    []Exchange
+	of    map[string][]int // a request's exchanges, by their places in `ex`
+	lost  u64              // exchanges of requests past requests_cap
+	first bool             // it was the first to answer, once at least
 }
 
 // DiagRead reads one recorded bus's diagnostics, a frame at a time in the recording's order.
@@ -169,14 +174,15 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 		r.at[k] = i
 		m := if j := db.message_index(f.id, f.extended) { db.messages[j] } else { candb.Message{} }
 		r.ids << DiagId{
-			id:     f.id
-			ext:    f.extended
-			owner:  owner_of(dec.verdict)
-			name:   m.name
-			sender: if dec.senders.len == 1 { dec.senders[0] } else { '' }
-			stated: m.diag.kind != .none_
+			id:       f.id
+			ext:      f.extended
+			owner:    owner_of(dec.verdict)
+			name:     m.name
+			sender:   if dec.senders.len == 1 { dec.senders[0] } else { '' }
+			stated:   m.diag.kind != .none_
+			to_every: m.diag.kind == .functional
 			// attributed by its parameter group: J1939, and not this id's message
-			log:    IsotpLog{ bad: dec.by_pgn }
+			log:      IsotpLog{ bad: dec.by_pgn }
 		}
 	}
 	if r.ids[i].log.bad && !r.ids[i].stated {
@@ -207,9 +213,14 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 }
 
 // waits is whether the identity's last request, other than tester present, has no answer yet and
-// may still get one.
+// may still get one: one that asks for no positive answer gets none, unless the server has said it
+// works on it.
 fn (d DiagId) waits(t_s f64) bool {
-	return d.req.len > 0 && d.req[0] != 0x3E && d.by.len == 0 && t_s <= d.until
+	if d.req.len == 0 || d.req[0] == 0x3E || d.by.len > 0 || t_s > d.until {
+		return false
+	}
+	quiet := d.req.len > 1 && d.req[1] & 0x80 != 0 && d.req[0] in with_sub_function
+	return !quiet || d.until > d.req_s + answer_within_s
 }
 
 // answered takes message `resp` on identity `tx` as the answer to a request in flight: of the
@@ -265,6 +276,7 @@ fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 	}
 	r.n++
 	r.pairs[p].n++
+	r.pairs[p].first = r.pairs[p].first || r.ids[i].by.len == 1
 	r.pairs[p].keep(r.ids[i].req, resp, r.n)
 }
 
@@ -320,9 +332,12 @@ fn (d DiagId) is_diag() bool {
 	return d.stated || (!d.log.bad && 2 * d.diag >= d.msgs)
 }
 
-// seen is the pairs both of whose identities carry diagnostics.
+// seen is the pairs both of whose identities carry diagnostics. One that only ever answered after
+// another node did, and once, may have answered a request the recording does not hold: it counts
+// where the database says the request goes to every node.
 fn (r &DiagRead) seen() []DiagSeen {
-	return r.pairs.filter(r.ids[it.rx].is_diag() && r.ids[it.tx].is_diag())
+	return r.pairs.filter(r.ids[it.rx].is_diag() && r.ids[it.tx].is_diag()
+		&& (it.first || it.n > 1 || r.ids[it.rx].to_every))
 }
 
 // answers is the identities other nodes answered the ECU under test's requests on: sent when
@@ -831,9 +846,10 @@ fn own_pair(of []DiagPair) DiagPair {
 			tx, most = o, n
 		}
 	}
+	// one the recording never shows is no match for one it does
 	mut best := tx
-	for o in of.filter(it.tx == tx.tx && it.ext == tx.ext) {
-		if o.own_rank() > best.own_rank() {
+	for o in of.filter(it.tx == tx.tx && it.ext == tx.ext && (it.n > 0 || most == 0)) {
+		if (best.n == 0 && o.n > 0) || o.own_rank() > best.own_rank() {
 			best = o
 		}
 	}

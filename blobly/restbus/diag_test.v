@@ -422,3 +422,32 @@ fn test_a_counting_message_is_no_answer() {
 	assert nodes == [] && notes == []
 	assert r.learnt.messages.map(it.message) == ['R']
 }
+
+// A request that asks for no answer holds nothing back, and one answer that follows another
+// node's is no proof that both were asked.
+fn test_a_suppressed_request_and_a_stray_answer() {
+	db := candb.parse_dbc(four.replace('BO_ 1841 TQ: 8 Tele', 'BO_ 1841 TQ: 8 Gateway'))!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x3E), 0], [u8(0x7E), 0])
+	b.says(0x731, 0, [u8(0x85), 0x82])
+	b.asks(0x731, 0x739, [u8(0x3E), 0], [u8(0x7E), 0])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').rx == 0x730 && uds_of(nodes, 'Lamp').rx == 0x731
+	assert uds_of(nodes, 'Lamp').functional == 0
+	// the request to Lamp is missing from the recording
+	mut c := Bench{}
+	c.asks(0x730, 0x738, [u8(0x3E), 0], [u8(0x7E), 0])
+	c.says(0x739, 0, [u8(0x7E), 0])
+	only, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, c).diag)
+	assert only.map(it.name) == ['Door'] && uds_of(only, 'Door').rx == 0x730
+}
+
+// The id the recording shows a node asked on is its own, before a stated one never used.
+fn test_a_recorded_request_id_before_a_stated_one_never_used() {
+	text := os.read_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc'))!
+	db := candb.parse_dbc(text.replace('BO_ 1842 Gateway_All_Req', 'BO_ 1872 Real: 8 Gateway\n\nBO_ 1842 Gateway_All_Req'))!
+	mut b := Bench{}
+	b.asks(0x750, 0x738, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').rx == 0x750
+}
