@@ -263,29 +263,58 @@ pub fn track_path(learned_path string, file string) string {
 	return if os.is_abs_path(file) { file } else { os.join_path(os.dir(learned_path), file) }
 }
 
+// message_in is the message of `db` called `name` the track, its transfers rejoined, holds frames
+// of: of several with the name (a row's databases may each define one), the first it holds one
+// of, else the first.
+fn (t Track) message_in(db candb.Database, name string) ?candb.Message {
+	for m in db.messages {
+		if m.name == name && t.frames.any(it.id == m.id && it.ext == m.ext) {
+			return m
+		}
+	}
+	return db.message_named(name)
+}
+
 // track_notes is what of the row's track gives nothing to send, against `db`, the row's databases
 // merged: a tracked message the track holds no occurrence of, the frames in it that are no
-// tracked message's, and the transfers in it that are not whole (Track.rejoined).
+// tracked message's, and the transfers in it that are not whole (Track.rejoined) — and what it
+// does send that is no longer right: a message the database defines otherwise than when its
+// frames were recorded (LearnedMsg.layout), since they go out as the bytes they were.
 fn (ch Channel) track_notes(db candb.Database) []string {
 	track, broken := ch.track.rejoined(db)
 	mut notes := []string{}
 	mut ids := map[string]bool{}
 	mut empty := []string{}
+	mut moved := []string{} // defined otherwise since, its frames still sent
+	mut lost := []string{}  // defined otherwise since, under an identity the track has no frame of
 	for lm in ch.profile.messages {
 		if !lm.track {
 			continue
 		}
-		m := db.message_named(lm.message) or { continue }
+		m := track.message_in(db, lm.message) or { continue }
 		if m.tp.flow_only() {
 			continue // not sent by the track: Learned.unapplied says so
 		}
 		ids['${m.id}|${m.ext}'] = true
-		if track.of(m.id, m.ext).len == 0 {
+		held := track.of(m.id, m.ext).len > 0
+		if lm.layout != '' && lm.layout != m.payload_key() {
+			if held {
+				moved << lm.message
+			} else {
+				lost << lm.message
+			}
+		} else if !held {
 			empty << lm.message
 		}
 	}
 	if empty.len > 0 {
 		notes << 'the track holds no occurrence of ${names_listed(empty)}'
+	}
+	if moved.len > 0 {
+		notes << 'the databases have changed since the recording was read: ${names_listed(moved)} ${if moved.len == 1 { 'is' } else { 'are' }} defined otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again'
+	}
+	if lost.len > 0 {
+		notes << 'the databases have changed since the recording was read: ${names_listed(lost)} ${if lost.len == 1 { 'is' } else { 'are' }} defined otherwise, and the track holds no occurrence of ${if lost.len == 1 { 'it' } else { 'them' }} as defined now; create the rest bus from the recording again'
 	}
 	stray := track.frames.filter('${it.id}|${it.ext}' !in ids).len
 	if stray > 0 {

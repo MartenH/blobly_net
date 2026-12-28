@@ -81,21 +81,22 @@ The profile, one per bus, by message and signal **name**, so it follows a signal
 moves:
 
 ```yaml
-source: { recording: drive.mf4, bus: CAN1 }   # and, with the extract, the databases' content hashes
+source: { recording: drive.mf4, bus: CAN1 }
 track: { file: CAN1.log, span_s: 312.4 }      # phase 3: the frames, and how long the recording ran
 messages:
   - { message: WheelSpeeds, values: { WheelFL: 61.5, WheelFR: 61.4 } }   # declared cyclic
   - { message: LaneHeader,  cycle_ms: 70, values: { LaneCount: 2 } }     # no cycle in the database
-  - { message: Object00,    track: true }                                # non-periodic, phase 3
+  - { message: Object00,    track: true, layout: "9f2c…" }               # non-periodic, phase 3
 ```
 
 The track is a candump `.log`, the format the recorder already writes: only the frames of the
 tracked messages. The engine sends them at their recorded offsets on its own clock, looped, each
 through the node's normal send path.
 
-A profile names the database content it was extracted against. Start says when the database has
-changed since: learned cycles and values still apply by name, a track's payloads are raw bytes
-and need extracting again.
+A profile says how the database read each tracked message when it was extracted (`layout:`).
+Start says when the database reads one otherwise since: a track's payloads are raw bytes and need
+extracting again. Learned cycles and values apply by name whatever moved, so a change there is
+not said, and neither is one that changes no reading of a tracked payload.
 
 ## Phases
 
@@ -169,6 +170,8 @@ and need extracting again.
    connection, at its recorded length. A message the database gives no cycle stays the track's
    where its transfers are not what the database's message goes out as (another length,
    another address); with a cycle in the database it is sent as the database says, and said.
+   And the changed database ([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)): the
+   file keeps each tracked message's layout, and Start names those the database reads otherwise.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
    recording (a message of another node that follows a change in one of ours at a steady delay, a
    status signal that follows a request signal) are proposed as rules for a person to confirm;

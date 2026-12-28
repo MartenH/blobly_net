@@ -34,6 +34,9 @@ pub:
 	unpopulated []string
 	// sent at the occurrences the profile's track holds of it, not on a cycle or a change
 	track bool
+	// how the database read the message's payload when its frames were recorded into the track
+	// (candb.Message.payload_key), which holds their bytes; '' where the file does not say
+	layout string
 }
 
 // Learned is a row's profile.
@@ -51,7 +54,7 @@ pub:
 const learned_keys = ['source', 'track', 'messages']
 const learned_track_keys = ['file', 'span_s']
 const learned_source_keys = ['recording', 'bus']
-const learned_message_keys = ['message', 'cycle_ms', 'unpopulated', 'track', 'values']
+const learned_message_keys = ['message', 'cycle_ms', 'unpopulated', 'track', 'layout', 'values']
 
 // unknown_in names the keys of mapping `v` that `known` does not list.
 fn unknown_in(v yaml.Any, known []string, at string) []string {
@@ -82,7 +85,8 @@ fn number(v yaml.Any) ?f64 {
 // twice, a cycle that is not a whole number of milliseconds above 0, a value that is not a
 // number, an `unpopulated:` that is not a list of names, a `track:` that is not a mapping of a
 // file and a span above 0, a message's `track:` that is not true or false, or true where the
-// file names no track or the message states a cycle. An empty `cycle_ms:`, `unpopulated:`, `track:` or `values:` states nothing.
+// file names no track or the message states a cycle, a `layout:` that is not text. An empty
+// `cycle_ms:`, `unpopulated:`, `track:`, `layout:` or `values:` states nothing.
 pub fn parse_learned(text string) !(Learned, []string) {
 	doc := yaml.parse_text(text)!
 	if doc.root !is map[string]yaml.Any && doc.root !is yaml.Null {
@@ -165,12 +169,17 @@ pub fn parse_learned(text string) !(Learned, []string) {
 			if tracked.default_to(false).bool() && cycle > 0 {
 				return error('${name}: states a cycle_ms and track: true; the track sends it on no cycle')
 			}
+			layout := e.value('layout')
+			if layout !is yaml.Null && layout !is string {
+				return error('${name}: layout: ${layout.str()} is not text: quote it')
+			}
 			msgs << LearnedMsg{
 				message:     name
 				cycle_ms:    cycle
 				values:      values
 				unpopulated: str_list(e.value('unpopulated'), '${name}: unpopulated')!
 				track:       tracked.default_to(false).bool()
+				layout:      layout.default_to('').string()
 			}
 		}
 	} else if entries !is yaml.Null {
@@ -183,6 +192,27 @@ pub fn parse_learned(text string) !(Learned, []string) {
 		track_s:    track_s
 		messages:   msgs
 	}, notes
+}
+
+// with_layouts is the profile with the layout `db`, the database `track` was written through,
+// gives each tracked message.
+pub fn (l Learned) with_layouts(db candb.Database, track Track) Learned {
+	whole, _ := track.rejoined(db)
+	mut msgs := l.messages.clone()
+	for i, lm in l.messages {
+		if !lm.track {
+			continue
+		}
+		m := whole.message_in(db, lm.message) or { continue }
+		msgs[i] = LearnedMsg{
+			...lm
+			layout: m.payload_key()
+		}
+	}
+	return Learned{
+		...l
+		messages: msgs
+	}
 }
 
 // learned_num writes a value so that it reads back as the same number.
@@ -217,6 +247,10 @@ pub fn (l Learned) to_yaml() string {
 		}
 		if m.track {
 			b.writeln('    track: true')
+		}
+		if m.layout != '' {
+			// quoted: one of digits alone would read back as a number
+			b.writeln('    layout: ${yaml_flow_scalar(m.layout)}')
 		}
 		if m.values.len > 0 {
 			b.writeln('    values:')
