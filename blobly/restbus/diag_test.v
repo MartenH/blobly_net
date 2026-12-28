@@ -265,7 +265,8 @@ fn test_a_node_asked_on_two_ids() {
 	}
 	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
 	u := uds_of(nodes, 'Door')
-	assert u.rx == 0x730 && u.functional == 0x732 && u.dids.len == 1 && notes.len == 1
+	assert u.rx == 0x730 && u.functional == 0x732 && u.dids.len == 1
+	assert notes.len == 2 && notes[1].contains('All 0x732, a second request id'), notes.str()
 }
 
 // Of two ids sent to every node, the one the recording shows is served and the other said.
@@ -403,4 +404,21 @@ fn test_two_nodes_asked_the_same_at_once() {
 	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
 	assert uds_of(nodes, 'Door').dids[0].bytes == [u8(1)]
 	assert uds_of(nodes, 'Seat').dids[0].bytes == [u8(2)]
+}
+
+// Two cyclic messages that count in their first bytes look like a request and its answer once in
+// a while: neither is diagnostics, and the other node's is still learned.
+fn test_a_counting_message_is_no_answer() {
+	db := candb.parse_dbc(four)!
+	mut b := Bench{}
+	for i in 0 .. 600 {
+		b.t += 0.02
+		b.put(0x730, [u8(1), u8(i), 0, 0, 0, 0, 0, 0], false)
+		b.put(0x738, [u8(1), u8(i + 0x40), 0, 0, 0, 0, 0, 0], false)
+	}
+	r := read_of(db, b)
+	assert r.diag.pairs.len > 0
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, r.diag)
+	assert nodes == [] && notes == []
+	assert r.learnt.messages.map(it.message) == ['R']
 }

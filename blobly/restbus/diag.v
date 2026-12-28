@@ -119,6 +119,8 @@ mut:
 	until   f64   // when an answer to it must have begun
 	by      []int // the identities that answered it
 	long    bool  // a request took more than one frame
+	msgs    u64   // the messages on it, and how many of them were a request or answered one
+	diag    u64
 }
 
 // DiagSeen is a request identity and one that answered it, by their places in DiagRead.ids.
@@ -184,7 +186,9 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 		r.ids[i].longest = f.data.len
 	}
 	msg := r.ids[i].log.take(f.data, t_s) or { return }
+	r.ids[i].msgs++
 	if msg[0] >= 0x10 && player.is_request_sid(msg[0]) {
+		r.ids[i].diag++
 		// whoever asks: another tester's request has its own answer, which is not one to ours
 		if msg[0] == 0x3E && r.ids[i].waits(t_s) {
 			return // tester present, sent while the server works on what was asked before it
@@ -232,6 +236,9 @@ fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 			}
 			else {}
 		}
+	}
+	if open.len + shared.len > 0 {
+		r.ids[tx].diag++
 	}
 	mut of := if open.len > 0 { open.clone() } else { shared.clone() }
 	if of.len > 1 {
@@ -306,15 +313,16 @@ fn (r &DiagRead) pair(rx int, tx int) int {
 	return -1
 }
 
-// is_isotp is whether every frame on an identity was ISO-TP, or the database says it is
-// diagnostics.
-fn (d DiagId) is_isotp() bool {
-	return d.stated || !d.log.bad
+// is_diag is whether an identity carries diagnostics: the database says so, or every frame on it
+// was ISO-TP and most of its messages a request or an answer to one. A message of another kind may
+// look like either now and then, as one that counts in its first bytes does.
+fn (d DiagId) is_diag() bool {
+	return d.stated || (!d.log.bad && 2 * d.diag >= d.msgs)
 }
 
-// seen is the pairs both of whose identities carry ISO-TP and nothing else.
+// seen is the pairs both of whose identities carry diagnostics.
 fn (r &DiagRead) seen() []DiagSeen {
-	return r.pairs.filter(r.ids[it.rx].is_isotp() && r.ids[it.tx].is_isotp())
+	return r.pairs.filter(r.ids[it.rx].is_diag() && r.ids[it.tx].is_diag())
 }
 
 // answers is the identities other nodes answered the ECU under test's requests on: sent when
@@ -768,6 +776,10 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 		}
 		if lost > 0 {
 			notes << '${name}: ${lost} recorded exchanges are not read, past ${requests_cap} different requests'
+		}
+		if cfg.functional != 0 && !others[every].to_every {
+			o := others[every]
+			notes << '${name}: requests on ${message_name(db, o.rx, o.ext)}, a second request id, are answered as those sent to every node are: only one of a single frame, and with no word where the service or identifier is not supported'
 		}
 		for i, o in others {
 			if i != every || cfg.functional == 0 {

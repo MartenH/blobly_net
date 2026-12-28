@@ -582,7 +582,9 @@ What to know:
 
 - A node has one server: one request id of its own and one for requests to every node
   (`functional`), answered on one id. Where the recording shows more, those with the most
-  exchanges are served and the rest are said.
+  exchanges are served and the rest are said. A second request id that is not one for every node
+  is served by the rules of one that is: single frames only, and no answer where a service or an
+  identifier is not supported.
 - The server is the one every simulated ECU has: it grants any session, its security access uses
   [the reference key](security_access.md), so an ECU under test with a key of its own is
   refused, and memory reads (`0x23`) and I/O control (`0x2F`) are answered only where you declare
