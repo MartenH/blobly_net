@@ -1,0 +1,233 @@
+module restbus
+
+import os
+import blobly.candb
+import blobly.canlog
+import blobly.isotp
+import blobly.project
+import blobly.sim
+import blobly.transport
+
+// Bench is a bus's log being written: exchanges a tenth of a second apart.
+struct Bench {
+mut:
+	t  f64 = 1.0
+	es []canlog.LogEntry
+}
+
+fn (mut b Bench) put(id u32, data []u8, fd bool) {
+	b.t += 0.001
+	b.es << canlog.LogEntry{
+		t_s:   b.t
+		iface: 'can1'
+		frame: transport.CanFrame{
+			id:   id
+			data: data
+			fd:   fd
+		}
+	}
+}
+
+// says puts a message on `id` as its sender's classic frames, Flow Control on `fc` where long.
+fn (mut b Bench) says(id u32, fc u32, msg []u8) {
+	if msg.len <= 7 {
+		mut d := [u8(msg.len)]
+		d << msg
+		for d.len < 8 {
+			d << 0xCC
+		}
+		b.put(id, d, false)
+		return
+	}
+	for i, d in isotp.carried_frames(msg) or { panic(err) } {
+		b.put(id, d, false)
+		if i == 0 {
+			b.put(fc, [u8(0x30), 0, 0, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC], false)
+		}
+	}
+}
+
+fn (mut b Bench) asks(rx u32, tx u32, req []u8, resp []u8) {
+	b.t += 0.1
+	b.says(rx, tx, req)
+	b.says(tx, rx, resp)
+}
+
+const vin = 'YV1AB12C3D4567890'
+
+fn vin_answer() []u8 {
+	mut v := [u8(0x62), 0xF1, 0x90]
+	v << vin.bytes()
+	return v
+}
+
+fn demo_db() candb.Database {
+	return candb.load_dbc_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc')) or { panic(err) }
+}
+
+fn read_of(db candb.Database, b Bench) BusReport {
+	mut m := new_learning_meter(db, ['Gateway'])
+	for e in b.es {
+		m.add(e.frame, e.t_s)
+	}
+	return m.done('can1', '', 'demo')
+}
+
+// The databases alone say who answers whom: by DiagConnection, else by who receives the request;
+// a functional request reaches its receivers. What they answer with is not in a database.
+fn test_the_databases_state_the_servers() {
+	nodes, notes := diagnostics(demo_db(), ['Gateway'], project.Channel{}, DiagRead{})
+	assert nodes == [
+		project.NodeCfg{
+			name: 'Door'
+			uds:  project.UdsCfg{
+				rx:         0x730
+				tx:         0x738
+				functional: 0x732
+			}
+		},
+		project.NodeCfg{
+			name: 'Seat'
+			uds:  project.UdsCfg{
+				rx:         0x731
+				tx:         0x739
+				functional: 0x732
+			}
+		},
+	]
+	assert notes == [
+		'Door answers the diagnostic requests Gateway sends it (Gateway_Door_Req 0x730, answered on Door_Gateway_Resp 0x738): its databases state no DID, DTC or routine, so a request for one is refused; list them in its `uds:`',
+		'Seat answers the diagnostic requests Gateway sends it (Gateway_Seat_Req 0x731, answered on Seat_Gateway_Resp 0x739): its databases state no DID, DTC or routine, so a request for one is refused; list them in its `uds:`',
+	]
+	// the ECU under test asked by another node is its own business
+	none_, said := diagnostics(demo_db(), ['Door'], project.Channel{}, DiagRead{})
+	assert none_ == [] && said == []
+}
+
+fn test_a_request_with_no_answer_or_several_is_said() {
+	db := candb.parse_dbc('BU_: E A B\nBO_ 1 Q: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" A,B\nBO_ 2 RA: 8 A\nBO_ 3 RB: 8 B\nBO_ 4 Q2: 8 E\nBA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagRequest" BO_ 4 1;\nBA_ "DiagResponse" BO_ 2 1;\nBA_ "DiagResponse" BO_ 3 1;\n')!
+	nodes, notes := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
+	assert nodes == []
+	assert notes == ['diagnostic request Q (0x001): its answer may be RA or RB',
+		'diagnostic request Q2 (0x004): no DiagResponse message of another node is its answer']
+}
+
+// two messages naming each other's id for their Flow Control are a pair, and an answer whose Flow
+// Control comes elsewhere is said
+fn test_can_tp_pairs_a_request_with_its_answer() {
+	base := 'BU_: E A B\nBO_ 1 Q: 64 E\nBO_ 2 RA: 64 A\nBO_ 3 RB: 64 B\nBA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_DEF_ BO_ "CanTpFcFrameId" HEX 0 2147483647;\nBA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagResponse" BO_ 2 1;\nBA_ "DiagResponse" BO_ 3 1;\nBA_ "CanTpFcFrameId" BO_ 1 3;\n'
+	nodes, notes := diagnostics(candb.parse_dbc(base + 'BA_ "CanTpFcFrameId" BO_ 3 1;\n')!,
+		['E'], project.Channel{}, DiagRead{})
+	assert nodes.map(it.name) == ['B'] && notes.len == 1
+	_, said := diagnostics(candb.parse_dbc(base + 'BA_ "CanTpFcFrameId" BO_ 3 9;\n')!, ['E'],
+		project.Channel{}, DiagRead{})
+	assert said.len == 2 && said[1].contains('comes on 0x009')
+}
+
+// A recording gives what each node answered with, and the server set up from it answers so.
+fn test_a_recording_gives_the_answers() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x10), 3], [u8(0x50), 3, 0, 50, 1, 0xF4])
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	b.asks(0x730, 0x738, [u8(0x22), 0x01, 0x10], [u8(0x62), 0x01, 0x10, 5, 0])
+	b.asks(0x730, 0x738, [u8(0x22), 0x01, 0x10], [u8(0x62), 0x01, 0x10, 7, 1])
+	b.asks(0x730, 0x738, [u8(0x22), 0x01, 0x10], [u8(0x62), 0x01, 0x10, 7, 1])
+	b.asks(0x730, 0x738, [u8(0x22), 0x09, 0x09], [u8(0x7F), 0x22, 0x31])
+	b.asks(0x730, 0x738, [u8(0x19), 2, 0xFF], [u8(0x59), 2, 0xFF, 0xC1, 0x21, 0, 0x09])
+	b.asks(0x730, 0x738, [u8(0x31), 1, 2, 3], [u8(0x71), 1, 2, 3, 0x55])
+	b.asks(0x730, 0x738, [u8(0x23), 0x11, 0x10, 1], [u8(0x63), 0xAB])
+	// a request every node answers
+	b.t += 0.1
+	b.says(0x732, 0, [u8(0x22), 0x01, 0x11])
+	b.says(0x738, 0, [u8(0x62), 0x01, 0x11, 1])
+	b.says(0x739, 0, [u8(0x62), 0x01, 0x11, 2])
+	r := read_of(db, b)
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, r.diag)
+	assert nodes.map(it.name) == ['Door', 'Seat']
+	door := nodes[0].uds or { panic('no uds') }
+	assert door.functional == 0x732 && door.tx_dl == 0
+	assert door.dids == [project.DidCfg{ id: 0xF190, text: vin },
+		project.DidCfg{ id: 0x0110, bytes: [u8(7), 1] }, project.DidCfg{ id: 0x0111, bytes: [u8(1)] }]
+	assert door.dtcs == [project.DtcCfg{ code: 0xC12100, status: 0x09 }]
+	assert door.routines.len == 1 && door.routines[0].id == 0x0203
+	start := door.routines[0].start or { panic('no start') }
+	assert start == [u8(0x55)]
+	seat := nodes[1].uds or { panic('no uds') }
+	assert seat.dids == [project.DidCfg{ id: 0x0111, bytes: [u8(2)] }]
+	assert notes[0].ends_with(': 3 DIDs, 1 DTC, 1 routine from the recording')
+	// memory reads are not served
+	assert notes[1] == 'Door: 1 of the 8 different requests recorded are answered otherwise than they were (23 11 10 01)', notes.str()
+	assert notes[2].ends_with(': 1 DID from the recording') && notes.len == 3
+	assert sim.validate_uds(nodes) == []
+	// an answer is neither a cycle nor the track's to send
+	assert r.learnt.messages == []
+	assert r.learnt.tracked == []
+}
+
+// With nothing stated, a recording still tells the pairs on messages whose senders the database
+// names; ids it does not define are only said. Traffic that merely looks like a request is none.
+fn test_pairs_the_database_does_not_state() {
+	db := candb.parse_dbc('BU_: Gateway Door\nBO_ 1840 Q: 8 Gateway\nBO_ 1848 R: 8 Door\nBO_ 16 Busy: 8 Door\nBO_ 17 Cmd: 8 Gateway\n')!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	b.asks(0x7E0, 0x7E8, [u8(0x3E), 0], [u8(0x7E), 0])
+	b.put(17, [u8(3), 0x22, 1, 2, 0, 0, 0, 0], false)
+	b.put(16, [u8(4), 0x62, 1, 2, 9, 0, 0, 0], false)
+	b.put(17, [u8(0x90), 0x22, 1, 2, 0, 0, 0, 0], false)
+	r := read_of(db, b)
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, r.diag)
+	assert nodes.map(it.name) == ['Door']
+	u := nodes[0].uds or { panic('no uds') }
+	assert u.rx == 0x730 && u.tx == 0x738 && u.functional == 0
+	assert notes.last() == 'recorded diagnostics on 0x7E0 / 0x7E8 are not set up: the databases do not say who sends both'
+}
+
+// Answers in CAN-FD frames set the server's frame length, on a row that carries CAN-FD.
+fn test_answers_in_fd_frames() {
+	db := demo_db()
+	mut b := Bench{}
+	b.put(0x730, [u8(3), 0x22, 0xF1, 0x90], false)
+	mut d := [u8(0), 20]
+	d << vin_answer()
+	for d.len < 24 {
+		d << 0xCC
+	}
+	b.put(0x738, d, true)
+	r := read_of(db, b)
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{ fd: true }, r.diag)
+	u := nodes[0].uds or { panic('no uds') }
+	assert u.tx_dl == 24 && u.dids.len == 1
+	classic, _ := diagnostics(db, ['Gateway'], project.Channel{}, r.diag)
+	assert (classic[0].uds or { panic('no uds') }).tx_dl == 0
+}
+
+// The project a create makes holds the servers and reads back with them.
+fn test_a_created_project_holds_the_servers() {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_diag_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	os.write_file(os.join_path(dir, 'drive.log'), b.es.map(canlog.format_line(it)).join('\n') +
+		'\n')!
+	plan := Plan{
+		under_test: ['Gateway']
+		buses:      [
+			BusPlan{
+				databases: [os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc')]
+			},
+		]
+	}
+	made := create(plan, dir)!
+	assert made.project.channels[0].nodes.map(it.name) == ['Door', 'Seat']
+	assert made.notes.filter(it.contains('answers the diagnostic requests')).len == 2
+	learned := create(Plan{ ...plan, recording: os.join_path(dir, 'drive.log') }, dir)!
+	back := project.parse(learned.project.to_yaml())!
+	assert back.notes == [] && back.under_test == ['Gateway']
+	u := back.channels[0].nodes[0].uds or { panic('no uds') }
+	assert u.rx == 0x730 && u.tx == 0x738 && u.dids.map(it.text) == [vin]
+}

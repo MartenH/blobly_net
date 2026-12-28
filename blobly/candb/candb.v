@@ -369,6 +369,8 @@ pub mut:
 	nm bool
 	// its part in CAN TP, where the file states one (a DBC's CanTpFcFrameId, dbc_tp.v)
 	tp CanTp
+	// what it is to diagnostics, where the file states it (a DBC's DiagRequest, dbc_diag.v)
+	diag DiagMsg
 }
 
 // SignalGroup is a `SIG_GROUP_` record: a named set of a message's signals.

@@ -406,12 +406,14 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 	bus_defs, bus_defaults, bus_vals := bus_records(db.bus)
 	// a message's part in CAN TP (dbc_tp.v), likewise
 	tp_defs, tp_defaults, tp_vals := tp_records(msgs, db.tp)
+	diag_defs, diag_defaults, diag_vals := diag_records(msgs)
 	for a in attrs {
 		b << 'BA_DEF_ ${a.scope} "${a.name}" ${a.typ};'
 	}
 	b << nm_defs
 	b << bus_defs
 	b << tp_defs
+	b << diag_defs
 	if starts.len > 0 {
 		b << starts[0]
 	}
@@ -425,6 +427,7 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 	b << nm_defaults
 	b << bus_defaults
 	b << tp_defaults
+	b << diag_defaults
 	if starts.len > 0 {
 		b << starts[1]
 	}
@@ -440,6 +443,7 @@ pub fn (db Database) to_dbc_with(x DbcExtras) string {
 	b << nm_vals
 	b << bus_vals
 	b << tp_vals
+	b << diag_vals
 	if starts.len > 2 {
 		b << starts[2..]
 	}

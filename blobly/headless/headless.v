@@ -637,7 +637,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				} else {
 					for mut u in servers {
 						own_row := if u.src >= 0 && u.src < owner_rows.len { owner_rows[u.src] } else { ch }
-						settings, why := u.isotp_settings(own_row)
+						settings, why := u.isotp_settings(own_row, db)
 						if why != '' {
 							o.err('${own_row.name}: ${why}')
 						}

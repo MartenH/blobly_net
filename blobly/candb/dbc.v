@@ -520,6 +520,7 @@ pub fn parse_dbc(text string) !Database {
 	mut nm_attrs := NmAttrs{} // the NM attributes, likewise
 	mut bus_attrs := BusAttrs{} // the bus's rates and type
 	mut tp_attrs := TpAttrs{} // a message's part in CAN TP
+	mut diag_attrs := DiagAttrs{} // and in diagnostics
 	mut e2e_unread := []string{}
 	mut unread := Unread{}
 
@@ -549,7 +550,7 @@ pub fn parse_dbc(text string) !Database {
 			// BU_: NodeA NodeB …  — the declared ECU nodes
 			nodes = line[4..].fields()
 		} else if send.take(line) || nm_attrs.take(line) || bus_attrs.take(line)
-			|| tp_attrs.take(line) {
+			|| tp_attrs.take(line) || diag_attrs.take(line) {
 			// read below, once every message, signal and enum is known
 		} else if line.starts_with('BA_ "GenMsgCycleTime"') {
 			apply_cycle_time(mut msgs, by_id, line)
@@ -691,6 +692,7 @@ pub fn parse_dbc(text string) !Database {
 	e2e_unread << places.unused()
 	tp_notes, tp_defaults := tp_attrs.resolve(mut out, by_id)
 	read_notes << tp_notes
+	read_notes << diag_attrs.resolve(mut out, by_id)
 	return Database{
 		messages:   out
 		nodes:      nodes

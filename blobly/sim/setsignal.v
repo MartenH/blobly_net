@@ -362,6 +362,7 @@ fn (t FaultTarget) sent_by(node string, msg string) ![]candb.Message {
 // into each of those messages and must fit each layout.
 fn (t FaultTarget) settable(node string, msg string, signal string) ![]candb.Signal {
 	ms := t.sent_by(node, msg)!
+	t.served_refusal(node, ms)!
 	if ms.any(t.announces_on(node, it)) {
 		return error('"${msg}" is the frame "${node}" announces NM on, sent as its NM PDU — a value set on it would change nothing')
 	}

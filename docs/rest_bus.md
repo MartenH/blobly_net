@@ -260,8 +260,10 @@ cabin: its databases state no baudrate; set to 500000
   about the databases. An ECU under test that only receives on these buses leaves nothing out, which is a
   valid rest bus and is said.
 - The built-in diagnostic server is off in the created project (`builtin_uds: false` on each
-  bus): the ECU under test is real, and nothing should answer diagnostics beside it
-  ([below](#diagnostics-in-the-rest-bus)).
+  bus): the ECU under test is real, and nothing should answer diagnostics beside it.
+- **The nodes the ECU under test asks answer it.** Where it sends diagnostic requests itself, as
+  a gateway or a body computer does, each node it asks gets a diagnostic server of its own
+  ([below](#requests-the-ecu-under-test-sends)).
 
 From a source checkout, the same from the command line
 ([source checkout only](building.md#command-line-tools-source-checkout-only)):
@@ -538,6 +540,56 @@ CAN ids; one entity per row, so give it the same DIDs to serve the same identity
 describes the ECUs, a simulated server addressed like one of its nodes answers as that node's
 `ecu.toml` describes it: its DIDs at their sizes, its session and security gates, its faults
 ([described servers](simulation.md#described-servers-an-ecu-as-blobly_emb-describes-it)).
+
+### Requests the ECU under test sends
+
+An ECU that reads its neighbours by UDS (a gateway, a body computer) expects them to answer.
+[Creating the rest bus](#or-have-the-project-written) gives each node it asks a `uds:` block, on
+the ids the two use:
+
+```yaml
+    simulation:
+      - name: Door
+        uds:
+          rx: "0x730"          # the ECU under test asks here
+          tx: "0x738"          # Door answers here
+          functional: "0x732"  # and it answers what is asked of every node
+          dids:
+            - { id: "0xF190", text: "YV1AB12C3D4567890" }
+```
+
+**Who answers whom** comes from the databases and from the recording, where there is one:
+
+- A DBC says which messages are diagnostics with Vector's `DiagRequest`, `DiagResponse` and
+  `DiagState` ([dbc_attributes.md](dbc_attributes.md)). A request the ECU under test sends is
+  paired with the response whose Flow Control the two give each other (`CanTpFcFrameId`), else
+  the one with its `DiagConnection`, else the one sent by the node that receives the request. One
+  that leaves several, or none, is said and gets no server.
+- A recording shows the requests of the ECU under test and what came back, so a pair is found
+  though the database states nothing, as long as it names who sends both messages. An exchange on
+  ids no database defines is said and not set up.
+
+**What a node answers with** is in no CAN database. With a recording, its server is given what
+was read in it: each data identifier with the value it was mostly answered with, the trouble codes
+with their last status, the routines with the records they returned. Then every different request
+in the recording is put to the server, and the notes say how many it answers otherwise than the
+real ECU did, and which. Without one, the server answers sessions and tester-present and refuses
+every identifier; the notes name its ids, and its content is yours to list under `uds:`
+([a UDS server per ECU](simulation.md#diagnostics-a-uds-server-per-ecu)).
+
+What to know:
+
+- A node has one server. Where the ECU under test asks one node on two pairs of ids, the pair with
+  the most recorded exchanges is served and the other is said.
+- The server is the one every simulated ECU has: it grants any session, its security access uses
+  [the reference key](security_access.md), so an ECU under test with a key of its own is
+  refused, and memory reads (`0x23`) and I/O control (`0x2F`) are answered only where you declare
+  them.
+- The message a node's server answers on is the server's to send. The simulation does not send it
+  on a cycle, nothing is learned of it from a recording, and a fault or a value set on it is
+  refused.
+- On a CAN-FD bus the answers go out in frames of the length the recording shows, else of the
+  length the database gives the response message, and in the frame format it states.
 
 ## Robustness: fault injection
 

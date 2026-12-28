@@ -57,6 +57,21 @@ pub fn protections(db candb.Database, cfg project.NodeCfg) map[string][]E2e {
 }
 
 pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
+	mut ecu := ecu_of(db, cfg)
+	// what its diagnostic server sends, the engine does not: neither the message itself, nor the
+	// Flow Control a long request is answered with on the same id
+	ecu.messages = ecu.messages.filter(!served_message(cfg, it.msg))
+	return ecu
+}
+
+// served_message is whether `cfg`'s diagnostic server answers on message `m`'s id, which is then
+// the server's to send, when asked, and not the simulation's.
+pub fn served_message(cfg project.NodeCfg, m candb.Message) bool {
+	u := cfg.uds or { return false }
+	return structurally_ok(u) && u.tx == u64(m.id) && (u.tx > 0x7FF || u.rx > 0x7FF) == m.ext
+}
+
+fn ecu_of(db candb.Database, cfg project.NodeCfg) SimEcu {
 	prot := protections(db, cfg)
 	// No generators and no response rules: the node has no explicit BEHAVIOUR, so keep the
 	// built-in model — which for 'SUT' is the hand-tuned reference with its own generators and

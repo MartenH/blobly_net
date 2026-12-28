@@ -4,10 +4,12 @@
 // merges before it.
 module sim
 
+import blobly.candb
 import blobly.project
 import blobly.uds
 import blobly.doip
 import blobly.isotp
+import blobly.transport
 
 // UdsNode is one simulated ECU's diagnostic server, with the addresses it answers on.
 pub struct UdsNode {
@@ -91,13 +93,29 @@ fn tx_dl_usable(dl u32) bool {
 
 // isotp_settings is what the node's ISO-TP channel sends in on `row`, the row it answers as: its
 // frames at its TX_DL, or 8 bytes and the reason where the row cannot carry them
-// (isotp.Settings.row_refusal), said at Start. The GUI and the headless runner both ask this.
-pub fn (u UdsNode) isotp_settings(row project.Channel) (isotp.Settings, string) {
-	s := isotp.settings_with(0, 0, 0, u.tx_dl, .wire) or { return isotp.Settings{}, '' }
+// (isotp.Settings.row_refusal), said at Start; and in the frame format the row's databases `db`
+// state for the message on its response id, where they state one and the TX_DL allows it. The GUI
+// and the headless runner both ask this.
+pub fn (u UdsNode) isotp_settings(row project.Channel, db candb.Database) (isotp.Settings, string) {
+	format := u.answer_format(db)
+	s := isotp.settings_with(0, 0, 0, u.tx_dl, format) or { return isotp.Settings{}, '' }
 	if why := s.row_refusal(row.emitter_framing().fd) {
 		return isotp.Settings{}, 'uds on "${u.name}": ${why} — answers in 8-byte frames'
 	}
 	return s, ''
+}
+
+// answer_format is the frame format `db` states for the message on the node's response id: a
+// classic ECU's answers stay classic on a CAN-FD row. `wire`, the row's own, where it states none
+// or states classic for answers in longer frames.
+fn (u UdsNode) answer_format(db candb.Database) transport.FrameFormat {
+	i := db.message_index(u.tx, u.ext) or { return .wire }
+	return match db.messages[i].format {
+		.unstated { .wire }
+		.classic { if u.tx_dl > 8 { .wire } else { .classic } }
+		.fd { .fd }
+		.fd_brs { .fd_brs }
+	}
 }
 
 // DiagServers is which diagnostic servers a wire's simulated nodes start.

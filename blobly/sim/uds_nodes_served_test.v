@@ -1,0 +1,89 @@
+module sim
+
+import os
+import blobly.candb
+import blobly.project
+import blobly.transport
+
+fn door() project.NodeCfg {
+	return project.NodeCfg{
+		name: 'Door'
+		uds:  project.UdsCfg{
+			rx: 0x730
+			tx: 0x738
+		}
+	}
+}
+
+fn diag_db() candb.Database {
+	return candb.load_dbc_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc')) or { panic(err) }
+}
+
+// The message a node's diagnostic server answers on is the server's to send: the engine has none
+// of it, whatever cycle the database gives, and nothing is said of its never being sent.
+fn test_a_server_s_answer_is_not_the_engine_s_to_send() {
+	db := diag_db()
+	assert from_project(db, door()).messages.map(it.msg.name) == ['Door_State']
+	assert validate_cfg(db, door()) == []
+	assert from_project(db, project.NodeCfg{ name: 'Door' }).messages.map(it.msg.name) == [
+		'Door_State',
+		'Door_Gateway_Resp',
+	]
+	// a server that does not start leaves its message with the engine
+	broken := project.NodeCfg{
+		name: 'Door'
+		uds:  project.UdsCfg{
+			rx: 0x738
+			tx: 0x738
+		}
+	}
+	assert from_project(db, broken).messages.len == 2
+}
+
+// so neither a fault nor a value set on it would reach the wire
+fn test_a_server_s_answer_takes_no_fault_and_no_value() {
+	db := diag_db()
+	t := FaultTarget{
+		channel: 'cabin'
+		iface:   'inproc:served'
+		nodes:   [door()]
+		db:      db
+	}
+	t.arm('Door', 'Door_Gateway_Resp', 'drop', 0, '') or {
+		assert err.msg().contains('diagnostic server of "Door"')
+		t.set_signal('Door', 'Door_Gateway_Resp', 'Door_Gateway_Data', 1) or {
+			assert err.msg().contains('diagnostic server of "Door"')
+			t.arm('Door', 'Door_State', 'drop', 0, '')!
+			clear_all()
+			return
+		}
+	}
+	assert false, 'not refused'
+}
+
+// Its frames are in the format the database states for the message, where the frame length allows.
+fn test_answers_go_out_in_the_format_the_database_states() {
+	row := project.Channel{
+		adapter: 'virtual'
+		address: 'served'
+		fd:      true
+	}
+	mut db := diag_db()
+	i := db.message_index(0x738, false) or { panic('no message') }
+	mut node := uds_nodes([door()])[0]
+	s, _ := node.isotp_settings(row, db)
+	assert s.format == .wire
+	db.messages[i].format = .classic
+	classic, _ := node.isotp_settings(row, db)
+	assert classic.format == .classic
+	node = UdsNode{
+		...node
+		tx_dl: 64
+	}
+	long, _ := node.isotp_settings(row, db)
+	assert long.format == .wire && long.tx_dl == 64
+	db.messages[i].format = .fd
+	fd, _ := node.isotp_settings(row, db)
+	assert fd.format == .fd && fd.tx_dl == 64
+	assert transport.FrameFormat.wire != fd.format
+}

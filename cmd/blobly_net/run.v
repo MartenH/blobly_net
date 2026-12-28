@@ -1300,7 +1300,7 @@ fn (mut app App) start() {
 			} else {
 				sc.proj_idx
 			}
-			settings, why := u.isotp_settings(own)
+			settings, why := u.isotp_settings(own, sc.db)
 			if why != '' {
 				app.notify('${own.name}: ${why}')
 			}
