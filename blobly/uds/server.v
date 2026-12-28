@@ -177,11 +177,11 @@ fn (mut s Server) answer(req []u8) []u8 {
 					}
 					continue
 				} }
+				if resp.len + 2 + data.len > s.spec.resp_cap() {
+					return neg(sid, 0x14) // responseTooLong, for the carrier it answers on
+				}
 				resp << [req[at], req[at + 1]]
 				resp << data
-			}
-			if resp.len > 0xFFFF {
-				return neg(sid, 0x14) // responseTooLong
 			}
 			return if resp.len > 1 { resp } else { neg(sid, 0x31) } // requestOutOfRange
 		}

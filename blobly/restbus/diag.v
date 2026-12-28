@@ -530,8 +530,10 @@ struct DidRecord {
 
 // did_records is the values in an answer to a read of several DIDs: its records follow the
 // request's order, a DID the server does not have left out. A record is as long as `sizes` says,
-// else up to the next DID asked for, where that can be read one way only; none where the answer
-// cannot be told apart.
+// else up to the next DID asked for, where its number comes once; none where the answer cannot be
+// told apart. The limit: a DID the server left out whose number is by chance in the value before it
+// (about one in 65536 per byte) is read as a record, since any answer of unknown sizes has that
+// second reading and refusing them all would learn nothing.
 fn did_records(req []u8, resp []u8, sizes map[u32]int) []DidRecord {
 	mut out := []DidRecord{}
 	mut at := 1
