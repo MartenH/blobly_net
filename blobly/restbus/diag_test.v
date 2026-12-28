@@ -231,3 +231,88 @@ fn test_a_created_project_holds_the_servers() {
 	u := back.channels[0].nodes[0].uds or { panic('no uds') }
 	assert u.rx == 0x730 && u.tx == 0x738 && u.dids.map(it.text) == [vin]
 }
+
+fn uds_of(nodes []project.NodeCfg, name string) project.UdsCfg {
+	for n in nodes {
+		if n.name == name {
+			return n.uds or { panic('no uds') }
+		}
+	}
+	panic('no node ${name}')
+}
+
+const four = 'BU_: Gateway Door Lamp Tele\nBO_ 1840 Q: 8 Gateway\nBO_ 1848 R: 8 Door\nBO_ 1841 TQ: 8 Tele\nBO_ 1849 LR: 8 Lamp\nBO_ 1842 All: 8 Gateway\n'
+
+// Another tester asking the same thing of another node: its answer is not one to our request.
+fn test_another_tester_s_answers_are_not_ours() {
+	db := candb.parse_dbc(four)!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	b.asks(0x731, 0x739, [u8(0x22), 0xF1, 0x90], [u8(0x62), 0xF1, 0x90, 1])
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert nodes.map(it.name) == ['Door'] && notes.len == 1, notes.str()
+	assert uds_of(nodes, 'Door').rx == 0x730 && uds_of(nodes, 'Door').functional == 0
+}
+
+// One node asked on its own id and on one sent to every node, which it alone answers.
+fn test_a_node_asked_on_two_ids() {
+	db := candb.parse_dbc(four)!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	b.asks(0x730, 0x738, [u8(0x10), 3], [u8(0x50), 3, 0, 50, 1, 0xF4])
+	for _ in 0 .. 5 {
+		b.asks(0x732, 0x738, [u8(0x3E), 0], [u8(0x7E), 0])
+	}
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	u := uds_of(nodes, 'Door')
+	assert u.rx == 0x730 && u.functional == 0x732 && u.dids.len == 1 && notes.len == 1
+}
+
+// Of two ids sent to every node, the one the recording shows is served and the other said.
+fn test_two_functional_ids() {
+	db := candb.parse_dbc('BU_: E A\nBO_ 1 Q: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" A\nBO_ 2 R: 8 A\nBO_ 5 F1: 8 E\n SG_ Y : 0|8@1+ (1,0) [0|0] "" A\nBO_ 6 F2: 8 E\n SG_ Z : 0|8@1+ (1,0) [0|0] "" A\nBA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagState" ENUM "No","Yes";\nBA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagResponse" BO_ 2 1;\nBA_ "DiagState" BO_ 5 1;\nBA_ "DiagState" BO_ 6 1;\n')!
+	mut b := Bench{}
+	b.asks(6, 2, [u8(0x22), 1, 0x11], [u8(0x62), 1, 0x11, 1])
+	mut m := new_learning_meter(db, ['E'])
+	for e in b.es {
+		m.add(e.frame, e.t_s)
+	}
+	nodes, notes := diagnostics(db, ['E'], project.Channel{}, m.done('can1', '', 'x').diag)
+	u := uds_of(nodes, 'A')
+	assert u.rx == 1 && u.functional == 6 && u.dids.len == 1
+	assert notes.filter(it.contains('F1 0x005')).len == 1, notes.str()
+}
+
+// An identifier polled while it moves leaves room for one read once, late; and an answer counts
+// from when it began, however long it takes.
+fn test_a_long_recording() {
+	db := demo_db()
+	mut b := Bench{}
+	for i in 0 .. 1200 {
+		b.asks(0x730, 0x738, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, u8(i >> 8), u8(i)])
+	}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	mut long := [u8(0x62), 1, 0x12]
+	long << []u8{len: 2000, init: 7}
+	b.says(0x730, 0x738, [u8(0x22), 1, 0x12])
+	for i, d in isotp.carried_frames(long)! {
+		b.t += if i == 0 { 0.0 } else { 0.02 }
+		b.put(0x738, d, false)
+	}
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').dids.map(it.id) == [u32(0x0110), 0xF190, 0x0112]
+	assert !notes.any(it.contains('otherwise')), notes.str()
+}
+
+// A trouble code cleared in the recording is not served.
+fn test_a_cleared_trouble_code_is_gone() {
+	db := demo_db()
+	list := [u8(0x19), 2, 0xFF]
+	mut b := Bench{}
+	b.asks(0x730, 0x738, list, [u8(0x59), 2, 0xFF, 0xC1, 0x21, 0, 9])
+	b.asks(0x730, 0x738, [u8(0x14), 0xFF, 0xFF, 0xFF], [u8(0x54)])
+	b.asks(0x730, 0x738, list, [u8(0x59), 2, 0xFF, 0xC1, 0x22, 0, 8])
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').dtcs == [project.DtcCfg{ code: 0xC12200, status: 8 }]
+	assert !notes.any(it.contains('otherwise')), notes.str()
+}

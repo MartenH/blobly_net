@@ -3,7 +3,6 @@ module sim
 import os
 import blobly.candb
 import blobly.project
-import blobly.transport
 
 fn door() project.NodeCfg {
 	return project.NodeCfg{
@@ -29,7 +28,7 @@ fn test_a_server_s_answer_is_not_the_engine_s_to_send() {
 		'Door_State',
 		'Door_Gateway_Resp',
 	]
-	// a server that does not start leaves its message with the engine
+	// a malformed block is no server at all, and leaves the message with the engine
 	broken := project.NodeCfg{
 		name: 'Door'
 		uds:  project.UdsCfg{
@@ -85,5 +84,7 @@ fn test_answers_go_out_in_the_format_the_database_states() {
 	db.messages[i].format = .fd
 	fd, _ := node.isotp_settings(row, db)
 	assert fd.format == .fd && fd.tx_dl == 64
-	assert transport.FrameFormat.wire != fd.format
+	// a classic row answers in classic frames all the same, and says why where that is not asked
+	short, why := node.isotp_settings(project.Channel{ ...row, fd: false }, db)
+	assert short.format == .wire && short.tx_dl == 8 && why.contains('classic row')
 }

@@ -97,7 +97,10 @@ fn tx_dl_usable(dl u32) bool {
 // state for the message on its response id, where they state one and the TX_DL allows it. The GUI
 // and the headless runner both ask this.
 pub fn (u UdsNode) isotp_settings(row project.Channel, db candb.Database) (isotp.Settings, string) {
-	format := u.answer_format(db)
+	mut format := u.answer_format(db)
+	if format in [.fd, .fd_brs] && !row.emitter_framing().fd {
+		format = .wire // the row's classic, whatever the database states
+	}
 	s := isotp.settings_with(0, 0, 0, u.tx_dl, format) or { return isotp.Settings{}, '' }
 	if why := s.row_refusal(row.emitter_framing().fd) {
 		return isotp.Settings{}, 'uds on "${u.name}": ${why} — answers in 8-byte frames'

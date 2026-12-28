@@ -1239,7 +1239,8 @@ fn (mut app App) start() {
 		// collapsed onto one owner. UdsNode.src indexes back into `peers`, which is exact.
 		mut owners := []project.Channel{}
 		mut owner_rows := []int{} // each owner's project row, beside it
-		for other in app.sims {
+		mut owner_sims := []int{} // and its place in app.sims
+		for si, other in app.sims {
 			// A DoIP entry is here only so the Simulation panel can show its ECU. Its nodes are
 			// not CAN peers: a disabled `type: doip` channel with no `interface:` inherits
 			// vcan0, and copied rx/tx on its node would then start a CAN responder for a
@@ -1252,6 +1253,7 @@ fn (mut app App) start() {
 				for _ in other.nodes {
 					owners << other.pch
 					owner_rows << other.proj_idx
+					owner_sims << si
 				}
 			}
 		}
@@ -1300,7 +1302,12 @@ fn (mut app App) start() {
 			} else {
 				sc.proj_idx
 			}
-			settings, why := u.isotp_settings(own, sc.db)
+			own_db := if u.src >= 0 && u.src < owner_sims.len {
+				app.sims[owner_sims[u.src]].db
+			} else {
+				sc.db
+			}
+			settings, why := u.isotp_settings(own, own_db)
 			if why != '' {
 				app.notify('${own.name}: ${why}')
 			}

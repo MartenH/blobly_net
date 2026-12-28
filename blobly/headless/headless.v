@@ -591,14 +591,14 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				// contribute servers, or a test observes an ECU it explicitly switched off.
 				mut peers := []project.NodeCfg{}
 				mut owners := []string{} // each peer's channel, by position
-				mut owner_rows := []project.Channel{} // and the row itself
-				for other in proj.channels {
+				mut owner_rows := []int{} // and the row itself
+				for oi, other in proj.channels {
 					if other.enabled
 						&& transport.destination_key_for(other.adapter, other.iface) == ch_dest {
 						for n in other.all_nodes() {
 							peers << n
 							owners << other.name
-							owner_rows << other
+							owner_rows << oi
 						}
 					}
 				}
@@ -636,8 +636,11 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 					o.out('channel ${ch.name} (${ch.iface}): simulating ${nodes.len} node(s) + UDS server')
 				} else {
 					for mut u in servers {
-						own_row := if u.src >= 0 && u.src < owner_rows.len { owner_rows[u.src] } else { ch }
-						settings, why := u.isotp_settings(own_row, db)
+						oi := if u.src >= 0 && u.src < owner_rows.len { owner_rows[u.src] } else { ci }
+						own_row := proj.channels[oi]
+						own_db := row_db(mut row_dbs, proj.channels, oi, os.dir(proj_path), mut
+							db_files)
+						settings, why := u.isotp_settings(own_row, own_db)
 						if why != '' {
 							o.err('${own_row.name}: ${why}')
 						}

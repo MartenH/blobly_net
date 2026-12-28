@@ -65,7 +65,9 @@ pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
 }
 
 // served_message is whether `cfg`'s diagnostic server answers on message `m`'s id, which is then
-// the server's to send, when asked, and not the simulation's.
+// the server's to send, when asked, and not the simulation's. So too where the server is not
+// started since another node's has one of its ids (said by validate_uds): a diagnostic answer
+// nobody asked for is not sent in its stead.
 pub fn served_message(cfg project.NodeCfg, m candb.Message) bool {
 	u := cfg.uds or { return false }
 	return structurally_ok(u) && u.tx == u64(m.id) && (u.tx > 0x7FF || u.rx > 0x7FF) == m.ext

@@ -17,8 +17,10 @@ import blobly.uds
 // answer_within_s is the longest a server may take to answer, or to say it still works (P2*).
 const answer_within_s = 5.0
 
-// exchanges_cap is how many different exchanges one pair of ids is read for.
-const exchanges_cap = 1000
+// requests_cap is how many different requests one pair of ids is read for, and answers_cap how many
+// different answers to one of them: a data identifier polled while it moves has one per value.
+const requests_cap = 2000
+const answers_cap = 64
 
 // IsotpLog rejoins the messages one identity carries by ISO-TP, classic frames or CAN-FD, from a
 // log's frames in order.
@@ -28,11 +30,12 @@ mut:
 	buf  []u8 // the message being rejoined
 	want int  // its length, 0 with none begun
 	next u8   // the sequence number of its next Consecutive Frame
+	from f64  // when the message last completed or begun began
 }
 
-// take reads the identity's next frame: the message it completes, none for any other. A
+// take reads the identity's next frame, sent at `t_s`: the message it completes, none for any other. A
 // Consecutive Frame out of its place gives the message up.
-fn (mut r IsotpLog) take(data []u8) ?[]u8 {
+fn (mut r IsotpLog) take(data []u8, t_s f64) ?[]u8 {
 	if data.len == 0 {
 		r.bad = true
 		return none
@@ -44,6 +47,7 @@ fn (mut r IsotpLog) take(data []u8) ?[]u8 {
 				r.bad = true
 				return none
 			}
+			r.from = t_s
 			return one.clone() // the frame's bytes may be the recording's own row
 		}
 		1 {
@@ -59,6 +63,7 @@ fn (mut r IsotpLog) take(data []u8) ?[]u8 {
 			r.buf = data[at..].clone()
 			r.want = int(n)
 			r.next = 1
+			r.from = t_s
 		}
 		2 {
 			if r.want == 0 {
@@ -119,8 +124,10 @@ struct DiagSeen {
 	rx int
 	tx int
 mut:
-	n  u64
-	ex []Exchange
+	n    u64
+	ex   []Exchange
+	of   map[string][]int // a request's exchanges, by their places in `ex`
+	lost u64              // exchanges of requests past requests_cap
 }
 
 // DiagRead reads one recorded bus's diagnostics, a frame at a time in the recording's order.
@@ -161,31 +168,31 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 	if f.data.len > r.ids[i].longest {
 		r.ids[i].longest = f.data.len
 	}
-	msg := r.ids[i].log.take(f.data) or { return }
+	msg := r.ids[i].log.take(f.data, t_s) or { return }
 	if msg[0] >= 0x10 && player.is_request_sid(msg[0]) {
-		if r.ids[i].owner != .others {
-			r.ids[i].req = msg
-			r.ids[i].req_s = t_s
-			r.ids[i].by = []int{}
-			if i !in r.asked {
-				r.asked << i
-			}
+		// whoever asks: another tester's request has its own answer, which is not one to ours
+		r.ids[i].req = msg
+		r.ids[i].req_s = t_s
+		r.ids[i].by = []int{}
+		if i !in r.asked {
+			r.asked << i
 		}
-	} else if r.ids[i].owner != .ours {
-		r.answered(i, msg, t_s)
+	} else {
+		r.answered(i, msg, r.ids[i].log.from, t_s)
 	}
 }
 
 // answered takes message `resp` on identity `tx` as the answer to a request in flight: of the
 // requests it answers by what it echoes, the one no identity has answered yet, else one asked of
 // several nodes. Where that leaves more than one, the one `tx` answered before; else it is not
-// told whose answer it is, and it is left.
-fn (mut r DiagRead) answered(tx int, resp []u8, t_s f64) {
+// told whose answer it is, and it is left. It is in time where it began in time, at `from_s`;
+// `t_s` is when it was whole.
+fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 	mut open := []int{}
 	mut shared := []int{}
 	for i in r.asked {
 		d := r.ids[i]
-		if i == tx || d.ext != r.ids[tx].ext || t_s - d.req_s > answer_within_s || tx in d.by {
+		if i == tx || d.ext != r.ids[tx].ext || from_s < d.req_s || from_s - d.req_s > answer_within_s || tx in d.by {
 			continue
 		}
 		match uds.answer_to(d.req, resp) {
@@ -222,21 +229,43 @@ fn (mut r DiagRead) answered(tx int, resp []u8, t_s f64) {
 	}
 	r.n++
 	r.pairs[p].n++
-	for mut e in r.pairs[p].ex {
-		if e.req == r.ids[i].req && e.resp == resp {
-			e.n++
-			e.last = r.n
+	r.pairs[p].keep(r.ids[i].req, resp, r.n)
+}
+
+// keep counts one more exchange, the bus's `at`th. Past answers_cap different answers to one
+// request, a new one takes the place of the one seen least, the oldest of several.
+fn (mut p DiagSeen) keep(req []u8, resp []u8, at u64) {
+	k := req.hex()
+	if k !in p.of && p.of.len >= requests_cap {
+		p.lost++
+		return
+	}
+	mut of := p.of[k] or { []int{} }
+	mut least := -1
+	for i in of {
+		if p.ex[i].resp == resp {
+			p.ex[i].n++
+			p.ex[i].last = at
 			return
 		}
-	}
-	if r.pairs[p].ex.len < exchanges_cap {
-		r.pairs[p].ex << Exchange{
-			req:  r.ids[i].req
-			resp: resp
-			n:    1
-			last: r.n
+		if least < 0 || p.ex[i].n < p.ex[least].n
+			|| (p.ex[i].n == p.ex[least].n && p.ex[i].last < p.ex[least].last) {
+			least = i
 		}
 	}
+	e := Exchange{
+		req:  req
+		resp: resp
+		n:    1
+		last: at
+	}
+	if of.len >= answers_cap {
+		p.ex[least] = e
+		return
+	}
+	of << p.ex.len
+	p.of[k] = of
+	p.ex << e
 }
 
 fn (r &DiagRead) pair(rx int, tx int) int {
@@ -278,8 +307,11 @@ struct DiagPair {
 	tx   u32
 	ext  bool
 	// the exchanges a recording shows on it
-	n  u64
-	ex []Exchange
+	n    u64
+	ex   []Exchange
+	lost u64
+	// the databases say so, and not the recording alone
+	stated bool
 	// the longest frame the recording shows the answers in
 	longest int
 }
@@ -339,10 +371,11 @@ fn stated_pairs(db candb.Database, under_test []string) ([]DiagPair, []string) {
 			continue
 		}
 		out << DiagPair{
-			node: to[0].senders()[0]
-			rx:   q.id
-			tx:   to[0].id
-			ext:  q.ext
+			node:   to[0].senders()[0]
+			rx:     q.id
+			tx:     to[0].id
+			ext:    q.ext
+			stated: true
 		}
 	}
 	return out, notes
@@ -424,16 +457,36 @@ fn contents(mut cfg project.UdsCfg, ex []Exchange) {
 		}
 	}
 	for e in late {
-		if e.req[0] != 0x19 || uds.answer_to(e.req, e.resp) != .positive || e.resp.len < 3
-			|| e.resp[1] !in [u8(0x02), 0x0A] {
+		if uds.answer_to(e.req, e.resp) != .positive {
 			continue
 		}
+		if e.req[0] == 0x14 && e.req.len == 4 {
+			group := u32(e.req[1]) << 16 | u32(e.req[2]) << 8 | e.req[3]
+			for code in dtcs.keys() {
+				if group == 0xFFFFFF || group == code {
+					dtcs.delete(code)
+				}
+			}
+			continue
+		}
+		if e.req[0] != 0x19 || e.resp.len < 3 || e.resp[1] !in [u8(0x02), 0x0A] {
+			continue
+		}
+		mut listed := map[u32]bool{}
 		for at := 3; at + 4 <= e.resp.len; at += 4 {
 			code := u32(e.resp[at]) << 16 | u32(e.resp[at + 1]) << 8 | e.resp[at + 2]
-			if code !in dtcs {
+			if code !in dtc_order {
 				dtc_order << code
 			}
 			dtcs[code] = e.resp[at + 3]
+			listed[code] = true
+		}
+		// one it would have listed and did not is gone: 0x0A lists all, 0x02 those of its mask
+		mask := if e.resp[1] == 0x02 && e.req.len > 2 { e.req[2] } else { u8(0) }
+		for code in dtcs.keys() {
+			if code !in listed && (e.resp[1] == 0x0A || dtcs[code] & mask != 0) {
+				dtcs.delete(code)
+			}
 		}
 	}
 	for id in did_order {
@@ -450,7 +503,7 @@ fn contents(mut cfg project.UdsCfg, ex []Exchange) {
 			}
 		}
 	}
-	for code in dtc_order {
+	for code in dtc_order.filter(it in dtcs) {
 		if cfg.dtcs.len < sim.max_dtcs {
 			cfg.dtcs << project.DtcCfg{
 				code:   code
@@ -484,7 +537,8 @@ fn contents(mut cfg project.UdsCfg, ex []Exchange) {
 // answered_as asks the server `node` describes each different request recorded, in the order
 // first asked, and returns how many it was asked and those it answers otherwise than any answer
 // recorded: refused where it was granted or the reverse, another refusal, or another length. A
-// value may differ, since a recorded one may have moved.
+// value may differ, since a recorded one may have moved. What changes what is read afterwards, a
+// clear of the DTCs and a write, is asked last.
 fn answered_as(node project.NodeCfg, ex []Exchange) (int, []string) {
 	mut servers := sim.uds_nodes([node])
 	if servers.len == 0 {
@@ -492,7 +546,10 @@ fn answered_as(node project.NodeCfg, ex []Exchange) (int, []string) {
 	}
 	mut asked := [][]u8{}
 	mut otherwise := []string{}
-	for e in ex {
+	changes := [u8(0x14), 0x2E]
+	mut order := ex.filter(it.req[0] !in changes)
+	order << ex.filter(it.req[0] in changes)
+	for e in order {
 		if e.req in asked {
 			continue
 		}
@@ -530,6 +587,9 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 	for p in seen {
 		q, a := read.ids[p.rx], read.ids[p.tx]
 		k := wire_key(q.id, q.ext)
+		if q.owner == .others || a.owner == .ours {
+			continue // another tester's, or the ECU under test's own answer
+		}
 		if q.owner != .ours || a.owner != .others {
 			foreign << '${hex_id(q.id, q.ext)} / ${hex_id(a.id, a.ext)}'
 			continue
@@ -553,6 +613,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				found[i] = DiagPair{
 					...f
 					n:       p.n
+					lost:    p.lost
 					ex:      p.ex
 					longest: a.longest
 				}
@@ -566,6 +627,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				tx:      a.id
 				ext:     q.ext
 				n:       p.n
+				lost:    p.lost
 				ex:      p.ex
 				longest: a.longest
 			}
@@ -580,12 +642,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 	}
 	for name in names {
 		of := found.filter(it.node == name)
-		mut f := of[0]
-		for o in of {
-			if o.n > f.n {
-				f = o
-			}
-		}
+		f := own_pair(of)
 		// an id serves one node, asked or answering
 		if nodes.any(taken(it, f)) {
 			notes << "${name}: ${pair_words(db, f)} shares an id with another node's; no server is set up for it"
@@ -596,21 +653,43 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			tx: f.tx
 		}
 		mut ex := f.ex.clone()
-		mut fs := []u32{}
+		// what it is asked on besides: ids asked of every node, and any other it answers on `tx`
+		mut others := of.filter(it.tx == f.tx && it.ext == f.ext && it.rx != f.rx)
 		for k, to in functional {
 			if name !in to || (k & 1 == 1) != f.ext {
 				continue
 			}
-			fs << u32(k >> 1)
+			mut o := DiagPair{
+				...f
+				rx:   u32(k >> 1)
+				n:    0
+				ex:   []Exchange{}
+				lost: 0
+			}
 			for p in seen {
 				if wire_key(read.ids[p.rx].id, read.ids[p.rx].ext) == k
 					&& read.ids[p.tx].id == f.tx && read.ids[p.tx].ext == f.ext {
-					ex << p.ex
+					o = DiagPair{
+						...o
+						n:    p.n
+						ex:   p.ex
+						lost: p.lost
+					}
 				}
 			}
+			others << o
 		}
-		if fs.len > 0 {
-			cfg.functional = fs[0]
+		mut lost := f.lost
+		mut every := -1
+		for i, o in others {
+			ex << o.ex
+			lost += o.lost
+			if every < 0 || o.n > others[every].n {
+				every = i
+			}
+		}
+		if every >= 0 {
+			cfg.functional = others[every].rx
 		}
 		cfg.tx_dl = answer_dl(db, f, row)
 		contents(mut cfg, ex)
@@ -635,10 +714,27 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				notes << '${name}: the Flow Control for ${db.messages[i].name} comes on ${hex_id(tp.fc_id, tp.fc_ext)}, and its server reads it on ${hex_id(f.rx, f.ext)}: an answer longer than one frame does not get through'
 			}
 		}
+		if lost > 0 {
+			notes << '${name}: ${lost} recorded exchanges are not read, past ${requests_cap} different requests'
+		}
+		for i, o in others {
+			if i != every {
+				notes << '${name}: requests on ${message_name(db, o.rx, o.ext)} are not answered: a server has one request id of its own and one for requests to every node'
+			}
+		}
 		for o in of {
-			if o.rx != f.rx || o.tx != f.tx {
+			if o.tx != f.tx || o.ext != f.ext {
 				notes << '${name}: ${pair_words(db, o)} is not answered: a node has one server'
 			}
+		}
+	}
+	// an id one node is asked on alone is not one every node listens to
+	for i, n in nodes {
+		mut u := n.uds or { continue }
+		if u.functional != 0 && nodes.any(owns_id(it, u.functional)) {
+			notes << "${n.name}: requests on ${message_name(db, u32(u.functional), u.rx > 0x7FF)} are not answered: it is an id of another node's server"
+			u.functional = 0
+			nodes[i].uds = u
 		}
 	}
 	for k, to in functional {
@@ -651,6 +747,49 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 		notes << 'recorded diagnostics on ${foreign.join(', ')} are not set up: the databases do not say who sends both'
 	}
 	return nodes, notes
+}
+
+// own_pair is the pair a node's server is set up on: of the response ids it answers on, the one
+// with the most exchanges; of the request ids answered there, the one the databases state, else
+// one a request longer than a Single Frame came on (which is sent to one node only), else the one
+// with the most different requests — a request sent to every node is mostly the same few.
+fn own_pair(of []DiagPair) DiagPair {
+	mut tx := of[0]
+	mut most := u64(0)
+	for o in of {
+		mut n := u64(0)
+		for x in of {
+			if x.tx == o.tx && x.ext == o.ext {
+				n += x.n
+			}
+		}
+		if n > most {
+			tx, most = o, n
+		}
+	}
+	mut best := tx
+	for o in of.filter(it.tx == tx.tx && it.ext == tx.ext) {
+		if o.own_rank() > best.own_rank() {
+			best = o
+		}
+	}
+	return best
+}
+
+fn (p DiagPair) own_rank() int {
+	mut asked := map[string]bool{}
+	mut long := false
+	for e in p.ex {
+		asked[e.req.hex()] = true
+		long = long || e.req.len > 62
+	}
+	return asked.len + if long { 1 << 20 } else { 0 } + if p.stated { 1 << 21 } else { 0 }
+}
+
+// owns_id is whether `id` is one node `n`'s server is asked on alone, or answers on.
+fn owns_id(n project.NodeCfg, id u64) bool {
+	u := n.uds or { return false }
+	return id == u.rx || id == u.tx
 }
 
 // taken is whether node `n`'s server uses an id of pair `f`.
