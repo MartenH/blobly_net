@@ -776,9 +776,11 @@ messages:
       HeatCounter: 15
   - message: DoorEvent       # came on no cycle: sent when the recording sent it
     track: true
+    layout: "9aefab644f7d2faa"   # how the database read its frames then
 ```
 
-Everything is by **name**, so the file follows a signal the database moves or rescales.
+Everything but a track's frames is by **name**, so the file follows a signal the database moves
+or rescales.
 
 - **`cycle_ms`** is the cycle the message is sent on, in place of the database's. A message the
   database sends on an event alone goes on being sent on a change too, and a minimum delay the
@@ -803,6 +805,13 @@ Everything is by **name**, so the file follows a signal the database moves or re
   stamped live. Such a message is sent on no cycle and on no change, so a value set shows at
   its next occurrence, and the entry states no `cycle_ms`.
   [More below](#a-track).
+- **`layout`** says how the database read a tracked message when it was recorded: a fingerprint
+  of its id, its length, whether CAN TP carries it, and each signal's name, place, byte order,
+  sign, scaling and multiplexing. The track holds bytes, so it does not follow a signal the
+  database moves, as a value does; where the database reads the message otherwise by now, that
+  is said when the project starts, and the recorded bytes still go out. Create the rest bus from
+  the recording again, or, where the track is still right, take the line out: a file without it
+  (written by hand, or by an earlier version) is not checked.
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
   decodes through the databases as they are. The frame a node announces network management on is
   its NM PDU on the cluster's cycle, and the file changes nothing of it.
@@ -816,6 +825,7 @@ warning: cabin: learned: the databases define no message LaneFooter
 warning: cabin: learned: DoorState has no signal Ajar
 warning: cabin: learned: SeatHeat declares no protected window Rear
 warning: cabin: learned: the track holds no occurrence of DoorEvent
+warning: cabin: learned: the databases have changed since the recording was read: DoorEvent is laid out otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again
 ```
 
 A file that cannot be read, or that states something that is no cycle or no number, is said too,

@@ -23,3 +23,4 @@ messages:
       HeatCounter: 15
   - message: DoorEvent
     track: true
+    layout: "9aefab644f7d2faa"

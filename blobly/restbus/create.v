@@ -307,7 +307,7 @@ fn learn(plan Plan, mut p project.Project, row_dbs []candb.Database, folder stri
 				messages:   l.messages
 				track_file: if tracks { os.file_name(track_file(file)) } else { '' }
 				track_s:    if tracks { span_s } else { 0.0 }
-			}
+			}.with_layouts(row_dbs[i])
 			p.channels[i].learned = file
 			p.channels[i].profile = profile
 			if tracks {

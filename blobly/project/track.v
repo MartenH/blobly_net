@@ -265,12 +265,15 @@ pub fn track_path(learned_path string, file string) string {
 
 // track_notes is what of the row's track gives nothing to send, against `db`, the row's databases
 // merged: a tracked message the track holds no occurrence of, the frames in it that are no
-// tracked message's, and the transfers in it that are not whole (Track.rejoined).
+// tracked message's, and the transfers in it that are not whole (Track.rejoined) — and what it
+// does send that is no longer right: a message the database reads otherwise than when its frames
+// were recorded (LearnedMsg.layout), since they go out as the bytes they were.
 fn (ch Channel) track_notes(db candb.Database) []string {
 	track, broken := ch.track.rejoined(db)
 	mut notes := []string{}
 	mut ids := map[string]bool{}
 	mut empty := []string{}
+	mut moved := []string{}
 	for lm in ch.profile.messages {
 		if !lm.track {
 			continue
@@ -282,10 +285,15 @@ fn (ch Channel) track_notes(db candb.Database) []string {
 		ids['${m.id}|${m.ext}'] = true
 		if track.of(m.id, m.ext).len == 0 {
 			empty << lm.message
+		} else if lm.layout != '' && lm.layout != m.payload_key() {
+			moved << lm.message
 		}
 	}
 	if empty.len > 0 {
 		notes << 'the track holds no occurrence of ${names_listed(empty)}'
+	}
+	if moved.len > 0 {
+		notes << 'the databases have changed since the recording was read: ${names_listed(moved)} ${if moved.len == 1 { 'is' } else { 'are' }} laid out otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again'
 	}
 	stray := track.frames.filter('${it.id}|${it.ext}' !in ids).len
 	if stray > 0 {

@@ -106,6 +106,37 @@ fn test_a_row_reads_its_track_beside_its_learned_file() {
 	]
 }
 
+fn test_a_tracked_message_the_database_reads_otherwise_since_is_said() {
+	was := candb.parse_dbc(track_dbc)!
+	track, _ := track_of(tracked_log.replace('100#0000', '101#00'), 2.5)
+	bare, _ := parse_learned(tracked_yaml)!
+	l := bare.with_layouts(was)
+	key := was.message_named('DoorEvent')?.payload_key()
+	// only what the track sends as bytes: a value is learned by name, in physical units
+	assert l.messages.map(it.layout) == [key, '']
+	again, said := parse_learned(l.to_yaml())!
+	assert said == [] && again == l
+	ch := Channel{
+		name:    'body'
+		profile: l
+		track:   track
+	}
+	assert ch.learned_notes(was) == []
+	// the untracked message moved: nothing is sent wrong
+	other := candb.parse_dbc(track_dbc.replace('Open : 0|8', 'Open : 8|8'))!
+	assert ch.learned_notes(other) == []
+	moved := candb.parse_dbc(track_dbc.replace('Pressed : 0|1', 'Pressed : 4|1'))!
+	assert ch.learned_notes(moved) == [
+		'body: learned: the databases have changed since the recording was read: DoorEvent is laid out otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again',
+	]
+	// a file that does not say how the message was laid out is not judged
+	assert Channel{
+		...ch
+		profile: bare
+	}.learned_notes(moved) == []
+	assert track_refusal('messages:\n  - message: A\n    layout: 1234567890123456\n') == 'A: layout: 1234567890123456 is not text: quote it'
+}
+
 // A J1939 database: Faults is 20 bytes to every node, on no cycle.
 const haul_dbc = 'VERSION ""
 BU_: SUT Truck

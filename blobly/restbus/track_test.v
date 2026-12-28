@@ -723,18 +723,19 @@ fn test_a_transfer_the_database_would_not_send_is_the_track_s_or_said() {
 		recording:  os.join_path(dir, 'haul.log')
 	})!
 	l := c.project.channels[0].profile
+	truck := candb.load_dbc_file(os.join_path(dir, 'truck.dbc'))!
 	assert l.messages == [
 		project.LearnedMsg{
 			message: 'Faults'
 			track:   true
+			layout:  truck.message_named('Faults')?.payload_key()
 		},
 		project.LearnedMsg{
 			message: 'Hours'
 			values:  [project.LearnedValue{'Total', 0x03020100}]
 		},
 	]
-	whole, broken := c.project.channels[0].track.rejoined(candb.load_dbc_file(os.join_path(dir,
-		'truck.dbc'))!)
+	whole, broken := c.project.channels[0].track.rejoined(truck)
 	assert broken == 0
 	assert whole.frames.map(it.data.len) == []int{len: 8, init: 20}
 	assert 'truck: 1 message came as transfers of another length, or to another address, than the database gives: sent as the database says' in c.notes

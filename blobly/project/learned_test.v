@@ -97,7 +97,7 @@ fn test_what_a_profile_cannot_say_is_refused_and_a_key_not_read_is_said() {
 	assert notes == [
 		'unknown key `sauce` in the profile (known: source, track, messages)',
 		'unknown key `lane` in source (known: recording, bus)',
-		'unknown key `cycle` in A (known: message, cycle_ms, unpopulated, track, values)',
+		'unknown key `cycle` in A (known: message, cycle_ms, unpopulated, track, layout, values)',
 	]
 }
 
