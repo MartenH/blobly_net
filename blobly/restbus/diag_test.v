@@ -316,3 +316,51 @@ fn test_a_cleared_trouble_code_is_gone() {
 	assert uds_of(nodes, 'Door').dtcs == [project.DtcCfg{ code: 0xC12200, status: 8 }]
 	assert !notes.any(it.contains('otherwise')), notes.str()
 }
+
+// Tester present sent while the server works on a request does not take the request's place.
+fn test_tester_present_during_a_long_answer() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x31), 1, 2, 3], [u8(0x7F), 0x31, 0x78])
+	b.says(0x730, 0x738, [u8(0x3E), 0x80])
+	b.says(0x738, 0x730, [u8(0x71), 1, 2, 3, 0x55])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').routines.map(it.id) == [u32(0x0203)]
+}
+
+// A request longer than one frame goes to one node: its id is the node's own.
+fn test_the_id_a_long_request_came_on_is_the_node_s_own() {
+	db := candb.parse_dbc(four)!
+	mut b := Bench{}
+	b.asks(0x732, 0x738, [u8(0x3E), 0], [u8(0x7E), 0])
+	b.asks(0x732, 0x738, [u8(0x10), 3], [u8(0x50), 3, 0, 50, 1, 0xF4])
+	b.asks(0x730, 0x738, [u8(0x2E), 1, 0x11, 1, 2, 3, 4, 5, 6, 7], [u8(0x6E), 1, 0x11])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	u := uds_of(nodes, 'Door')
+	assert u.rx == 0x730 && u.functional == 0x732
+}
+
+// Where the recording shows another node answering than the databases state, it is right.
+fn test_the_recording_overrules_a_stated_pair() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x730, 0x739, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert nodes.map(it.name) == ['Seat']
+	assert notes[0].contains('the recording shows Seat_Gateway_Resp 0x739 (Seat)'), notes.str()
+}
+
+// A functional request with no receiver named reaches every node with a server.
+fn test_a_functional_request_with_no_receivers() {
+	text := os.read_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc'))!
+	db := candb.parse_dbc(text.replace('"" Door,Seat', '"" Vector__XXX'))!
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, DiagRead{})
+	assert nodes.map((it.uds or { panic('no uds') }).functional) == [u64(0x732), 0x732]
+}
+
+// A `uds:` block has no word for the width of its ids, so a small 29-bit one is not set up.
+fn test_a_small_29_bit_id_is_said() {
+	db := candb.parse_dbc('BU_: E A\nBO_ 2147485488 Q: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" A\nBO_ 2564485368 R: 8 A\nBA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_ "DiagRequest" BO_ 2147485488 1;\nBA_ "DiagResponse" BO_ 2564485368 1;\n')!
+	nodes, notes := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
+	assert nodes == [] && notes.len == 1 && notes[0].contains('29-bit id'), notes.str()
+}

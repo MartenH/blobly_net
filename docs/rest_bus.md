@@ -567,7 +567,8 @@ the ids the two use:
   that leaves several, or none, is said and gets no server.
 - A recording shows the requests of the ECU under test and what came back, so a pair is found
   though the database states nothing, as long as it names who sends both messages. An exchange on
-  ids no database defines is said and not set up.
+  ids no database defines is said and not set up. Where the recording shows another node
+  answering than the databases state, the server is set up as recorded, and said.
 
 **What a node answers with** is in no CAN database. With a recording, its server is given what
 was read in it: each data identifier with the value it was mostly answered with, the trouble codes
@@ -579,8 +580,9 @@ every identifier; the notes name its ids, and its content is yours to list under
 
 What to know:
 
-- A node has one server. Where the ECU under test asks one node on two pairs of ids, the pair with
-  the most recorded exchanges is served and the other is said.
+- A node has one server: one request id of its own and one for requests to every node
+  (`functional`), answered on one id. Where the recording shows more, those with the most
+  exchanges are served and the rest are said.
 - The server is the one every simulated ECU has: it grants any session, its security access uses
   [the reference key](security_access.md), so an ECU under test with a key of its own is
   refused, and memory reads (`0x23`) and I/O control (`0x2F`) are answered only where you declare

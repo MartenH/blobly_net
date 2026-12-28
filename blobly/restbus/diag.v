@@ -117,6 +117,7 @@ mut:
 	req     []u8 // the last request, and when it was sent
 	req_s   f64
 	by      []int // the identities that answered it
+	long    bool  // a request took more than one frame
 }
 
 // DiagSeen is a request identity and one that answered it, by their places in DiagRead.ids.
@@ -171,6 +172,10 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 	msg := r.ids[i].log.take(f.data, t_s) or { return }
 	if msg[0] >= 0x10 && player.is_request_sid(msg[0]) {
 		// whoever asks: another tester's request has its own answer, which is not one to ours
+		if msg[0] == 0x3E && r.ids[i].waits(t_s) {
+			return // tester present, sent while the server works on what was asked before it
+		}
+		r.ids[i].long = r.ids[i].long || f.data[0] >> 4 != 0
 		r.ids[i].req = msg
 		r.ids[i].req_s = t_s
 		r.ids[i].by = []int{}
@@ -180,6 +185,12 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 	} else {
 		r.answered(i, msg, r.ids[i].log.from, t_s)
 	}
+}
+
+// waits is whether the identity's last request, other than tester present, has no answer yet and
+// may still get one.
+fn (d DiagId) waits(t_s f64) bool {
+	return d.req.len > 0 && d.req[0] != 0x3E && d.by.len == 0 && t_s - d.req_s <= answer_within_s
 }
 
 // answered takes message `resp` on identity `tx` as the answer to a request in flight: of the
@@ -312,6 +323,8 @@ struct DiagPair {
 	lost u64
 	// the databases say so, and not the recording alone
 	stated bool
+	// a request took more than one frame, so it went to one node
+	long bool
 	// the longest frame the recording shows the answers in
 	longest int
 }
@@ -325,7 +338,7 @@ fn receivers(m candb.Message) []string {
 	mut out := []string{}
 	for s in m.signals {
 		for n in s.receivers {
-			if n !in out {
+			if n !in out && n != 'Vector__XXX' {
 				out << n
 			}
 		}
@@ -577,9 +590,12 @@ fn alike(recorded []u8, got []u8) bool {
 fn diagnostics(db candb.Database, under_test []string, row project.Channel, read DiagRead) ([]project.NodeCfg, []string) {
 	mut found, mut notes := stated_pairs(db, under_test)
 	mut functional := map[u64][]string{} // a functional request's identity -> the nodes it reaches
+	mut to_all := map[u64]bool{} // those whose database names no receiver: every node
 	for m in db.messages {
 		if m.diag.kind == .functional && sent_by_any(m, under_test) {
-			functional[wire_key(m.id, m.ext)] = receivers(m)
+			k := wire_key(m.id, m.ext)
+			functional[k] = receivers(m)
+			to_all[k] = functional[k].len == 0
 		}
 	}
 	seen := read.seen()
@@ -616,6 +632,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 					lost:    p.lost
 					ex:      p.ex
 					longest: a.longest
+					long:    q.long
 				}
 				known = true
 			}
@@ -630,7 +647,16 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				lost:    p.lost
 				ex:      p.ex
 				longest: a.longest
+				long:    q.long
 			}
+		}
+	}
+	// the databases say one node answers a request, and the recording that another does
+	for f in found.clone() {
+		by := found.filter(it.n > 0 && it.rx == f.rx && it.ext == f.ext && it.tx != f.tx)
+		if f.n == 0 && by.len > 0 {
+			notes << '${message_name(db, f.rx, f.ext)}: the databases state ${message_name(db, f.tx, f.ext)} (${f.node}) as its answer, and the recording shows ${message_name(db, by[0].tx, by[0].ext)} (${by[0].node}); set up as recorded'
+			found = found.filter(it.tx != f.tx || it.rx != f.rx || it.ext != f.ext)
 		}
 	}
 	mut nodes := []project.NodeCfg{}
@@ -648,6 +674,10 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			notes << "${name}: ${pair_words(db, f)} shares an id with another node's; no server is set up for it"
 			continue
 		}
+		if f.ext && (f.rx <= 0x7FF || f.tx <= 0x7FF) {
+			notes << '${name}: ${pair_words(db, f)}: a 29-bit id of 0x7FF or below cannot be stated in a `uds:` block; no server is set up for it'
+			continue
+		}
 		mut cfg := project.UdsCfg{
 			rx: f.rx
 			tx: f.tx
@@ -656,7 +686,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 		// what it is asked on besides: ids asked of every node, and any other it answers on `tx`
 		mut others := of.filter(it.tx == f.tx && it.ext == f.ext && it.rx != f.rx)
 		for k, to in functional {
-			if name !in to || (k & 1 == 1) != f.ext {
+			if (name !in to && !to_all[k]) || (k & 1 == 1) != f.ext {
 				continue
 			}
 			mut o := DiagPair{
@@ -688,7 +718,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				every = i
 			}
 		}
-		if every >= 0 {
+		if every >= 0 && (!f.ext || others[every].rx > 0x7FF) {
 			cfg.functional = others[every].rx
 		}
 		cfg.tx_dl = answer_dl(db, f, row)
@@ -718,7 +748,7 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			notes << '${name}: ${lost} recorded exchanges are not read, past ${requests_cap} different requests'
 		}
 		for i, o in others {
-			if i != every {
+			if i != every || cfg.functional == 0 {
 				notes << '${name}: requests on ${message_name(db, o.rx, o.ext)} are not answered: a server has one request id of its own and one for requests to every node'
 			}
 		}
@@ -778,12 +808,10 @@ fn own_pair(of []DiagPair) DiagPair {
 
 fn (p DiagPair) own_rank() int {
 	mut asked := map[string]bool{}
-	mut long := false
 	for e in p.ex {
 		asked[e.req.hex()] = true
-		long = long || e.req.len > 62
 	}
-	return asked.len + if long { 1 << 20 } else { 0 } + if p.stated { 1 << 21 } else { 0 }
+	return asked.len + if p.long { 1 << 20 } else { 0 } + if p.stated { 1 << 21 } else { 0 }
 }
 
 // owns_id is whether `id` is one node `n`'s server is asked on alone, or answers on.
