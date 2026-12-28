@@ -563,8 +563,8 @@ the ids the two use:
 - A DBC says which messages are diagnostics with Vector's `DiagRequest`, `DiagResponse` and
   `DiagState` ([dbc_attributes.md](dbc_attributes.md)). A request the ECU under test sends is
   paired with the response whose Flow Control the two give each other (`CanTpFcFrameId`), else
-  the one with its `DiagConnection`, else the one sent by the node that receives the request. One
-  that leaves several, or none, is said and gets no server.
+  the one with its `DiagConnection`, else the one sent by the node that receives the request, which
+  also decides where several fit. One that leaves several, or none, is said and gets no server.
 - A recording shows the requests of the ECU under test and what came back, so a pair is found
   though the database states nothing, as long as it names who sends both messages. An exchange on
   ids no database defines is said and not set up. Where the recording shows another node

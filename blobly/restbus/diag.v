@@ -448,9 +448,14 @@ fn stated_pairs(db candb.Database, under_test []string) ([]DiagPair, []string) {
 		if to.len == 0 && q.diag.connection >= 0 {
 			to = fits.filter(it.diag.connection == q.diag.connection)
 		}
-		if to.len == 0 {
+		// a number every message carries tells none apart
+		if to.len != 1 {
 			asked := receivers(q)
-			to = fits.filter(it.senders()[0] in asked)
+			of := if to.len > 0 { to } else { fits }
+			by := of.filter(it.senders()[0] in asked)
+			if by.len > 0 || to.len == 0 {
+				to = by.clone()
+			}
 		}
 		if to.len != 1 {
 			what := if to.len == 0 {
@@ -692,9 +697,10 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			notes << '${a.name} (${hex_id(a.id, a.ext)}) answers ${q.name}: several nodes send it, so none is given a server'
 			continue
 		}
+		others := seen.filter(it.rx == p.rx).map(read.ids[it.tx]).filter(it.owner == .others
+			&& it.sender !in ['', a.sender])
 		// answered by several nodes: asked of every node, whatever the database calls it
-		if k in functional || (!q.stated && seen.any(it.rx == p.rx
-			&& read.ids[it.tx].sender != a.sender)) {
+		if k in functional || (!q.stated && others.len > 0) {
 			mut to := functional[k] or { []string{} }
 			if a.sender !in to {
 				to << a.sender

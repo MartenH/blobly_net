@@ -604,3 +604,23 @@ fn test_a_random_tester_against_what_really_answered() {
 		}
 	}
 }
+
+// A copy of the answers on an id the database does not define is not a second node answering.
+fn test_a_mirrored_answer() {
+	db := candb.parse_dbc(four)!
+	mut b := Bench{}
+	for i in 0 .. 3 {
+		b.asks(0x730, 0x738, [u8(0x22), 1, u8(i)], [u8(0x62), 1, u8(i), 5])
+		b.says(0x758, 0, [u8(0x62), 1, u8(i), 5])
+	}
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	u := uds_of(nodes, 'Door')
+	assert u.rx == 0x730 && u.functional == 0 && u.dids.len == 3
+}
+
+// One connection number on every message tells no answer from another: the receiver does.
+fn test_a_connection_every_message_shares() {
+	db := candb.parse_dbc('BU_: E A B\nBO_ 1 Q: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" A\nBO_ 2 RA: 8 A\nBO_ 3 RB: 8 B\nBA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagConnection" INT 0 9;\nBA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagResponse" BO_ 2 1;\nBA_ "DiagResponse" BO_ 3 1;\nBA_ "DiagConnection" BO_ 1 0;\nBA_ "DiagConnection" BO_ 2 0;\nBA_ "DiagConnection" BO_ 3 0;\n')!
+	nodes, _ := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
+	assert nodes.map(it.name) == ['A']
+}
