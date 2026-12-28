@@ -624,3 +624,22 @@ fn test_a_connection_every_message_shares() {
 	nodes, _ := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
 	assert nodes.map(it.name) == ['A']
 }
+
+// Ids that would be the J1939 transport protocol's carry diagnostics on a bus that is not J1939.
+fn test_29_bit_ids_of_no_j1939_bus() {
+	q, a := u32(0x18EC1020), u32(0x18EC2010)
+	db := candb.parse_dbc('BU_: Gateway Door\nBO_ ${u64(q) | 0x80000000} Q: 8 Gateway\nBO_ ${u64(a) | 0x80000000} R: 8 Door\n')!
+	mut b := Bench{}
+	b.asks(q, a, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
+	b.es = b.es.map(canlog.LogEntry{
+		...it
+		frame: transport.CanFrame{
+			...it.frame
+			extended: true
+		}
+	})
+	r := read_of(db, b)
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, r.diag)
+	assert uds_of(nodes, 'Door').rx == q && uds_of(nodes, 'Door').dids.len == 1
+	assert r.learnt.tracked == []
+}

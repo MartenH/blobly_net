@@ -171,6 +171,7 @@ mut:
 
 // DiagRead reads one recorded bus's diagnostics, a frame at a time in the recording's order.
 struct DiagRead {
+	j1939  bool        // the database declares J1939: its transport protocol's ids are no diagnostics
 	stated map[u64]u64 // a request's wire identity -> the one the databases state answers it
 mut:
 	at    map[u64]int // a wire identity's place in `ids`
@@ -188,13 +189,14 @@ fn diag_read(db candb.Database, under_test []string) DiagRead {
 		stated[wire_key(p.rx, p.ext)] = wire_key(p.tx, p.ext)
 	}
 	return DiagRead{
+		j1939:  db.j1939_declared()
 		stated: stated
 	}
 }
 
 // add reads the bus's next frame, `dec` whose it is.
 fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec player.Decision) {
-	if dec.tp || (f.extended && is_transport(f.id)) {
+	if dec.tp || (r.j1939 && f.extended && is_transport(f.id)) {
 		return
 	}
 	k := wire_key(f.id, f.extended)

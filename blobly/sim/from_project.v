@@ -67,9 +67,13 @@ pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
 // served_message is whether `cfg`'s diagnostic server answers on message `m`'s id, which is then
 // the server's to send, when asked, and not the simulation's. So too where the server is not
 // started since another node's has one of its ids (said by validate_uds): a diagnostic answer
-// nobody asked for is not sent in its stead.
+// nobody asked for is not sent in its stead. A Flow Control frame for another message than the
+// server's requests stays the simulation's: the server does not hear that message.
 pub fn served_message(cfg project.NodeCfg, m candb.Message) bool {
 	u := cfg.uds or { return false }
+	if m.tp.flow_only() && (u64(m.tp.data_id) != u.rx || m.tp.data_ext != m.ext) {
+		return false
+	}
 	return structurally_ok(u) && u.tx == u64(m.id) && (u.tx > 0x7FF || u.rx > 0x7FF) == m.ext
 }
 
@@ -102,7 +106,7 @@ fn ecu_of(db candb.Database, cfg project.NodeCfg) SimEcu {
 			// lookup started matching on ext: no protection applied, and the reply emitted as
 			// a standard frame. Unresolved ids keep false, which is the correct default for a
 			// rule that names no DBC message at all.
-			resp_ext: resp_is_extended(db, cfg, r.response)
+			resp_ext:   resp_is_extended(db, cfg, r.response)
 		}
 	}
 	return build_protected_ecu(db, cfg.name, gens, rules, prot)

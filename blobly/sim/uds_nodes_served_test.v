@@ -118,3 +118,16 @@ fn test_requests_are_read_as_the_database_s_flow_control_says() {
 	other, _ := node.isotp_settings(row, db)
 	assert other.block_size == 0 && other.stmin == 0
 }
+
+// A frame that is another message's Flow Control is still the simulation's to answer with.
+fn test_another_message_s_flow_control_stays_the_engine_s() {
+	mut db := diag_db()
+	i := db.message_index(0x738, false) or { panic('no message') }
+	db.messages[i].tp = candb.CanTp{
+		answers: true
+		data_id: 0x735
+	}
+	assert !served_message(door(), db.messages[i])
+	db.messages[i].tp.data_id = 0x730
+	assert served_message(door(), db.messages[i])
+}
