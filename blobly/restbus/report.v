@@ -307,6 +307,7 @@ pub fn (r Report) lines(detail bool) []string {
 		if b.remote + b.transfers > 0 {
 			out << '  not judged: ${b.transfers} frames of J1939 transfers, ${b.remote} remote frames'
 		}
+		out << b.answers.lines('  ', detail)
 		if detail {
 			out << b.detail('  ')
 		}

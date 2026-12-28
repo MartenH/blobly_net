@@ -1,6 +1,6 @@
 # A rest bus from the databases and a recording — design
 
-> Status: phases 0 to 3 are built. Of phase 4, a J1939 Request is answered and messages longer than a frame are carried by CAN TP, sent, answered and read from a recording; the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
+> Status: phases 0 to 3 are built. Of phase 4, a J1939 Request is answered and messages longer than a frame are carried by CAN TP, sent, answered and read from a recording, and the coverage report lists what seems to answer the ECU under test; the rest is plan. [rest_bus.md](rest_bus.md) is what exists today.
 > Each phase records here what it shipped when it lands.
 
 ## Why
@@ -192,6 +192,9 @@ not said, and neither is one that changes no reading of a tracked payload.
    take a carried message once per transfer, whole, and leave the Flow Control frames out.
    Run against the recording again, the simulated nodes send their long messages at the
    recorded rate, and every First Frame of the ECU under test is answered.
+   *Built:* the search for pairs, as a block of the coverage report
+   ([rest_bus.md](rest_bus.md#what-answers-the-ecu-under-test)). It proposes only: writing a
+   confirmed pair as a rule is by hand.
 
 ## What stays out
 
