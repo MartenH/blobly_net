@@ -571,7 +571,7 @@ the ids the two use:
   answering than the databases state, the server is set up as recorded, and said.
 
 **What a node answers with** is in no CAN database. With a recording, its server is given what
-was read in it: each data identifier with the value it was mostly answered with, the trouble codes
+was read in it: each data identifier, read alone or with others, with the value it was mostly answered with, the trouble codes
 with their last status, the routines with the records they returned. Then every different request
 in the recording is put to the server, and the notes say how many it answers otherwise than the
 real ECU did, and which. Without one, the server answers sessions and tester-present and refuses

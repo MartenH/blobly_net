@@ -131,3 +131,20 @@ fn test_another_message_s_flow_control_stays_the_engine_s() {
 	db.messages[i].tp.data_id = 0x730
 	assert served_message(door(), db.messages[i])
 }
+
+// What the configuration asks of the server's message is not done, and said.
+fn test_a_generator_on_a_server_s_answer_is_said() {
+	cfg := project.NodeCfg{
+		...door()
+		signals: [project.GenCfg{
+			signal: 'Door_Gateway_Data'
+			typ:    'counter'
+		}]
+		protect: [project.ProtectCfg{
+			message: 'Door_Gateway_Resp'
+		}]
+	}
+	warns := validate_cfg(diag_db(), cfg).filter(it.contains('answers on (uds: tx)'))
+	assert warns.len == 1, validate_cfg(diag_db(), cfg).str()
+	assert warns[0].contains('the generator of Door_Gateway_Data, its protect: entry'), warns[0]
+}

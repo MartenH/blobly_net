@@ -537,7 +537,7 @@ not start (a Save keeps it malformed, written as YAML read it: `bytes: 64`).
 Supported services are `0x10` session control, `0x11` ECU reset, `0x14` clear DTCs,
 `0x19` read DTCs (sub-functions `0x01` count, `0x02` by status mask, `0x0A` all supported,
 `0x03` snapshot ids, `0x04` snapshot by DTC, `0x06` extended data by DTC),
-`0x22`/`0x2E` read/write by identifier, `0x27` security access, `0x3E` tester present, and
+`0x22`/`0x2E` read/write by identifier (several in one `0x22`: those it has are answered), `0x27` security access, `0x3E` tester present, and
 `0x85` DTC setting — plus `0x2F`, `0x23`/`0x3D` and `0x31` where the block declares what they
 reach (below). Anything else answers `serviceNotSupported`.
 

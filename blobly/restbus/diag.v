@@ -514,6 +514,50 @@ fn plain_text(b []u8) bool {
 		&& b.last() != ` `
 }
 
+struct DidRecord {
+	id   u32
+	data []u8
+}
+
+// did_records is the values in an answer to a read of several DIDs: its records follow the
+// request's order, a DID the server does not have left out. A record is as long as `sizes` says,
+// else up to the next DID asked for, where that can be read one way only; none where the answer
+// cannot be told apart.
+fn did_records(req []u8, resp []u8, sizes map[u32]int) []DidRecord {
+	mut out := []DidRecord{}
+	mut at := 1
+	for k := 1; k + 1 < req.len && at < resp.len; k += 2 {
+		if !starts(resp, at, req, k) {
+			continue
+		}
+		id := u32(req[k]) << 8 | req[k + 1]
+		from := at + 2
+		mut end := resp.len
+		if size := sizes[id] {
+			end = from + size
+		} else {
+			for j := k + 2; j + 1 < req.len; j += 2 {
+				at_next := []int{len: resp.len - from, init: from + index}.filter(it > from
+					&& starts(resp, it, req, j))
+				if at_next.len > 0 {
+					end = if at_next.len == 1 { at_next[0] } else { -1 }
+					break
+				}
+			}
+		}
+		if end <= from || end > resp.len {
+			return []DidRecord{}
+		}
+		out << DidRecord{id, resp[from..end].clone()}
+		at = end
+	}
+	return if at == resp.len { out } else { []DidRecord{} }
+}
+
+fn starts(resp []u8, at int, req []u8, k int) bool {
+	return at + 1 < resp.len && resp[at] == req[k] && resp[at + 1] == req[k + 1]
+}
+
 // contents fills a server's `uds:` from recorded exchanges: each DID with the value most answers
 // gave it, the DTCs with their latest status, and the routine controls with the record most
 // answers returned.
@@ -552,6 +596,26 @@ fn contents(mut cfg project.UdsCfg, ex []Exchange) {
 				routines[key] = HeldBytes{}
 			}
 			routines[key].saw(e.resp[4..].clone(), e.n)
+		}
+	}
+	// several read at once, by the sizes of those read alone
+	mut sizes := map[u32]int{}
+	for id, v in dids {
+		sizes[id] = v.most().len
+	}
+	for e in ex {
+		if e.req[0] != 0x22 || e.req.len < 5 || uds.answer_to(e.req, e.resp) != .positive {
+			continue
+		}
+		for r in did_records(e.req, e.resp, sizes) {
+			if r.id == uds.did_active_session || r.data.len > sim.max_did_bytes {
+				continue
+			}
+			if r.id !in dids {
+				did_order << r.id
+				dids[r.id] = HeldBytes{}
+			}
+			dids[r.id].saw(r.data, e.n)
 		}
 	}
 	for e in late {

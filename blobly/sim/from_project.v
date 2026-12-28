@@ -64,6 +64,30 @@ pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
 	return ecu
 }
 
+// served_warnings names what the node's configuration asks of a message its diagnostic server
+// sends in the simulation's place (served_message): none of it takes effect.
+fn served_warnings(db candb.Database, cfg project.NodeCfg) []string {
+	mut warns := []string{}
+	msgs := db.messages_from(cfg.name)
+	for m in msgs.filter(served_message(cfg, it)) {
+		mut what := []string{}
+		for g in cfg.signals {
+			// one another message carries too is generated there
+			if m.signals.any(it.name == g.signal)
+				&& !msgs.any(!served_message(cfg, it) && it.signals.any(it.name == g.signal)) {
+				what << 'the generator of ${g.signal}'
+			}
+		}
+		if cfg.protect.any(it.message == m.name) {
+			what << 'its protect: entry'
+		}
+		if what.len > 0 {
+			warns << '${cfg.name}: ${m.name} is what its diagnostic server answers on (uds: tx), so it is sent when a tester asks and not by the simulation: ${what.join(', ')} not used'
+		}
+	}
+	return warns
+}
+
 // served_message is whether `cfg`'s diagnostic server answers on message `m`'s id, which is then
 // the server's to send, when asked, and not the simulation's. So too where the server is not
 // started since another node's has one of its ids (said by validate_uds): a diagnostic answer
@@ -136,6 +160,7 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 	}
 	warns << validate_protection(db, cfg)
 	warns << validate_uds([cfg])
+	warns << served_warnings(db, cfg)
 	ecu := from_project(db, cfg)
 	unsent := unsent_note(ecu)
 	if unsent != '' {

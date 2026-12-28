@@ -225,7 +225,7 @@ pub fn (m &Meter) learnt() Learnt {
 		i := of[wire_key(msg.id, msg.ext)] or { continue }
 		t := m.tracks[i]
 		if t.msg.name != msg.name || named[msg.name] || m.db.announce_period(msg) > 0
-			|| wire_key(msg.id, msg.ext) in answers {
+			|| msg.diag.kind == .response || wire_key(msg.id, msg.ext) in answers {
 			continue
 		}
 		named[msg.name] = true

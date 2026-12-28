@@ -643,3 +643,33 @@ fn test_29_bit_ids_of_no_j1939_bus() {
 	assert uds_of(nodes, 'Door').rx == q && uds_of(nodes, 'Door').dids.len == 1
 	assert r.learnt.tracked == []
 }
+
+// Several DIDs read at once are each learned, and the server answers the same read.
+fn test_several_dids_read_at_once() {
+	db := candb.parse_dbc(four)!
+	mut both := vin_answer()
+	both << [u8(0xF1), 0x87, 1, 2, 3]
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90, 0xF1, 0x87], both)
+	b.asks(0x730, 0x738, [u8(0x22), 1, 0x10, 1, 0x11, 1, 0x12], [u8(0x62), 1, 0x10, 7, 1, 0x12,
+		9])
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	u := uds_of(nodes, 'Door')
+	assert u.dids.map(it.id) == [u32(0xF190), 0xF187, 0x0110, 0x0112]
+	assert u.dids[0].text == vin && u.dids[1].bytes == [u8(1), 2, 3]
+	assert !notes.any(it.contains('answered otherwise')), notes.str()
+	// a value that holds the next identifier: its size tells, where it was read alone
+	req, resp := [u8(0x22), 1, 0x10, 1, 0x11], [u8(0x62), 1, 0x10, 9, 1, 0x11, 1, 0x11, 5]
+	assert did_records(req, resp, map[u32]int{}).len == 0
+	assert did_records(req, resp, {
+		u32(0x0110): 3
+	}).map(it.data) == [[u8(9), 1, 0x11], [u8(5)]]
+}
+
+// What the database calls a diagnostic answer is never learned, whoever it answered.
+fn test_a_stated_answer_to_another_tester_is_not_learned() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x6F0, 0x738, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
+	assert read_of(db, b).learnt.tracked == []
+}
