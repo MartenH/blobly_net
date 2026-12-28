@@ -58,10 +58,10 @@ pub fn uds_nodes(nodes []project.NodeCfg) []UdsNode {
 		claimed[cfg.rx] = true
 		claimed[cfg.tx] = true
 		out << UdsNode{
-			src:  ni
-			name: n.name
-			rx:   u32(cfg.rx)
-			tx:   u32(cfg.tx)
+			src:    ni
+			name:   n.name
+			rx:     u32(cfg.rx)
+			tx:     u32(cfg.tx)
 			// 29-bit addressing is inferred, because an id above 0x7FF cannot be anything
 			// else. Opened as standard, SocketCAN masks it to 11 bits and 0x18DAF110 goes out
 			// as 0x110 — a different, probably occupied, address.
@@ -94,18 +94,39 @@ fn tx_dl_usable(dl u32) bool {
 // isotp_settings is what the node's ISO-TP channel sends in on `row`, the row it answers as: its
 // frames at its TX_DL, or 8 bytes and the reason where the row cannot carry them
 // (isotp.Settings.row_refusal), said at Start; and in the frame format the row's databases `db`
-// state for the message on its response id, where they state one and the TX_DL allows it. The GUI
-// and the headless runner both ask this.
+// state for the message on its response id, where they state one and the TX_DL allows it. Where that
+// message is the Flow Control of the node's requests (candb.CanTp), its block size and STmin are the
+// server's. The GUI and the headless runner both ask this.
 pub fn (u UdsNode) isotp_settings(row project.Channel, db candb.Database) (isotp.Settings, string) {
 	mut format := u.answer_format(db)
 	if format in [.fd, .fd_brs] && !row.emitter_framing().fd {
 		format = .wire // the row's classic, whatever the database states
 	}
-	s := isotp.settings_with(0, 0, 0, u.tx_dl, format) or { return isotp.Settings{}, '' }
-	if why := s.row_refusal(row.emitter_framing().fd) {
-		return isotp.Settings{}, 'uds on "${u.name}": ${why} — answers in 8-byte frames'
+	bs, stmin := u.flow_control(db)
+	plain := isotp.Settings{
+		block_size: bs
+		stmin:      stmin
 	}
-	return s, ''
+	s := isotp.settings_with(0, 0, 0, u.tx_dl, format) or { return plain, '' }
+	if why := s.row_refusal(row.emitter_framing().fd) {
+		return plain, 'uds on "${u.name}": ${why} — answers in 8-byte frames'
+	}
+	return isotp.Settings{
+		...s
+		block_size: bs
+		stmin:      stmin
+	}, ''
+}
+
+// flow_control is the block size and the STmin byte `db` states for the Flow Control the node's
+// requests are answered with; 0 and 0, the whole message at once, where it states none.
+fn (u UdsNode) flow_control(db candb.Database) (u8, u8) {
+	i := db.message_index(u.tx, u.ext) or { return 0, 0 }
+	tp := db.messages[i].tp
+	if !tp.answers || tp.data_id != u.rx || tp.data_ext != u.ext {
+		return 0, 0
+	}
+	return tp.bs, tp.stmin
 }
 
 // answer_format is the frame format `db` states for the message on the node's response id: a
@@ -115,7 +136,9 @@ fn (u UdsNode) answer_format(db candb.Database) transport.FrameFormat {
 	i := db.message_index(u.tx, u.ext) or { return .wire }
 	return match db.messages[i].format {
 		.unstated { .wire }
-		.classic { if u.tx_dl > 8 { .wire } else { .classic } }
+		.classic {
+			if u.tx_dl > 8 { .wire } else { .classic }
+		}
 		.fd { .fd }
 		.fd_brs { .fd_brs }
 	}
@@ -509,9 +532,9 @@ pub fn validate_uds(nodes []project.NodeCfg) []string {
 				why := if cfg.functional > can_id_max {
 					'exceeds the 29-bit CAN id range'
 				} else if (cfg.functional > 0x7FF) != ext {
-					'is not in the frame format of the node\'s own pair'
+					"is not in the frame format of the node's own pair"
 				} else {
-					'is a served ECU\'s physical id'
+					"is a served ECU's physical id"
 				}
 				warns << 'uds on "${n.name}": functional id 0x${cfg.functional:X} ${why} — not answered'
 			}

@@ -88,3 +88,33 @@ fn test_answers_go_out_in_the_format_the_database_states() {
 	short, why := node.isotp_settings(project.Channel{ ...row, fd: false }, db)
 	assert short.format == .wire && short.tx_dl == 8 && why.contains('classic row')
 }
+
+// Long requests are read at the block size and STmin the database gives the node's Flow Control.
+fn test_requests_are_read_as_the_database_s_flow_control_says() {
+	row := project.Channel{
+		adapter: 'virtual'
+		address: 'served'
+	}
+	mut db := diag_db()
+	i := db.message_index(0x738, false) or { panic('no message') }
+	node := uds_nodes([door()])[0]
+	db.messages[i].tp = candb.CanTp{
+		answers: true
+		data_id: 0x730
+		bs:      4
+		stmin:   0xF3
+	}
+	s, _ := node.isotp_settings(row, db)
+	assert s.block_size == 4 && s.stmin == 0xF3
+	// also where the row cannot carry the frames the node asks for
+	long := UdsNode{
+		...node
+		tx_dl: 64
+	}
+	short, why := long.isotp_settings(row, db)
+	assert why != '' && short.block_size == 4 && short.stmin == 0xF3
+	// the Flow Control of another message is not the server's
+	db.messages[i].tp.data_id = 0x731
+	other, _ := node.isotp_settings(row, db)
+	assert other.block_size == 0 && other.stmin == 0
+}
