@@ -265,6 +265,7 @@ fn meter_of(db candb.Database, under_test []string, learn bool) Meter {
 		learn:      learn
 		walker:     player.new_walker(db, under_test, true)
 		ctp:        project.tp_rejoiner(db)
+		diag:       if learn { diag_read(db, under_test) } else { DiagRead{} }
 	}
 }
 

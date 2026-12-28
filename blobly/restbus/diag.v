@@ -116,6 +116,7 @@ mut:
 	longest int  // the longest frame seen on it
 	req     []u8 // the last request, and when it was sent
 	req_s   f64
+	until   f64   // when an answer to it must have begun
 	by      []int // the identities that answered it
 	long    bool  // a request took more than one frame
 }
@@ -133,12 +134,25 @@ mut:
 
 // DiagRead reads one recorded bus's diagnostics, a frame at a time in the recording's order.
 struct DiagRead {
+	stated map[u64]u64 // a request's wire identity -> the one the databases state answers it
 mut:
 	at    map[u64]int // a wire identity's place in `ids`
 	ids   []DiagId
 	asked []int // the identities a request came on
 	pairs []DiagSeen
 	n     u64
+}
+
+// diag_read is a reader that knows the pairs the database states for the ECU under test.
+fn diag_read(db candb.Database, under_test []string) DiagRead {
+	mut stated := map[u64]u64{}
+	pairs, _ := stated_pairs(db, under_test)
+	for p in pairs {
+		stated[wire_key(p.rx, p.ext)] = wire_key(p.tx, p.ext)
+	}
+	return DiagRead{
+		stated: stated
+	}
 }
 
 // add reads the bus's next frame, `dec` whose it is.
@@ -178,6 +192,7 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 		r.ids[i].long = r.ids[i].long || f.data[0] >> 4 != 0
 		r.ids[i].req = msg
 		r.ids[i].req_s = t_s
+		r.ids[i].until = t_s + answer_within_s
 		r.ids[i].by = []int{}
 		if i !in r.asked {
 			r.asked << i
@@ -190,12 +205,13 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 // waits is whether the identity's last request, other than tester present, has no answer yet and
 // may still get one.
 fn (d DiagId) waits(t_s f64) bool {
-	return d.req.len > 0 && d.req[0] != 0x3E && d.by.len == 0 && t_s - d.req_s <= answer_within_s
+	return d.req.len > 0 && d.req[0] != 0x3E && d.by.len == 0 && t_s <= d.until
 }
 
 // answered takes message `resp` on identity `tx` as the answer to a request in flight: of the
 // requests it answers by what it echoes, the one no identity has answered yet, else one asked of
-// several nodes. Where that leaves more than one, the one `tx` answered before; else it is not
+// several nodes. Where that leaves more than one, the one the databases state `tx`
+// answers, else the one it answered before; else it is not
 // told whose answer it is, and it is left. It is in time where it began in time, at `from_s`;
 // `t_s` is when it was whole.
 fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
@@ -203,7 +219,7 @@ fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 	mut shared := []int{}
 	for i in r.asked {
 		d := r.ids[i]
-		if i == tx || d.ext != r.ids[tx].ext || from_s < d.req_s || from_s - d.req_s > answer_within_s || tx in d.by {
+		if i == tx || d.ext != r.ids[tx].ext || from_s < d.req_s || from_s > d.until || tx in d.by {
 			continue
 		}
 		match uds.answer_to(d.req, resp) {
@@ -219,14 +235,16 @@ fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 	}
 	mut of := if open.len > 0 { open.clone() } else { shared.clone() }
 	if of.len > 1 {
-		of = of.filter(r.pair(it, tx) >= 0)
+		k := wire_key(r.ids[tx].id, r.ids[tx].ext)
+		stated := of.filter((r.stated[wire_key(r.ids[it].id, r.ids[it].ext)] or { u64(0) }) == k)
+		of = if stated.len > 0 { stated.clone() } else { of.filter(r.pair(it, tx) >= 0) }
 	}
 	if of.len != 1 {
 		return
 	}
 	i := of[0]
 	if uds.answer_to(r.ids[i].req, resp) == .pending {
-		r.ids[i].req_s = t_s // the server has said it still works on it
+		r.ids[i].until = t_s + answer_within_s // the server has said it still works on it
 		return
 	}
 	r.ids[i].by << tx
@@ -323,6 +341,8 @@ struct DiagPair {
 	lost u64
 	// the databases say so, and not the recording alone
 	stated bool
+	// asked of every node
+	to_every bool
 	// a request took more than one frame, so it went to one node
 	long bool
 	// the longest frame the recording shows the answers in
@@ -691,10 +711,11 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			}
 			mut o := DiagPair{
 				...f
-				rx:   u32(k >> 1)
-				n:    0
-				ex:   []Exchange{}
-				lost: 0
+				rx:       u32(k >> 1)
+				to_every: true
+				n:        0
+				ex:       []Exchange{}
+				lost:     0
 			}
 			for p in seen {
 				if wire_key(read.ids[p.rx].id, read.ids[p.rx].ext) == k
@@ -714,7 +735,8 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 		for i, o in others {
 			ex << o.ex
 			lost += o.lost
-			if every < 0 || o.n > others[every].n {
+			if every < 0 || (o.to_every && !others[every].to_every)
+				|| (o.to_every == others[every].to_every && o.n > others[every].n) {
 				every = i
 			}
 		}

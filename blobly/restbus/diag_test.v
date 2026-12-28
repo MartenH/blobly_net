@@ -364,3 +364,43 @@ fn test_a_small_29_bit_id_is_said() {
 	nodes, notes := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
 	assert nodes == [] && notes.len == 1 && notes[0].contains('29-bit id'), notes.str()
 }
+
+// Of two nodes' answers to one request, one still working does not void the other's, begun before.
+fn test_one_node_s_pending_leaves_another_s_answer() {
+	db := demo_db()
+	mut b := Bench{}
+	b.says(0x732, 0, [u8(0x22), 0xF1, 0x90])
+	for i, d in isotp.carried_frames(vin_answer())! {
+		b.put(0x738, d, false)
+		if i == 0 {
+			b.says(0x739, 0, [u8(0x7F), 0x22, 0x78])
+		}
+	}
+	b.says(0x739, 0, [u8(0x62), 0xF1, 0x90, 9])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').dids.map(it.text) == [vin]
+	assert uds_of(nodes, 'Seat').dids.len == 1
+}
+
+// An id every node is asked on is the server's functional one before a second of the node's own.
+fn test_a_second_request_id_does_not_take_the_functional_one_s_place() {
+	text := os.read_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc'))!
+	db := candb.parse_dbc(text.replace('BO_ 1842 Gateway_All_Req', 'BO_ 1843 Second: 8 Gateway\n\nBO_ 1842 Gateway_All_Req') +
+		'BA_ "DiagRequest" BO_ 1843 1;\nBA_ "DiagConnection" BO_ 1843 3;\n')!
+	nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, DiagRead{})
+	assert uds_of(nodes, 'Door').functional == 0x732
+	assert notes.any(it.contains('Second 0x733 are not answered')), notes.str()
+}
+
+// Two nodes asked the same at once: the databases say whose answer is whose.
+fn test_two_nodes_asked_the_same_at_once() {
+	db := demo_db()
+	mut b := Bench{}
+	b.says(0x730, 0, [u8(0x22), 1, 0x10])
+	b.says(0x731, 0, [u8(0x22), 1, 0x10])
+	b.says(0x739, 0, [u8(0x62), 1, 0x10, 2])
+	b.says(0x738, 0, [u8(0x62), 1, 0x10, 1])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Door').dids[0].bytes == [u8(1)]
+	assert uds_of(nodes, 'Seat').dids[0].bytes == [u8(2)]
+}
