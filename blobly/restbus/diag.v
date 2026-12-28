@@ -23,7 +23,12 @@ const requests_cap = 2000
 const answers_cap = 64
 
 // with_sub_function is the services whose second byte carries the bit asking for no positive answer.
-const with_sub_function = [u8(0x10), 0x11, 0x19, 0x27, 0x28, 0x29, 0x31, 0x83, 0x85, 0x86, 0x87]
+const with_sub_function = [u8(0x10), 0x11, 0x19, 0x27, 0x28, 0x29, 0x31, 0x3E, 0x83, 0x85, 0x86,
+	0x87]
+
+// soon_s is how long after a request its answer is expected where another request, sent later, could
+// have asked for it as well: a server answers within 50 ms unless it says it needs longer.
+const soon_s = 0.15
 
 // IsotpLog rejoins the messages one identity carries by ISO-TP, classic frames or CAN-FD, from a
 // log's frames in order.
@@ -106,6 +111,33 @@ mut:
 	last u64 // its latest place among the bus's exchanges
 }
 
+// Asked is a request in flight.
+struct Asked {
+	req []u8
+	at  f64
+mut:
+	until   f64   // when an answer to it must have begun
+	pending bool  // a server has said it still works on it
+	by      []int // the identities that answered it
+}
+
+// takes is whether `resp` answers the request by what it echoes. One that asked for no positive
+// answer gets one only from a server that said it needed longer.
+fn (a Asked) takes(resp []u8) bool {
+	quiet := a.req.len > 1 && a.req[1] & 0x80 != 0 && a.req[0] in with_sub_function
+	return match uds.answer_to(a.req, resp) {
+		.positive { !quiet || a.pending }
+		.negative, .pending { true }
+		else { false }
+	}
+}
+
+// Flight is a request in flight by its places: its identity's in DiagRead.ids, and there in `reqs`.
+struct Flight {
+	id int
+	k  int
+}
+
 // DiagId is one identity of the bus as its diagnostics are read.
 struct DiagId {
 	id       u32
@@ -117,13 +149,11 @@ struct DiagId {
 	to_every bool   // and that it is a request to every node
 mut:
 	log     IsotpLog
-	longest int  // the longest frame seen on it
-	req     []u8 // the last request, and when it was sent
-	req_s   f64
-	until   f64   // when an answer to it must have begun
-	by      []int // the identities that answered it
-	long    bool  // a request took more than one frame
-	msgs    u64   // the messages on it, and how many of them were a request or answered one
+	longest int     // the longest frame seen on it
+	reqs    []Asked // the last request, and the last tester present, which takes no other's place
+	long    bool    // a request took more than one frame
+	unclear u64     // answers on it that fit more than one request
+	msgs    u64     // the messages on it, and how many of them were a request or answered one
 	diag    u64
 }
 
@@ -196,14 +226,13 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 	if msg[0] >= 0x10 && player.is_request_sid(msg[0]) {
 		r.ids[i].diag++
 		// whoever asks: another tester's request has its own answer, which is not one to ours
-		if msg[0] == 0x3E && r.ids[i].waits(t_s) {
-			return // tester present, sent while the server works on what was asked before it
-		}
 		r.ids[i].long = r.ids[i].long || f.data[0] >> 4 != 0
-		r.ids[i].req = msg
-		r.ids[i].req_s = t_s
-		r.ids[i].until = t_s + answer_within_s
-		r.ids[i].by = []int{}
+		r.ids[i].reqs = r.ids[i].reqs.filter((it.req[0] == 0x3E) != (msg[0] == 0x3E))
+		r.ids[i].reqs << Asked{
+			req:   msg
+			at:    t_s
+			until: t_s + answer_within_s
+		}
 		if i !in r.asked {
 			r.asked << i
 		}
@@ -212,60 +241,41 @@ fn (mut r DiagRead) add(db &candb.Database, f transport.CanFrame, t_s f64, dec p
 	}
 }
 
-// waits is whether the identity's last request, other than tester present, has no answer yet and
-// may still get one: one that asks for no positive answer gets none, unless the server has said it
-// works on it.
-fn (d DiagId) waits(t_s f64) bool {
-	if d.req.len == 0 || d.req[0] == 0x3E || d.by.len > 0 || t_s > d.until {
-		return false
-	}
-	quiet := d.req.len > 1 && d.req[1] & 0x80 != 0 && d.req[0] in with_sub_function
-	return !quiet || d.until > d.req_s + answer_within_s
-}
-
-// answered takes message `resp` on identity `tx` as the answer to a request in flight: of the
-// requests it answers by what it echoes, the one no identity has answered yet, else one asked of
-// several nodes. Where that leaves more than one, the one the databases state `tx`
-// answers, else the one it answered before; else it is not
-// told whose answer it is, and it is left. It is in time where it began in time, at `from_s`;
-// `t_s` is when it was whole.
+// answered takes message `resp` on identity `tx` as the answer to a request in flight. Where it
+// answers several by what it echoes, it is to the one the databases state `tx` answers, else the
+// one `tx` answered before; else to one sent within soon_s of the last of them, or that a server
+// still works on, and of those one no identity has answered yet rather than one asked of several
+// nodes. Where that leaves more than one it is not told whose answer it is, and it is left. It is
+// in time where it began in time, at `from_s`; `t_s` is when it was whole.
 fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
-	mut open := []int{}
-	mut shared := []int{}
+	mut fits := []Flight{}
+	mut last := 0.0
 	for i in r.asked {
-		d := r.ids[i]
-		if i == tx || d.ext != r.ids[tx].ext || from_s < d.req_s || from_s > d.until || tx in d.by {
+		if i == tx || r.ids[i].ext != r.ids[tx].ext {
 			continue
 		}
-		match uds.answer_to(d.req, resp) {
-			.positive, .negative, .pending {
-				if d.by.len == 0 {
-					open << i
-				} else {
-					shared << i
-				}
+		for k, a in r.ids[i].reqs {
+			if from_s >= a.at && from_s <= a.until && tx !in a.by && a.takes(resp) {
+				fits << Flight{i, k}
+				last = if a.at > last { a.at } else { last }
 			}
-			else {}
 		}
 	}
-	if open.len + shared.len > 0 {
-		r.ids[tx].diag++
-	}
-	mut of := if open.len > 0 { open.clone() } else { shared.clone() }
-	if of.len > 1 {
-		k := wire_key(r.ids[tx].id, r.ids[tx].ext)
-		stated := of.filter((r.stated[wire_key(r.ids[it].id, r.ids[it].ext)] or { u64(0) }) == k)
-		of = if stated.len > 0 { stated.clone() } else { of.filter(r.pair(it, tx) >= 0) }
-	}
-	if of.len != 1 {
+	if fits.len == 0 {
 		return
 	}
-	i := of[0]
-	if uds.answer_to(r.ids[i].req, resp) == .pending {
-		r.ids[i].until = t_s + answer_within_s // the server has said it still works on it
+	r.ids[tx].diag++
+	at := r.which(fits, tx, last) or {
+		r.ids[tx].unclear++
 		return
 	}
-	r.ids[i].by << tx
+	i := at.id
+	if uds.answer_to(r.ids[i].reqs[at.k].req, resp) == .pending {
+		r.ids[i].reqs[at.k].until = t_s + answer_within_s
+		r.ids[i].reqs[at.k].pending = true
+		return
+	}
+	r.ids[i].reqs[at.k].by << tx
 	mut p := r.pair(i, tx)
 	if p < 0 {
 		p = r.pairs.len
@@ -276,8 +286,33 @@ fn (mut r DiagRead) answered(tx int, resp []u8, from_s f64, t_s f64) {
 	}
 	r.n++
 	r.pairs[p].n++
-	r.pairs[p].first = r.pairs[p].first || r.ids[i].by.len == 1
-	r.pairs[p].keep(r.ids[i].req, resp, r.n)
+	r.pairs[p].first = r.pairs[p].first || r.ids[i].reqs[at.k].by.len == 1
+	r.pairs[p].keep(r.ids[i].reqs[at.k].req, resp, r.n)
+}
+
+// which is the request of `fits` that identity `tx` answered, the last of them sent at `last`.
+fn (r &DiagRead) which(fits []Flight, tx int, last f64) ?Flight {
+	if fits.len == 1 {
+		return fits[0]
+	}
+	k := wire_key(r.ids[tx].id, r.ids[tx].ext)
+	stated := fits.filter((r.stated[wire_key(r.ids[it.id].id, r.ids[it.id].ext)] or { u64(0) }) == k)
+	if stated.len == 1 {
+		return stated[0]
+	}
+	before := fits.filter(r.ids[it.id].reqs[it.k].by.len == 0 && r.pair(it.id, tx) >= 0)
+	if before.len == 1 {
+		return before[0]
+	}
+	soon := fits.filter(r.ids[it.id].reqs[it.k].pending
+		|| r.ids[it.id].reqs[it.k].at >= last - soon_s)
+	open := soon.filter(r.ids[it.id].reqs[it.k].by.len == 0)
+	of := if open.len > 0 { open } else { soon }
+	if of.len == 1 {
+		return of[0]
+	}
+	known := of.filter(r.pair(it.id, tx) >= 0)
+	return if known.len == 1 { known[0] } else { none }
 }
 
 // keep counts one more exchange, the bus's `at`th. Past answers_cap different answers to one
@@ -657,8 +692,9 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 			notes << '${a.name} (${hex_id(a.id, a.ext)}) answers ${q.name}: several nodes send it, so none is given a server'
 			continue
 		}
-		// answered by several: asked of every node, whatever the database calls it
-		if k in functional || (!q.stated && seen.any(it.rx == p.rx && it.tx != p.tx)) {
+		// answered by several nodes: asked of every node, whatever the database calls it
+		if k in functional || (!q.stated && seen.any(it.rx == p.rx
+			&& read.ids[it.tx].sender != a.sender)) {
 			mut to := functional[k] or { []string{} }
 			if a.sender !in to {
 				to << a.sender
@@ -692,6 +728,11 @@ fn diagnostics(db candb.Database, under_test []string, row project.Channel, read
 				longest: a.longest
 				long:    q.long
 			}
+		}
+	}
+	for i, d in read.ids {
+		if d.unclear > 0 && d.owner == .others && d.is_diag() && !seen.any(it.tx == i) {
+			notes << '${message_name(db, d.id, d.ext)}: the recording does not show which request its answers are to, so none is set up'
 		}
 	}
 	// the databases say one node answers a request, and the recording that another does

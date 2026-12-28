@@ -451,3 +451,156 @@ fn test_a_recorded_request_id_before_a_stated_one_never_used() {
 	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
 	assert uds_of(nodes, 'Door').rx == 0x750
 }
+
+// both_asked is `four` with every request the ECU under test's.
+fn both_asked() string {
+	return four.replace('BO_ 1841 TQ: 8 Tele', 'BO_ 1841 TQ: 8 Gateway')
+}
+
+// A node's answer is still its own after another's came and tester present was sent.
+fn test_a_slower_node_s_answer_after_tester_present() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x732, 0x738, [u8(0x22), 0xF1, 0x90], [u8(0x62), 0xF1, 0x90, 1])
+	b.says(0x739, 0, [u8(0x7F), 0x22, 0x78])
+	b.says(0x732, 0, [u8(0x3E), 0x80])
+	b.says(0x739, 0, [u8(0x62), 0xF1, 0x90, 9])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Seat').dids.map(it.id) == [u32(0xF190)]
+}
+
+// One node answering a request on two ids does not make it a request to every node.
+fn test_one_node_answering_on_two_ids() {
+	db := candb.parse_dbc(four.replace('BO_ 1848 ', 'BO_ 1592 R2: 8 Door\n\nBO_ 1848 '))!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
+	b.asks(0x730, 0x738, [u8(0x22), 1, 0x11], [u8(0x62), 1, 0x11, 5])
+	b.asks(0x730, 0x638, [u8(0x22), 1, 0x12], [u8(0x62), 1, 0x12, 5])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	u := uds_of(nodes, 'Door')
+	assert u.rx == 0x730 && u.tx == 0x738 && u.functional == 0 && u.dids.len == 2
+}
+
+// Tester present to every node, which nobody answers, does not claim one node's answer to its own.
+fn test_a_quiet_tester_present_claims_no_answer() {
+	db := candb.parse_dbc(both_asked())!
+	mut b := Bench{}
+	for _ in 0 .. 3 {
+		b.says(0x732, 0, [u8(0x3E), 0x80])
+		b.asks(0x731, 0x739, [u8(0x3E), 0], [u8(0x7E), 0])
+	}
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert uds_of(nodes, 'Lamp').rx == 0x731
+}
+
+// A node the car does not have, asked the same before, does not cost the one that answers.
+fn test_an_absent_node_asked_the_same() {
+	db := candb.parse_dbc(both_asked())!
+	mut b := Bench{}
+	for _ in 0 .. 3 {
+		b.says(0x731, 0, [u8(0x22), 0xF1, 0x90])
+		b.t += 2
+		b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], [u8(0x62), 0xF1, 0x90, 1])
+		b.t += 2
+	}
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	assert nodes.map(it.name) == ['Door'] && uds_of(nodes, 'Door').rx == 0x730
+	// asked at once, nothing tells the two apart, and that is said
+	mut c := Bench{}
+	c.says(0x731, 0, [u8(0x22), 0xF1, 0x90])
+	c.says(0x730, 0, [u8(0x22), 0xF1, 0x90])
+	c.says(0x738, 0, [u8(0x62), 0xF1, 0x90, 1])
+	none_, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, c).diag)
+	assert none_ == [] && notes.len == 1 && notes[0].contains('0x738'), notes.str()
+}
+
+// A tester's day, at random, of a bus whose database states no pair: each node there is gets its
+// own ids, and nothing but its own values; one that is not there gets no server.
+fn test_a_random_tester_against_what_really_answered() {
+	db := candb.parse_dbc(both_asked())!
+	names := ['Door', 'Lamp']
+	for seed in u32(1) .. 200 {
+		mut x := seed * 2654435761
+		mut rnd := fn [mut x] (n u32) u32 {
+			x ^= x << 13
+			x ^= x >> 17
+			x ^= x << 5
+			return x % n
+		}
+		absent := int(rnd(4)) // 0 or 1: that node; else none
+		mut b := Bench{}
+		mut asked := [0, 0]
+		for _ in 0 .. 40 {
+			b.t += 0.2 + f64(rnd(20)) / 10
+			did := u8(rnd(3))
+			node := int(rnd(2))
+			rx, tx := u32(0x730 + node), u32(0x738 + node)
+			val := u8(0x40 + node)
+			there := node != absent
+			match rnd(6) {
+				0 {
+					b.says(0x732, 0, [u8(0x3E), 0x80])
+				}
+				1 { // asked of every node, one slower than the other and tester present between
+					b.says(0x732, 0, [u8(0x22), 1, did])
+					for n in [node, 1 - node] {
+						if n == absent {
+							continue
+						}
+						if n != node {
+							b.says(0x738 + u32(n), 0, [u8(0x7F), 0x22, 0x78])
+							b.says(0x732, 0, [u8(0x3E), 0x80])
+							b.t += 1
+						}
+						b.says(0x738 + u32(n), 0, [u8(0x62), 1, did, u8(0x40 + n)])
+					}
+				}
+				2 {
+					b.says(rx, 0, [u8(0x3E), 0])
+					if there {
+						b.says(tx, 0, [u8(0x7E), 0])
+					}
+				}
+				3 {
+					b.says(rx, 0, [u8(0x85), 0x82])
+				}
+				4 { // works on it a while
+					b.says(rx, 0, [u8(0x22), 1, did])
+					if there {
+						b.says(tx, 0, [u8(0x7F), 0x22, 0x78])
+						b.t += 2
+						b.says(tx, 0, [u8(0x62), 1, did, val])
+						asked[node]++
+					}
+				}
+				else {
+					b.says(rx, 0, [u8(0x22), 1, did])
+					if there {
+						b.says(tx, 0, [u8(0x62), 1, did, val])
+						asked[node]++
+					}
+				}
+			}
+		}
+		nodes, notes := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+		for n, name in names {
+			if n == absent {
+				assert !nodes.any(it.name == name), 'seed ${seed}'
+				continue
+			}
+			if asked[n] == 0 {
+				continue
+			}
+			u := uds_of(nodes, name)
+			own := 0x730 + u64(n)
+			assert u.tx == 0x738 + u64(n), 'seed ${seed}: ${u} ${notes}'
+			if absent in [0, 1] && u.rx == 0x732 {
+				// alone on the bus, nothing tells which of its two ids was meant for every node
+				assert u.functional == own, 'seed ${seed}: ${u} ${notes}'
+			} else {
+				assert u.rx == own && u.functional in [u64(0), 0x732], 'seed ${seed}: ${u} ${notes}'
+			}
+			assert u.dids.len > 0 && u.dids.all(it.bytes == [u8(0x40 + n)]), 'seed ${seed}: ${u.dids}'
+		}
+	}
+}
