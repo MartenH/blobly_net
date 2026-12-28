@@ -808,8 +808,9 @@ or rescales.
 - **`layout`** says how the database read a tracked message when it was recorded: a fingerprint
   of its id, its length, whether CAN TP carries it, and each signal's name, place, byte order,
   sign, scaling and multiplexing. The track holds bytes, so it does not follow a signal the
-  database moves, as a value does; where the database reads the message otherwise by now, that
-  is said when the project starts, and the recorded bytes still go out. Create the rest bus from
+  database moves, as a value does; where the database defines the message otherwise by now, that
+  is said when the project starts, and the recorded bytes still go out (none do where its id
+  changed: the track has no frame of the new one). Create the rest bus from
   the recording again, or, where the track is still right, take the line out: a file without it
   (written by hand, or by an earlier version) is not checked.
 - Only the frames the bus **builds** change: its simulated nodes and its generators. The trace
@@ -825,7 +826,7 @@ warning: cabin: learned: the databases define no message LaneFooter
 warning: cabin: learned: DoorState has no signal Ajar
 warning: cabin: learned: SeatHeat declares no protected window Rear
 warning: cabin: learned: the track holds no occurrence of DoorEvent
-warning: cabin: learned: the databases have changed since the recording was read: DoorEvent is laid out otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again
+warning: cabin: learned: the databases have changed since the recording was read: DoorEvent is defined otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again
 ```
 
 A file that cannot be read, or that states something that is no cycle or no number, is said too,

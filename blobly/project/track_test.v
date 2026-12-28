@@ -110,7 +110,7 @@ fn test_a_tracked_message_the_database_reads_otherwise_since_is_said() {
 	was := candb.parse_dbc(track_dbc)!
 	track, _ := track_of(tracked_log.replace('100#0000', '101#00'), 2.5)
 	bare, _ := parse_learned(tracked_yaml)!
-	l := bare.with_layouts(was)
+	l := bare.with_layouts(was, track)
 	key := was.message_named('DoorEvent')?.payload_key()
 	// only what the track sends as bytes: a value is learned by name, in physical units
 	assert l.messages.map(it.layout) == [key, '']
@@ -127,8 +127,19 @@ fn test_a_tracked_message_the_database_reads_otherwise_since_is_said() {
 	assert ch.learned_notes(other) == []
 	moved := candb.parse_dbc(track_dbc.replace('Pressed : 0|1', 'Pressed : 4|1'))!
 	assert ch.learned_notes(moved) == [
-		'body: learned: the databases have changed since the recording was read: DoorEvent is laid out otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again',
+		'body: learned: the databases have changed since the recording was read: DoorEvent is defined otherwise, and the track still sends the recorded bytes; create the rest bus from the recording again',
 	]
+	// under another id the track has nothing of it to send, and why is said
+	renumbered := candb.parse_dbc(track_dbc.replace('BO_ 257', 'BO_ 300'))!
+	assert ch.learned_notes(renumbered)[0] == 'body: learned: the databases have changed since the recording was read: DoorEvent is defined otherwise, and the track holds no occurrence of it as defined now; create the rest bus from the recording again'
+	assert !ch.learned_notes(renumbered).any(it.ends_with('no occurrence of DoorEvent'))
+	// of two messages of the name, the one the track holds is the one asked about
+	twice := candb.merge_dbs([
+		candb.parse_dbc('BO_ 512 DoorEvent: 1 Door\n SG_ Else : 0|8@1+ (1,0) [0|255] "" Body\n')!,
+		was,
+	])
+	assert bare.with_layouts(twice, track).messages[0].layout == key
+	assert ch.learned_notes(twice) == []
 	// a file that does not say how the message was laid out is not judged
 	assert Channel{
 		...ch

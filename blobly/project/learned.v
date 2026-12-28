@@ -194,15 +194,16 @@ pub fn parse_learned(text string) !(Learned, []string) {
 	}, notes
 }
 
-// with_layouts is the profile with the layout `db`, the database its track was written through,
+// with_layouts is the profile with the layout `db`, the database `track` was written through,
 // gives each tracked message.
-pub fn (l Learned) with_layouts(db candb.Database) Learned {
+pub fn (l Learned) with_layouts(db candb.Database, track Track) Learned {
+	whole, _ := track.rejoined(db)
 	mut msgs := l.messages.clone()
 	for i, lm in l.messages {
 		if !lm.track {
 			continue
 		}
-		m := db.message_named(lm.message) or { continue }
+		m := whole.message_in(db, lm.message) or { continue }
 		msgs[i] = LearnedMsg{
 			...lm
 			layout: m.payload_key()
