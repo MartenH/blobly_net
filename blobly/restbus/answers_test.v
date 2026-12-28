@@ -330,6 +330,22 @@ fn test_an_answer_past_the_recordings_end_is_not_missed() {
 	assert got == [0, -1, -2]
 }
 
+fn test_a_request_the_next_one_ended_is_missed_near_the_end_too() {
+	req := Series{
+		at: [1.0, 5, 9, 9.7, 9.8]
+		to: []u64{len: 5}
+	}
+	ans := Series{
+		at:     [1.1, 5.1, 9.1]
+		to:     []u64{len: 3}
+		window: 0.5
+	}
+	s := Search{
+		end: 10
+	}
+	assert s.answered(req, ans) == [0, 1, 2, -1, -2]
+}
+
 fn test_a_meter_not_asked_does_not_search() {
 	db := candb.parse_dbc(answers_dbc) or { panic(err) }
 	a := new_meter(db, ['SUT']).done('can0', '', 'x.dbc').answers

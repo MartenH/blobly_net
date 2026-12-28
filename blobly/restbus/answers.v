@@ -246,7 +246,8 @@ fn first_after(at []f64, t f64, from int) int {
 }
 
 // answered is, per request of `req`, the place in `ans` of its answer: the first after it, inside
-// the window and before the next request; -1 for none, -2 where the recording ends first.
+// the window and before the next request; -1 for none, -2 where the recording ends before
+// both.
 fn (s Search) answered(req Series, ans Series) []int {
 	mut out := []int{len: req.at.len, init: -1}
 	mut i := 0
@@ -255,7 +256,7 @@ fn (s Search) answered(req Series, ans Series) []int {
 		next := if r + 1 < req.at.len { req.at[r + 1] } else { math.inf(1) }
 		if i < ans.at.len && ans.at[i] <= t + ans.window && ans.at[i] <= next {
 			out[r] = i
-		} else if t + ans.window > s.end {
+		} else if math.min(t + ans.window, next) > s.end {
 			out[r] = -2
 		}
 	}
