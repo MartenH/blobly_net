@@ -434,17 +434,17 @@ fn sent_by_any(m candb.Message, nodes []string) bool {
 // stated_pairs is the pairs a database states for the ECU under test: per DiagRequest message it
 // sends, the DiagResponse message of one other node that answers it — the two naming each other's
 // id for their Flow Control (CanTpFcFrameId), else sharing a DiagConnection, else the one whose
-// node receives the request. A note for a request with no such message, or with several.
+// node receives the request. None for one another ECU under test answers; a note for a request with
+// no such message, or with several.
 fn stated_pairs(db candb.Database, under_test []string) ([]DiagPair, []string) {
 	mut out := []DiagPair{}
 	mut notes := []string{}
-	responses := db.messages.filter(it.diag.kind == .response && it.senders().len == 1
-		&& !sent_by_any(it, under_test))
+	responses := db.messages.filter(it.diag.kind == .response && it.senders().len == 1)
 	for q in db.messages {
 		if q.diag.kind != .request || !sent_by_any(q, under_test) {
 			continue
 		}
-		fits := responses.filter(it.ext == q.ext)
+		fits := responses.filter(it.ext == q.ext && it.senders()[0] !in q.senders())
 		mut to := fits.filter((q.tp.carried && q.tp.fc_id == it.id && q.tp.fc_ext == it.ext)
 			|| (it.tp.carried && it.tp.fc_id == q.id && it.tp.fc_ext == q.ext))
 		if to.len == 0 && q.diag.connection >= 0 {
@@ -453,7 +453,12 @@ fn stated_pairs(db candb.Database, under_test []string) ([]DiagPair, []string) {
 		// a number every message carries tells none apart
 		if to.len != 1 {
 			asked := receivers(q)
-			of := if to.len > 0 { to } else { fits }
+			// one that names another connection answers another request
+			of := if to.len > 0 {
+				to
+			} else {
+				fits.filter(q.diag.connection < 0 || it.diag.connection < 0)
+			}
 			by := of.filter(it.senders()[0] in asked)
 			if by.len > 0 || to.len == 0 {
 				to = by.clone()
@@ -466,6 +471,10 @@ fn stated_pairs(db candb.Database, under_test []string) ([]DiagPair, []string) {
 				'its answer may be ${to.map(it.name).join(' or ')}'
 			}
 			notes << 'diagnostic request ${q.name} (${hex_id(q.id, q.ext)}): ${what}'
+			continue
+		}
+		// another ECU under test answers it itself
+		if sent_by_any(to[0], under_test) {
 			continue
 		}
 		out << DiagPair{

@@ -685,3 +685,20 @@ fn test_a_code_that_stopped_failing_is_still_stored() {
 	d := uds_of(nodes, 'Door').dtcs
 	assert d.len == 1 && d[0].code == 0x123456 && d[0].status == 8
 }
+
+const conn_defs = 'BA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";\nBA_DEF_ BO_ "DiagConnection" INT 0 9;\n'
+
+// A request another ECU under test answers gets no simulated server, and nothing is said of it.
+fn test_two_ecus_under_test_asking_each_other() {
+	db := candb.parse_dbc('BU_: E F C\nBO_ 1 Q: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" F,C\nBO_ 2 RF: 8 F\nBO_ 3 RC: 8 C\n${conn_defs}BA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagResponse" BO_ 2 1;\nBA_ "DiagResponse" BO_ 3 1;\nBA_ "DiagConnection" BO_ 1 1;\nBA_ "DiagConnection" BO_ 2 1;\nBA_ "DiagConnection" BO_ 3 2;\n')!
+	nodes, notes := diagnostics(db, ['E', 'F'], project.Channel{}, DiagRead{})
+	assert nodes == [] && notes == []
+}
+
+// A response that names another connection is no answer, though its node receives the request.
+fn test_a_response_of_another_connection() {
+	db := candb.parse_dbc('BU_: E C\nBO_ 1 Q1: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" C\nBO_ 4 Q2: 8 E\n SG_ X : 0|8@1+ (1,0) [0|0] "" C\nBO_ 3 RC: 8 C\n${conn_defs}BA_ "DiagRequest" BO_ 1 1;\nBA_ "DiagRequest" BO_ 4 1;\nBA_ "DiagResponse" BO_ 3 1;\nBA_ "DiagConnection" BO_ 1 1;\nBA_ "DiagConnection" BO_ 4 2;\nBA_ "DiagConnection" BO_ 3 2;\n')!
+	nodes, notes := diagnostics(db, ['E'], project.Channel{}, DiagRead{})
+	assert uds_of(nodes, 'C').rx == 4 && uds_of(nodes, 'C').functional == 0
+	assert notes.any(it.contains('diagnostic request Q1 (0x001): no DiagResponse'))
+}
