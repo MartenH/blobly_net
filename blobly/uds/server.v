@@ -166,11 +166,17 @@ fn (mut s Server) answer(req []u8) []u8 {
 			if req.len % 2 == 0 {
 				return neg(sid, 0x13)
 			}
-			// each it has, in the request's order; one it does not have is left out
+			// each it has, in the request's order, a later one it does not have left out; without the
+			// first it refuses, since a tester here knows an answer by its first DID (correlate.v)
 			mut resp := [u8(0x62)]
 			for at := 1; at < req.len; at += 2 {
 				did := (u16(req[at]) << 8) | u16(req[at + 1])
-				data := s.dids[did] or { s.session_did(did) or { continue } }
+				data := s.dids[did] or { s.session_did(did) or {
+					if at == 1 {
+						break
+					}
+					continue
+				} }
 				resp << [req[at], req[at + 1]]
 				resp << data
 			}

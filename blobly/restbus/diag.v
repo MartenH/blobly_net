@@ -643,11 +643,17 @@ fn contents(mut cfg project.UdsCfg, ex []Exchange) {
 			dtcs[code] = e.resp[at + 3]
 			listed[code] = true
 		}
-		// one it would have listed and did not is gone: 0x0A lists all, 0x02 those of its mask
-		mask := if e.resp[1] == 0x02 && e.req.len > 2 { e.req[2] } else { u8(0) }
+		// one not listed is gone where all are listed (0x0A); by a mask (0x02) it has none of its bits
+		mask := if e.resp[1] == 0x02 && e.req.len > 2 { e.req[2] } else { u8(0xFF) }
 		for code in dtcs.keys() {
-			if code !in listed && (e.resp[1] == 0x0A || dtcs[code] & mask != 0) {
+			if code in listed {
+				continue
+			}
+			left := dtcs[code] & ~mask
+			if left == 0 && (e.resp[1] == 0x0A || dtcs[code] & mask != 0) {
 				dtcs.delete(code)
+			} else {
+				dtcs[code] = left
 			}
 		}
 	}

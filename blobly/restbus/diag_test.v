@@ -673,3 +673,15 @@ fn test_a_stated_answer_to_another_tester_is_not_learned() {
 	b.asks(0x6F0, 0x738, [u8(0x22), 1, 0x10], [u8(0x62), 1, 0x10, 5])
 	assert read_of(db, b).learnt.tracked == []
 }
+
+// A code no longer listed under a mask has lost the mask's bits, and is still stored by the rest.
+fn test_a_code_that_stopped_failing_is_still_stored() {
+	db := demo_db()
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x19), 2, 0xFF], [u8(0x59), 2, 0xFF, 0x12, 0x34, 0x56, 9, 0x12, 0x34,
+		0x57, 1])
+	b.asks(0x730, 0x738, [u8(0x19), 2, 1], [u8(0x59), 2, 0xFF])
+	nodes, _ := diagnostics(db, ['Gateway'], project.Channel{}, read_of(db, b).diag)
+	d := uds_of(nodes, 'Door').dtcs
+	assert d.len == 1 && d[0].code == 0x123456 && d[0].status == 8
+}
