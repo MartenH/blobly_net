@@ -35,9 +35,13 @@ def frames(ch, frame_id, n, within_ms=2000):
 
 
 def settle(ch):
-    """Reads BrakeStatus until a frame passes: after a fault, the first good frame's counter
-    jumped past the ones the broken frames carried."""
-    assert any(f.e2e == "ok" for f in frames(ch, BRAKE_STATUS, 20)), "no passing BrakeStatus"
+    """Reads BrakeStatus until a frame passes: after a fault, the broken frames still queued, and the first good
+    one, whose counter jumped past theirs."""
+    end = time.monotonic() + 5
+    while (left := end - time.monotonic()) > 0:
+        if any(f.e2e == "ok" for f in frames(ch, BRAKE_STATUS, 1, left * 1000)):
+            return
+    pytest.fail("no passing BrakeStatus")
 
 
 def counter(f):

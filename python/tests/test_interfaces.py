@@ -72,6 +72,8 @@ def test_a_closed_bus_refuses_and_a_close_from_another_thread_ends_a_wait():
     bus.close()  # twice is nothing
 
 
+# The two programs below print how much they grew over each of two equal rounds. What a round keeps shows in both; the
+# heap's own step, some 5 MB now and then, in one.
 CHURN = textwrap.dedent("""\
     import os, sys
     sys.path.insert(0, sys.argv[1])
@@ -100,10 +102,11 @@ CHURN = textwrap.dedent("""\
 
     for _ in range(20):
         one()
-    before = resident()
-    for _ in range(200):
-        one()
-    print("grown", resident() - before)
+    for _ in range(2):
+        before = resident()
+        for _ in range(200):
+            one()
+        print("grown", resident() - before)
     if mode == "uds":
         net.stop()
     """)
@@ -117,8 +120,8 @@ def test_a_closed_handle_lets_its_queued_frames_go(mode):
     pkg = os.path.dirname(os.path.dirname(os.path.abspath(blobly.__file__)))
     out = run_python("-c", CHURN, pkg, SIM_DEMO, mode, timeout=60)
     grown = [int(line.split()[1]) for line in out.stdout.splitlines() if line.startswith("grown")]
-    assert grown, out.stdout + out.stderr
-    assert grown[0] < 16 << 20, f"200 closed handles kept {grown[0] >> 10} KiB"
+    assert len(grown) == 2, out.stdout + out.stderr
+    assert min(grown) < 16 << 20, f"200 closed handles kept {min(grown) >> 10} KiB"
 
 
 CALLS = textwrap.dedent("""\
@@ -144,9 +147,10 @@ CALLS = textwrap.dedent("""\
     def work():
         # off the main thread a request is made in place, on no thread of its own
         calls(1000)
-        before = resident()
-        calls(4000)
-        print("grown", resident() - before)
+        for _ in range(2):
+            before = resident()
+            calls(4000)
+            print("grown", resident() - before)
 
     t = threading.Thread(target=work)
     t.start()
@@ -163,8 +167,8 @@ def test_a_uds_call_keeps_nothing_once_it_returns():
     pkg = os.path.dirname(os.path.dirname(os.path.abspath(blobly.__file__)))
     out = run_python("-c", CALLS, pkg, SIM_DEMO, timeout=60)
     grown = [int(line.split()[1]) for line in out.stdout.splitlines() if line.startswith("grown")]
-    assert grown, out.stdout + out.stderr
-    assert grown[0] < 6 << 20, f"4000 UDS requests and 96000 reads kept {grown[0] >> 10} KiB"
+    assert len(grown) == 2, out.stdout + out.stderr
+    assert min(grown) < 6 << 20, f"4000 UDS requests and 96000 reads kept {min(grown) >> 10} KiB"
 
 
 @pytest.mark.parametrize("bad, kind", [("", TypeError), (None, TypeError), ("inproc:A\0B", ValueError)])
