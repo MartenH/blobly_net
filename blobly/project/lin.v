@@ -53,10 +53,8 @@ fn str_list(v yaml.Any, what string) ![]string {
 // interface of the `lin:` scheme.
 fn is_lin_row(c yaml.Any) bool {
 	for k in ['adapter', 'type', 'protocol'] {
-		if v := c.value_opt(k) {
-			if v.string() == 'lin' {
-				return true
-			}
+		if word_of(c.value(k)) == 'lin' {
+			return true
 		}
 	}
 	if v := c.value_opt('interface') {

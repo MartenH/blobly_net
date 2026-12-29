@@ -185,9 +185,9 @@ with an interface, its databases and the ECUs simulated on it.
   alias rows share, or a spelling with a rate), is rewritten to name where they went, and refused
   when they went two ways; a `bus:` naming a wire no row is on stays where the file says.
 - **What the load did not use** is `net.notes`, a list of lines: a key the file carries that no
-  section lists (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), a
-  reference that resolves only from the working directory, and per DBC the records the reader does
-  not take, counted by kind (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`).
+  section lists (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), a word a
+  key does not take (`unknown value `cylic` of `trigger` in ...`), a reference that resolves only
+  from the working directory, and per DBC the records the reader does not take, counted by kind (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`).
   A misspelt key is otherwise dropped and its default applies, so the protection or generator it
   configured does not exist. `blobly.Project(path, strict=True)` makes those lines a refusal:
   `load()` raises `Refused` listing every one, before anything opens. In a file of a newer schema

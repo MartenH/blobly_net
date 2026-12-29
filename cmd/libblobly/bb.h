@@ -664,12 +664,12 @@ int bb_load(const char *project_path);
  * interface of another kind than the row's. NULL or "" is bb_load. */
 int bb_load_with(const char *project_path, const char *interfaces);
 /* bb_load_with with flags. BB_LOAD_STRICT refuses (BB_ERR) a project carrying what this build does
- * not read — a key of the .blobnet no section lists (noted, not refused, in a file of a newer
- * schema), a record of one of its DBCs the reader does not take — and bb_note then holds every
+ * not read — a key of the .blobnet no section lists or a word a key does not take (noted, not
+ * refused, in a file of a newer schema), a record of one of its DBCs the reader does not take — and bb_note then holds every
  * line it refused, whole (bb_last_error may be cut at BB_ERROR_MAX). */
 int bb_load_flags(const char *project_path, const char *interfaces, int flags);
-/* What the last bb_load said about the file, one line each: its unknown keys, references that
- * resolve only from the working directory, the DBC records it did not read
+/* What the last bb_load said about the file, one line each: its unknown keys and words, references
+ * that resolve only from the working directory, the DBC records it did not read
  * ("u.dbc: not read: SIG_VALTYPE_ × 3"). After a strict load's refusal, the lines it refused;
  * after any other refusal, none. The strings stay valid until the next bb_load. */
 int         bb_note_count(void);

@@ -895,7 +895,8 @@ pub mut:
 	// NOT serialised: it describes this read, not the project, and `to_yaml` names its fields
 	// explicitly so nothing here reaches the file.
 	notes []string
-	// every key of the file no section of key_table lists (unknown_keys), also among `notes`
+	// every key of the file no section of key_table lists, and every word a key does not take
+	// (unknown_keys), also among `notes`
 	unknown_keys []string
 	// what of the rows' `learned:` files is not read (load_profiles), also among `notes`
 	learned_unread []string
@@ -1215,7 +1216,7 @@ pub fn parse(text string) !Project {
 }
 
 // strict_refusals is what a strict load refuses of the file itself and its rows' `learned:` files:
-// the unknown keys and what of a profile is not read (load_profiles), unless the file is of a
+// the unknown keys and words and what of a profile is not read (load_profiles), unless the file is of a
 // newer schema than this build's, whose keys this build cannot know.
 pub fn (p Project) strict_refusals() []string {
 	return if p.is_supported() { arrays.append(p.unknown_keys, p.learned_unread) } else { [] }
@@ -1252,10 +1253,7 @@ pub fn default_project() Project {
 }
 
 fn parse_channel(c yaml.Any) !Channel {
-	// `mode: off` is an older file's way of saying the row is unticked — see Mode. YAML 1.1
-	// reads a bare `off` as the boolean false, so the node arrives typed, not as the word.
-	mode_node := c.value('mode')
-	was_off := (mode_node is bool && !mode_node.bool()) || mode_node.string().to_lower() == 'off'
+	mode := word_of(c.value('mode')) // `off` is an older file's way of saying the row is unticked — see Mode
 	mut ch := Channel{
 		name:         c.value('name').default_to('CAN').string()
 		network:      c.value('network').default_to('').string()
@@ -1263,11 +1261,11 @@ fn parse_channel(c yaml.Any) !Channel {
 		fd:           c.value('fd').default_to(false).bool()
 		data_bitrate: strict_rate(c, 'data_bitrate')!
 		sample_point: c.value('sample_point').default_to(f64(0)).f64()
-		mode:         mode_from(c.value('mode').default_to('normal').string())
-		listen_only:  c.value('listen_only').default_to(false).bool()
+		mode:         mode_from(mode)
+		listen_only:  c.value('listen_only').default_to(false).bool() || says_listen_only(mode)
 		j1939:        c.value('j1939').default_to(false).bool()
 		builtin_uds:  c.value('builtin_uds').default_to(true).bool()
-		enabled:      c.value('enabled').default_to(true).bool() && !was_off
+		enabled:      c.value('enabled').default_to(true).bool() && mode != 'off'
 	}
 	ch.data_sample_point = c.value('data_sample_point').default_to(f64(0)).f64()
 	if fv := c.value_opt('fill') {
@@ -1278,9 +1276,9 @@ fn parse_channel(c yaml.Any) !Channel {
 		ch.color = parse_color(v, 'bus ${ch.name}')!
 	}
 	// protocol/type: v2 `protocol:` (can|canfd), falling back to v1 `type:` (can|canfd|doip).
-	mut proto := c.value('protocol').default_to('').string()
+	mut proto := word_of(c.value('protocol'))
 	if proto == '' {
-		proto = c.value('type').default_to('can').string()
+		proto = word_of(c.value('type').default_to('can'))
 	}
 	// adapter/address: v2 `adapter:`+`address:` compose the iface; v1 `interface:` is
 	// decomposed back into adapter+address so the editor always has both.
@@ -1899,7 +1897,7 @@ fn parse_sender(s yaml.Any) !Sender {
 		message:  s.value('message').default_to('').string()
 		ext:      s.value('extended').default_to(false).bool()
 		bus:      s.value('bus').default_to('').string()
-		trigger:  s.value('trigger').default_to('manual').string().to_lower()
+		trigger:  word_of(s.value('trigger').default_to('manual'))
 		cycle_ms: s.value('cycle_ms').int()
 	}
 	if idv := s.value_opt('id') {
@@ -2750,7 +2748,8 @@ pub fn decompose_iface(iface string) (string, string) {
 }
 
 // mode_from maps a string to a Mode: `replay`, or `normal` — which is also what the older
-// `monitor` and anything unknown map to. `off` is handled by the loader (an unticked row).
+// `monitor` and anything unknown map to, an unknown one said by the loader (unknown_keys). `off` is
+// handled by the loader (an unticked row).
 pub fn mode_from(s string) Mode {
 	return match s.to_lower() {
 		'replay' { Mode.replay }
