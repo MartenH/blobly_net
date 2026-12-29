@@ -1406,11 +1406,11 @@ class Project(EventLoop[Channel | str], Faults, Replays):
     @property
     def notes(self) -> list[str]:
         """What the last load of this project said about the file, one line each: its unknown keys
-        (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), references that
-        resolve only from the working directory, and per DBC the records it did not
-        read (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`). After a strict
-        load's refusal, the lines it refused; after any other refusal, none. Empty before the first
-        load."""
+        (`unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: ...)`), words a key does
+        not take (`unknown value `cylic` of `trigger` in ...`), references that resolve only from the
+        working directory, and per DBC the records it did not read (`u.dbc: not read: SIG_VALTYPE_ × 3,
+        attribute "GenSigTimeoutTime" × 40`). After a strict load's refusal, the lines it refused;
+        after any other refusal, none. Empty before the first load."""
         return list(self._notes)
 
     def _drop_gone(self, rows):

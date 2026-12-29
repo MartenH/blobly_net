@@ -90,8 +90,8 @@ scripts/runtests.sh [--project <file.blobnet>] [--project-ports] [--strict] [--i
   prints each (`  CAN1: vcan0 (overridden)`).
 - `--strict` — refuse the project (exit 2, before anything opens or is sent) when it carries what
   this build does not read: a key no section of the `.blobnet` lists — a misspelt `cycle_msec:` is
-  otherwise dropped and its default applies — or a record of one of its DBCs the reader does not
-  take. Without it the runner says each on stderr (`unknown key `cycle_msec` in channel "CAN1" /
+  otherwise dropped and its default applies —, a word a key does not take (`trigger: cylic`), or a
+  record of one of its DBCs the reader does not take. Without it the runner says each on stderr (`unknown key `cycle_msec` in channel "CAN1" /
   generator "G" (known: ...)`, `u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`).
   A file of a newer schema than this build's has its unknown keys said, not refused.
 - `--report <file.json>` — write the run's result as JSON ([below](#exit-status-and-the-run-report)).

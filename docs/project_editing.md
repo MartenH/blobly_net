@@ -43,9 +43,13 @@ their `signals:`). A key no list names is dropped and its default applies — a 
 leaves the node unprotected — so the load says each one, with where it sits:
 `unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: name, key, ...)`. Opening the
 project or applying the File tab puts these in the Log; the headless runner and `bb_load` on
-stderr; Python as `net.notes`. A LIN row is stricter: an unknown key there refuses the file. A
-strict load (`cmd/script --strict` ([source checkout only](building.md#command-line-tools-source-checkout-only)), `blobly.Project(path, strict=True)`, `BB_LOAD_STRICT`) refuses
-every unknown key, and every record of the project's DBCs the reader does not take
+stderr; Python as `net.notes`. A LIN row is stricter: an unknown key there refuses the file.
+A word a key does not take is said the same way: a row's `mode:` and `protocol:` (`type:` in an
+older file) and a generator's `trigger:` read any other word as their default, so a
+`trigger: cylic` never sends by itself (`unknown value `cylic` of `trigger` in channel "CAN1" /
+generator "G" (known: manual, key, cyclic)`). `mode: listen_only` is said too, and the row does
+listen only; the key for that is `listen_only: true`. A strict load (`cmd/script --strict` ([source checkout only](building.md#command-line-tools-source-checkout-only)), `blobly.Project(path, strict=True)`, `BB_LOAD_STRICT`) refuses
+every unknown key and word, and every record of the project's DBCs the reader does not take
 (`u.dbc: not read: SIG_VALTYPE_ × 3, attribute "GenSigTimeoutTime" × 40`). A file of a newer schema
 than the build reading it may carry keys that build cannot know: they are said, never refused.
 

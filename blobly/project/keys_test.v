@@ -209,6 +209,43 @@ buses:
 	assert p.strict_refusals() == p.unknown_keys
 }
 
+fn test_a_word_a_key_does_not_take_is_noted_and_refused_by_a_strict_load() {
+	p := parse('project:
+  name: x
+buses:
+  - { name: A, interface: vcan0, protocol: can-fd, mode: on }
+  - name: B
+    interface: vcan1
+    type: CANFD
+    mode: Monitor
+    senders:
+      - { name: G, trigger: cylic, cycle_ms: 10 }
+      - { name: H, trigger: Cyclic, cycle_ms: 10 }
+  - { name: C, interface: vcan2, protocol:, mode: off }
+')!
+	assert p.unknown_keys == [
+		'unknown value `can-fd` of `protocol` in channel "A" (known: can, canfd, doip, someip)',
+		'unknown value `on` of `mode` in channel "A" (known: normal, replay, monitor, off)',
+		'unknown value `cylic` of `trigger` in channel "B" / generator "G" (known: manual, key, cyclic)',
+	]
+	assert p.notes == p.unknown_keys && p.strict_refusals() == p.unknown_keys
+	assert p.channels[1].fd && p.channels[1].senders[1].trigger == 'cyclic'
+	assert p.channels.map(it.enabled) == [true, true, false]
+}
+
+// `listen_only:` is the key: a row whose `mode:` says it instead does not transmit either.
+fn test_a_mode_that_says_listen_only_is_heeded() {
+	for word in ['listen_only', 'listen-only', 'Listen Only', 'silent'] {
+		p := parse('buses:\n  - { name: A, interface: vcan0, mode: ${word} }')!
+		assert p.channels[0].listen_only && p.channels[0].mode == .normal, word
+		assert p.strict_refusals() == [
+			'unknown value `${word.to_lower()}` of `mode` in channel "A", read as `listen_only: true` (known: normal, replay, monitor, off)',
+		]
+		saved := parse(p.to_yaml())!
+		assert saved.channels[0].listen_only && saved.notes == []
+	}
+}
+
 // A file of a newer schema may carry keys this build cannot know: noted, not refused.
 fn test_a_newer_schema_notes_unknown_keys_without_refusing() {
 	p := parse('project:

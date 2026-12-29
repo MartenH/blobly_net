@@ -2,17 +2,19 @@
 // nests: a key added to the parser is added here, and nowhere else. `unknown_keys` walks a file
 // against it and names every key no section lists, with the row, node or generator it sits in;
 // the LIN rows refuse by it (lin.v), every other section notes, and a strict load refuses the
-// notes (headless.Options.strict).
+// notes (headless.Options.strict). A key that takes one of a few words lists them too, since the
+// parser reads any other word as the default.
 module project
 
 import yaml
 
-// KeySection is one section's keys, and which of them hold a list of entries, or one mapping, of
-// another section.
+// KeySection is one section's keys, which of them hold a list of entries, or one mapping, of
+// another section, and the words of those that take one of a few.
 struct KeySection {
 	keys  []string
 	lists map[string]string
 	maps  map[string]string
+	words map[string][]string
 }
 
 // key_table is every section by name; `top` is the file itself.
@@ -55,6 +57,11 @@ fn build_key_table() map[string]KeySection {
 				'nm':     'nm'
 				'timing': 'timing'
 				'replay': 'replay'
+			}
+			words: {
+				'mode':     ['normal', 'replay', 'monitor', 'off']
+				'protocol': ['can', 'canfd', 'doip', 'someip']
+				'type':     ['can', 'canfd', 'doip', 'someip']
 			}
 		}
 		'lin_row':     KeySection{
@@ -133,6 +140,9 @@ fn build_key_table() map[string]KeySection {
 			lists: {
 				'signals': 'signal'
 			}
+			words: {
+				'trigger': ['manual', 'key', 'cyclic']
+			}
 		}
 	}
 }
@@ -142,8 +152,9 @@ fn known_keys(name string) []string {
 	return key_table[name] or { KeySection{} }.keys
 }
 
-// unknown_keys names every key of a parsed `.blobnet` that its section does not list, one line
-// each, in file order: `unknown key `cycle_msec` in channel "CAN1" / generator "G" (known: …)`.
+// unknown_keys names every key of a parsed `.blobnet` that its section does not list, and every word
+// a key does not take, one line each, in file order: `unknown key `cycle_msec` in channel "CAN1" /
+// generator "G" (known: …)`, `unknown value `cylic` of `trigger` in … (known: …)`.
 pub fn unknown_keys(doc yaml.Any) []string {
 	mut out := []string{}
 	walk_keys(doc, 'top', '', mut out)
@@ -162,6 +173,17 @@ fn walk_keys(v yaml.Any, section string, at string, mut out []string) {
 			out << 'unknown key `${k}` ${place} (known: ${sec.keys.join(', ')})'
 			continue
 		}
+		if words := sec.words[k] {
+			word := word_of(val)
+			if word != '' && word !in words {
+				read_as := if k == 'mode' && says_listen_only(word) {
+					', read as `listen_only: true`'
+				} else {
+					''
+				}
+				out << 'unknown value `${word}` of `${k}` in ${at}${read_as} (known: ${words.join(', ')})'
+			}
+		}
 		if child := sec.maps[k] {
 			walk_keys(val, child, join_at(at, k), mut out)
 		} else if child := sec.lists[k] {
@@ -174,6 +196,22 @@ fn walk_keys(v yaml.Any, section string, at string, mut out []string) {
 			}
 		}
 	}
+}
+
+// word_of is a value that is one of a few words, in lower case: `` for none, and a bare `off`, which
+// YAML 1.1 reads as false, the word it was.
+fn word_of(v yaml.Any) string {
+	return match v {
+		yaml.Null { '' }
+		bool { if v { 'on' } else { 'off' } }
+		else { v.string().trim_space().to_lower() }
+	}
+}
+
+// says_listen_only is whether a row's `mode:` is a word for listen-only, whose key is `listen_only:`:
+// such a row must not transmit.
+fn says_listen_only(word string) bool {
+	return word.replace_each(['-', '_', ' ', '_']) in ['listen_only', 'listenonly', 'silent']
 }
 
 // entry_label names a list entry by what it is called, else by its position: `channel "CAN1"`,
