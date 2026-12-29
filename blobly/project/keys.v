@@ -198,8 +198,8 @@ fn walk_keys(v yaml.Any, section string, at string, mut out []string) {
 	}
 }
 
-// word_of is a value that is one of a few words, in lower case: `` for none, and a bare `off`, which
-// YAML 1.1 reads as false, the word it was.
+// word_of is a value that is one of a few words, in lower case, as the parser and walk_keys both read
+// it: `` for none, and a bare `off`, which YAML 1.1 reads as false, the word it was.
 fn word_of(v yaml.Any) string {
 	return match v {
 		yaml.Null { '' }

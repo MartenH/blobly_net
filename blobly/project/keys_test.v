@@ -220,7 +220,7 @@ buses:
     mode: Monitor
     senders:
       - { name: G, trigger: cylic, cycle_ms: 10 }
-      - { name: H, trigger: Cyclic, cycle_ms: 10 }
+      - { name: H, trigger: " Cyclic", cycle_ms: 10 }
   - { name: C, interface: vcan2, protocol:, mode: off }
 ')!
 	assert p.unknown_keys == [

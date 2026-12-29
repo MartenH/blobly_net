@@ -1897,7 +1897,7 @@ fn parse_sender(s yaml.Any) !Sender {
 		message:  s.value('message').default_to('').string()
 		ext:      s.value('extended').default_to(false).bool()
 		bus:      s.value('bus').default_to('').string()
-		trigger:  s.value('trigger').default_to('manual').string().to_lower()
+		trigger:  word_of(s.value('trigger').default_to('manual'))
 		cycle_ms: s.value('cycle_ms').int()
 	}
 	if idv := s.value_opt('id') {
