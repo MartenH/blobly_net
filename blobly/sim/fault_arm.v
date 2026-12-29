@@ -55,6 +55,7 @@ pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal 
 	if m.len == 0 {
 		return error('"${node}" does not send "${msg}" on ${t.channel}')
 	}
+	t.served_refusal(node, m)!
 	t.announced_refusal(node, m[0], k)!
 	if k != .drop && m[0].tp.flow_only() {
 		return error('"${msg}" is a CAN TP Flow Control frame, which "${node}" sends as its answer to a First Frame — only drop applies to it (the node then answers none)')
@@ -125,6 +126,16 @@ pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal 
 	})
 }
 
+// served_refusal refuses a message `node`'s diagnostic server sends (served_message): the
+// simulation never builds it, so neither a fault nor a value set reaches the wire.
+fn (t FaultTarget) served_refusal(node string, msgs []candb.Message) ! {
+	for n in t.nodes {
+		if n.name == node && msgs.any(served_message(n, it)) {
+			return error('"${msgs[0].name}" is what the diagnostic server of "${node}" answers on (its uds: tx), which the simulation does not build')
+		}
+	}
+}
+
 // past_payload_refusal refuses a fault `kind` on a field the payload does not hold.
 fn past_payload_refusal(msgs []candb.Message, field string, kind string) ! {
 	for m in msgs {
@@ -170,6 +181,11 @@ pub:
 // freeze_counter where one stamps an E2E counter, out_of_range where a signal has a value outside its range — and on
 // a frame it announces NM on, drop alone, since the announcement goes out in its place.
 pub fn fault_offer(node project.NodeCfg, msg candb.Message, prot []E2e, anns []nm.Announce) FaultOffer {
+	if served_message(node, msg) {
+		return FaultOffer{
+			kinds: [FaultKind.none_] // its diagnostic server's, not the simulation's
+		}
+	}
 	mut kinds := [FaultKind.none_, .drop]
 	// a frame the node announces NM on, or answers a CAN TP First Frame with, is not built from
 	// its signals: drop alone

@@ -177,3 +177,38 @@ def test_ctrl_c_ends_a_create_reading_a_recording_with_nothing_written(tmp_path)
     cancelled = _lib.BB_ERR_CANCELLED
     assert out.stdout.splitlines() == [f"interrupted [{cancelled}] False False", "again [0] True True"], \
         out.stdout + out.stderr
+
+
+def _diagnostics(rows):
+    """A candump log of the diagnostic frames `rows`, each (id, hex), a tenth of a second apart."""
+    return "".join(f"({1 + i * 0.1:.6f}) can1 {id:03X}#{data}\n" for i, (id, data) in enumerate(rows))
+
+
+def test_the_nodes_answer_the_diagnostic_requests_of_the_ecu_under_test(tmp_path):
+    """The script plays Gateway, which reads its neighbours by UDS: each answers as recorded."""
+    db = tmp_path / "cabin.dbc"
+    shutil.copy(os.path.join(REPO, "dbc", "diag_demo.dbc"), db)
+    log = tmp_path / "drive.log"
+    log.write_text(_diagnostics([
+        (0x730, "0322F190CCCCCCCC"),  # Door's VIN: a First Frame and two Consecutive Frames
+        (0x738, "101462F190595631"), (0x730, "300000CCCCCCCCCC"),
+        (0x738, "2141423132433344"), (0x738, "2234353637383930"),
+        (0x731, "03220110CCCCCCCC"), (0x739, "0562011007D0CCCC"),
+        (0x731, "03220999CCCCCCCC"), (0x739, "037F2231CCCCCCCC")]))
+    path = tmp_path / "bench.blobnet"
+    notes = blobly.restbus.create(path, "Gateway", {"cabin": db}, recording=log)
+    assert any(n.startswith("cabin: Door answers the diagnostic requests Gateway sends it "
+                            "(Gateway_Door_Req 0x730, answered on Door_Gateway_Resp 0x738): 1 DID")
+               for n in notes), notes
+    assert not any("otherwise" in n for n in notes), notes
+    with blobly.Project(path) as net:
+        assert net.notes == []
+        net.wait_ready(5000)
+        cabin = net.channels.cabin
+        cabin.expect(cabin.messages.Door_State, 1000)  # it still sends its own messages
+        with cabin.uds(0x730, 0x738) as door, cabin.uds(0x731, 0x739) as seat:
+            assert door.read_did(0xF190) == b"YV1AB12C3D4567890"
+            assert seat.read_did(0x0110) == bytes([0x07, 0xD0])
+            with pytest.raises(blobly.NegativeResponse) as refused:
+                seat.read_did(0x0999)
+            assert refused.value.nrc == 0x31

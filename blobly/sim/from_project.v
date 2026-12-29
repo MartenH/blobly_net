@@ -57,6 +57,51 @@ pub fn protections(db candb.Database, cfg project.NodeCfg) map[string][]E2e {
 }
 
 pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
+	mut ecu := ecu_of(db, cfg)
+	// what its diagnostic server sends, the engine does not: neither the message itself, nor the
+	// Flow Control a long request is answered with on the same id
+	ecu.messages = ecu.messages.filter(!served_message(cfg, it.msg))
+	return ecu
+}
+
+// served_warnings names what the node's configuration asks of a message its diagnostic server
+// sends in the simulation's place (served_message): none of it takes effect.
+fn served_warnings(db candb.Database, cfg project.NodeCfg) []string {
+	mut warns := []string{}
+	msgs := db.messages_from(cfg.name)
+	for m in msgs.filter(served_message(cfg, it)) {
+		mut what := []string{}
+		for g in cfg.signals {
+			// one another message carries too is generated there
+			if m.signals.any(it.name == g.signal)
+				&& !msgs.any(!served_message(cfg, it) && it.signals.any(it.name == g.signal)) {
+				what << 'the generator of ${g.signal}'
+			}
+		}
+		if cfg.protect.any(it.message == m.name) {
+			what << 'its protect: entry'
+		}
+		if what.len > 0 {
+			warns << '${cfg.name}: ${m.name} is what its diagnostic server answers on (uds: tx), so it is sent when a tester asks and not by the simulation: ${what.join(', ')} not used'
+		}
+	}
+	return warns
+}
+
+// served_message is whether `cfg`'s diagnostic server answers on message `m`'s id, which is then
+// the server's to send, when asked, and not the simulation's. So too where the server is not
+// started since another node's has one of its ids (said by validate_uds): a diagnostic answer
+// nobody asked for is not sent in its stead. A Flow Control frame for another message than the
+// server's requests stays the simulation's: the server does not hear that message.
+pub fn served_message(cfg project.NodeCfg, m candb.Message) bool {
+	u := cfg.uds or { return false }
+	if m.tp.flow_only() && (u64(m.tp.data_id) != u.rx || m.tp.data_ext != m.ext) {
+		return false
+	}
+	return structurally_ok(u) && u.tx == u64(m.id) && (u.tx > 0x7FF || u.rx > 0x7FF) == m.ext
+}
+
+fn ecu_of(db candb.Database, cfg project.NodeCfg) SimEcu {
 	prot := protections(db, cfg)
 	// No generators and no response rules: the node has no explicit BEHAVIOUR, so keep the
 	// built-in model — which for 'SUT' is the hand-tuned reference with its own generators and
@@ -85,7 +130,7 @@ pub fn from_project(db candb.Database, cfg project.NodeCfg) SimEcu {
 			// lookup started matching on ext: no protection applied, and the reply emitted as
 			// a standard frame. Unresolved ids keep false, which is the correct default for a
 			// rule that names no DBC message at all.
-			resp_ext: resp_is_extended(db, cfg, r.response)
+			resp_ext:   resp_is_extended(db, cfg, r.response)
 		}
 	}
 	return build_protected_ecu(db, cfg.name, gens, rules, prot)
@@ -115,6 +160,7 @@ pub fn validate_cfg(db candb.Database, cfg project.NodeCfg) []string {
 	}
 	warns << validate_protection(db, cfg)
 	warns << validate_uds([cfg])
+	warns << served_warnings(db, cfg)
 	ecu := from_project(db, cfg)
 	unsent := unsent_note(ecu)
 	if unsent != '' {

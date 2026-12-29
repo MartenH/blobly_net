@@ -1,0 +1,45 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Gateway Door Seat Lamp
+
+BO_ 256 Door_State: 2 Door
+ SG_ Open : 0|1@1+ (1,0) [0|1] "" Gateway
+
+BO_ 1840 Gateway_Door_Req: 8 Gateway
+ SG_ Gateway_Door_Data : 0|64@1+ (1,0) [0|0] "" Door
+
+BO_ 1848 Door_Gateway_Resp: 8 Door
+ SG_ Door_Gateway_Data : 0|64@1+ (1,0) [0|0] "" Gateway
+
+BO_ 1841 Gateway_Seat_Req: 8 Gateway
+ SG_ Gateway_Seat_Data : 0|64@1+ (1,0) [0|0] "" Seat
+
+BO_ 1849 Seat_Gateway_Resp: 8 Seat
+ SG_ Seat_Gateway_Data : 0|64@1+ (1,0) [0|0] "" Gateway
+
+BO_ 1842 Gateway_All_Req: 8 Gateway
+ SG_ Gateway_All_Data : 0|64@1+ (1,0) [0|0] "" Door,Seat
+
+CM_ BO_ 1840 "What Gateway asks Door by UDS";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_ "DiagRequest" ENUM "No","Yes";
+BA_DEF_ BO_ "DiagResponse" ENUM "No","Yes";
+BA_DEF_ BO_ "DiagState" ENUM "No","Yes";
+BA_DEF_ BO_ "DiagConnection" INT 0 65535;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_DEF_DEF_ "DiagRequest" "No";
+BA_DEF_DEF_ "DiagResponse" "No";
+BA_DEF_DEF_ "DiagState" "No";
+BA_DEF_DEF_ "DiagConnection" 0;
+BA_ "GenMsgCycleTime" BO_ 256 100;
+BA_ "DiagRequest" BO_ 1840 1;
+BA_ "DiagConnection" BO_ 1840 3;
+BA_ "DiagResponse" BO_ 1848 1;
+BA_ "DiagConnection" BO_ 1848 3;
+BA_ "DiagRequest" BO_ 1841 "Yes";
+BA_ "DiagResponse" BO_ 1849 "Yes";
+BA_ "DiagState" BO_ 1842 1;

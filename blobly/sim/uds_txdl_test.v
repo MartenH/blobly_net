@@ -1,5 +1,6 @@
 module sim
 
+import blobly.candb
 import blobly.isotp
 import blobly.project
 import blobly.transport
@@ -49,9 +50,9 @@ fn test_a_node_states_its_tx_dl() {
 	assert (again.channels[0].nodes[0].uds or { panic('lost') }).tx_dl == 64
 	servers := uds_nodes(nodes)
 	assert servers[0].tx_dl == 64
-	s, why := servers[0].isotp_settings(pr.channels[0])
+	s, why := servers[0].isotp_settings(pr.channels[0], candb.Database{})
 	assert s.tx_dl == 64 && why == ''
-	classic, said := servers[0].isotp_settings(project.Channel{ ...pr.channels[0], fd: false })
+	classic, said := servers[0].isotp_settings(project.Channel{ ...pr.channels[0], fd: false }, candb.Database{})
 	assert classic.is_default()
 	assert said.contains('classic row') && said.contains('8-byte frames'), said
 	// a value no channel sends in is said, and answered in 8-byte frames
@@ -75,7 +76,7 @@ fn test_a_simulated_ecu_answers_in_its_tx_dl() {
 	mut node := uds_nodes(pr.channels[0].nodes)[0]
 	long := []u8{len: 5000, init: u8(index)}
 	node.server.dids[0xF191] = long
-	settings, _ := node.isotp_settings(pr.channels[0])
+	settings, _ := node.isotp_settings(pr.channels[0], candb.Database{})
 	mut tap := transport.open('inproc:SIM-TXDL')!
 	mut tester := isotp.open_software('inproc:SIM-TXDL', 0x7E0, 0x7E8, false)!
 	for did, want in {
