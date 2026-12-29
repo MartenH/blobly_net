@@ -65,6 +65,10 @@ fn test_a_lin_bus_is_a_row_and_the_old_section_reads_as_one() {
 	assert old.lin_rows() == rows.lin_rows()
 	assert old.channels.filter(it.kind() == .lin).map(it.iface) == ['lin:inproc:body',
 		'lin:pty:/dev/pts/4']
+	for key in ['adapter', 'type', 'protocol'] { // which makes a row a LIN one, in any case
+		upper := parse(with_rows(lin_rows.replace('adapter: lin', '${key}: LIN')))!
+		assert upper.lin_rows() == rows.lin_rows() && upper.notes == rows.notes, key
+	}
 }
 
 // A project without LIN saves exactly as before; LIN rows are written in buses: at v12, and
