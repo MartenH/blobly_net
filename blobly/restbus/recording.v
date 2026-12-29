@@ -35,6 +35,8 @@ pub:
 	pins       []Pin
 	// also take, per bus, what its profile holds (BusReport.learnt) and its track
 	learn bool
+	// also look for what answers the ECU under test (BusReport.answers)
+	answers bool
 	// the most frames one bus's track takes: where a bus reaches it the tracks of every bus end
 	// (Report.tracks_s), a long recording's track being its beginning
 	track_cap int = track_cap
@@ -328,7 +330,7 @@ pub fn cover_file_at(path string, o Options, mb i64) !Report {
 	for m in plan {
 		if m.database >= 0 {
 			sink.of[m.bus] = sink.meters.len
-			sink.meters << meter_of(o.sources[m.database].db, o.under_test, o.learn)
+			sink.meters << meter_of(o.sources[m.database].db, o.under_test, o.learn, o.answers)
 		}
 	}
 	if streamed {

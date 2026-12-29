@@ -751,6 +751,10 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
   nobody's by the database: 2 ids it does not define (128 frames), 0 messages with no transmitter (0 frames)
   never recorded: 12 messages of other nodes, 5 of them sent by the simulation all the same
   nodes never heard: REAR_ECU
+  answers to the ECU under test: 4 pairs found, of which about 0 by coincidence
+    0x120 BodyCommand -> 0x2A0 DoorState
+      WakeRequest -> Awake: 5 of 5 times, 60 to 160 ms; Off gives No, On gives Yes
+    in doubt, something else may cause both: 3 (--detail lists them)
 ```
 
 - **Which database a bus is read through.** The one defining the most of the ids the bus
@@ -778,6 +782,8 @@ CAN1 through db/CAN01.dbc: 60.0 s, 81250 frames, 98 of 100 ids defined
 - **Never recorded, never heard.** Messages the database defines and the recording does not
   show, and the nodes with none of their messages in it — nodes this vehicle does not have, most
   often. Naming them in `simulate:` adds traffic the ECU never met.
+- **Answers.** What the other nodes seem to answer the ECU under test with
+  ([below](#what-answers-the-ecu-under-test)).
 
 `--detail` lists the messages behind every line but the first: each with the database's cycle and
 the recorded one, each window that reads otherwise, each id nobody claims. A J1939 message
@@ -789,6 +795,40 @@ are counted and not judged. On a bus whose database carries messages by CAN TP
 and each such message is one frame per transfer in every other line. The databases' own load notes go to stderr. A large `.mf4` is read as
 a stream. The report is the yardstick of [the rest bus built from a recording](rest_bus_design.md),
 whose later steps move its numbers.
+
+### What answers the ECU under test
+
+A simulated node can answer a request with a [`responses:`](simulation.md#answering-requests) rule, if you know the
+rule. The report's last block looks for candidates in the recording: a signal of another node that
+follows a signal the ECU under test sends. It is a best effort and only a list to read. Nothing is
+written to the project, and a recording shows that one thing came after another, never why.
+
+A request is a change of a signal the ECU under test sends, or a frame of a message it sends on no
+cycle. An answer is the same of another node on the same bus. A pair is listed when all of this
+holds:
+
+- The request came at least three times, and the answer followed in at least four of five, before
+  the next request. The window is half a second, and one cycle more (at most a second) for an
+  answer that travels in a cyclic message.
+- The request's value decides the answer's, as often.
+- The answer rarely changes without the request.
+- Random moments would hardly do as well.
+
+Each line gives how often the answer came, the shortest and the longest it took, and which value
+gave which. An answer in a cyclic message waits for its next frame, so the shortest time is the
+nearest to how fast the node reacts.
+
+A pair is **in doubt** when something else may have caused both: another node's signal changes
+before the request each time, or much of the bus changes at those moments, as at an ignition.
+Those are counted, and listed with `--detail`. The number *by coincidence* is what the same search
+finds when the requests are moved to other times, where nothing answers them: with 12 pairs found
+and about 6 by coincidence, half the list is noise.
+
+A short recording is enough if the function was used in it a few times. Switch it on and off three
+times or more, some seconds apart, and at uneven intervals. What the search does not see: a signal
+that takes more than 16 values or changes more than 1000 times (a measured value, a counter), the
+counters and checksums of declared protection, messages in J1939 transfers, answers on another bus,
+and an answer that was already at the value asked for.
 
 ## What a recording taught: `learned:`
 

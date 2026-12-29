@@ -25,7 +25,8 @@
 //       --dbc com/CAN01.dbc --dbc com/CAN02.dbc
 //
 // A --map <recorded bus>,<interface>,<dbc> there reads that bus through that database whatever
-// its ids say (the interface is not used); --detail lists the messages one by one.
+// its ids say (the interface is not used); --detail lists the messages one by one. Its last lines
+// per bus are the signals of other nodes that follow the ECU under test's: candidates for a rule.
 //
 // A REST BUS FROM THE DATABASES — a project that simulates every node but the ECU under test, one
 // bus per database (named after the file, on an in-process bus), or per --map <name>,<interface>,<dbc>
@@ -403,6 +404,7 @@ fn run_coverage(o Opts) {
 			bus:    it[0]
 			source: place[candb.canonical_database_ref(it[1])]
 		})
+		answers:    true
 	}) or {
 		eprintln('restbus: ${o.source}: ${err}')
 		exit(1)
