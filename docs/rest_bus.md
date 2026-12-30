@@ -106,7 +106,7 @@ What it does not send:
   `BU_` transmits nothing.
 
 The node's entry in the Simulation panel (expand it) and the headless runner's output say how
-many of its messages are never sent. [The whole rest of the bus, quickly](simulation.md#the-whole-rest-of-the-bus-quickly)
+many of its messages are never sent, and the panel shows each such message in grey with the reason. [The whole rest of the bus, quickly](simulation.md#the-whole-rest-of-the-bus-quickly)
 has the exact timing rules.
 
 Do not list a node named **`SUT`** expecting the plain DBC-derived node: a `SUT` with no
@@ -599,7 +599,8 @@ What to know:
 
 A rest bus that only sends correct traffic answers one question: does the ECU work when everything
 else does. The bench question is the opposite: does it notice when something is wrong. Break one
-message of one simulated node, from the Simulation panel or a script:
+message of one simulated node, from the Simulation panel (untick the message to drop it; the others
+are behind its `fault...` button) or a script:
 
 | fault | what the ECU under test sees |
 |---|---|

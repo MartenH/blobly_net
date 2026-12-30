@@ -19,7 +19,10 @@ fn draw_sim(mut app App) {
 		vgui.end()
 		return
 	}
-	vgui.text_dim('tick to enable/disable an ECU live')
+	vgui.text_dim_wrapped('tick an ECU, or a message of it, to send it; untick to stop it. Works while running.')
+	// stopped, who announces NM is read as the next Start will: a node's announcement is a message
+	// it sends, though the database gives it no cycle
+	app.nm_follow(false)
 	for sc in app.sims {
 		// each bus is a collapsible group, collapsed by default (### keeps the id stable if the
 		// label changes)
@@ -94,54 +97,12 @@ fn draw_sim(mut app App) {
 					if u.dtcs.len > 0 {
 						what += ', ${u.dtcs.len} DTC(s)'
 					}
-					vgui.text('    [UDS] ${what}')
+					vgui.text_wrapped('[UDS] diagnostic server: ${what}')
 				}
 				for w in sim.validate_cfg(sc.db, node) {
-					vgui.text_dim('    ! ${w}')
+					vgui.text_dim_wrapped('! ${w}')
 				}
-				// Fault injection, per message. Only messages the DBC says this node sends,
-				// because a fault on a frame it never transmits does nothing and reads as a
-				// broken feature rather than a misconfiguration.
-				nprot := sim.protections(sc.db, node)
-				for m in sc.db.messages_from(node.name) {
-					cur := sim.injected_fault(sc.iface, node.name, m.name)
-					lbl := match cur.kind {
-						.none_ { 'normal' }
-						.drop { 'DROP' }
-						.bad_crc { 'BAD CRC' }
-						.freeze_ctr { 'FROZEN CTR' }
-						.out_of_range { 'OUT OF RANGE' }
-					}
-
-					// only what takes effect on THIS message, by the rule a script's arm keeps:
-					// a fault that changes no bit on the wire would read as active and do nothing
-					offer := sim.fault_offer(node, m, nprot[m.name] or { []sim.E2e{} }, anns)
-					kind_of := offer.kinds
-					oor_sig := offer.oor_signal
-					kinds := kind_of.map(match it {
-						.none_ { 'normal' }
-						.drop { 'drop' }
-						.bad_crc { 'bad crc' }
-						.freeze_ctr { 'freeze counter' }
-						.out_of_range { 'out of range (${oor_sig})' }
-					})
-					mut sel := 0
-					for ki, kk in kind_of {
-						if kk == cur.kind {
-							sel = ki
-							break
-						}
-					}
-					vgui.text('    ${m.name}: ${lbl}')
-					vgui.same_line()
-					nsel := vgui.combo('##fault_${sc.iface}_${node.name}_${m.name}', kinds, sel)
-					if nsel != sel && nsel < kind_of.len {
-						sim.inject(sc.iface, node.name, m.name, sim.Fault{
-							kind:   kind_of[nsel]
-							signal: if kind_of[nsel] == .out_of_range { oor_sig } else { '' }
-						})
-					}
-				}
+				draw_sim_messages(sc.iface, node.name, sim.message_rows(sc.db, node, anns))
 				for pr in node.protect {
 					mut what := []string{}
 					if pr.counter != '' {
@@ -163,4 +124,82 @@ fn draw_sim(mut app App) {
 		vgui.tree_pop()
 	}
 	vgui.end()
+}
+
+// draw_sim_messages is a row per message of a simulated node: a tick that sends it or not, its
+// name, a menu of the faults that take effect on it and, where the simulation does not send it on
+// its own, the reason (its name is grey then); a fault that is on is named in the reason's place.
+// Unticked is the drop fault, so the panel and a script (sim.fault) move one state; a message has
+// one fault at a time.
+fn draw_sim_messages(iface string, node string, rows []sim.MessageRow) {
+	for r in rows {
+		cur := sim.injected_fault(iface, node, r.name)
+		id := '${iface}_${node}_${r.name}'
+		// a message nothing sends has nothing to switch, unless a script has put a fault on it
+		fixed := r.sending.served || (r.sending.never() && !cur.active())
+		sent := cur.kind != .drop && !r.sending.never()
+		vgui.begin_disabled(fixed)
+		nsent := vgui.checkbox('##simmsg_${id}', sent)
+		vgui.end_disabled()
+		if nsent != sent {
+			sim.inject(iface, node, r.name, sim.Fault{
+				kind: if nsent { sim.FaultKind.none_ } else { sim.FaultKind.drop }
+			})
+		}
+		note := r.sending.note()
+		vgui.same_line()
+		if note == '' {
+			vgui.text(r.name)
+		} else {
+			vgui.text_dim(r.name)
+		}
+		if !r.sending.never() && r.fault_kinds().len > 0 {
+			vgui.same_line()
+			draw_sim_faults(iface, node, r, cur, id)
+		}
+		if cur.active() && cur.kind != .drop {
+			vgui.same_line()
+			vgui.text_colored(235, 150, 60, sim_fault_label(cur.kind, cur.signal))
+		} else if note != '' {
+			vgui.same_line()
+			vgui.text_dim(note)
+			vgui.set_item_tooltip(r.sending.why())
+		}
+	}
+}
+
+// draw_sim_faults is a message's fault menu behind its button. Closed to a dropped
+// message, of which no other fault would reach the wire.
+fn draw_sim_faults(iface string, node string, r sim.MessageRow, cur sim.Fault, id string) {
+	vgui.begin_disabled(cur.kind == .drop)
+	if vgui.line_button('fault...##simfault_${id}') {
+		vgui.open_popup('simfaults_${id}')
+	}
+	vgui.end_disabled()
+	if !vgui.begin_popup('simfaults_${id}') {
+		return
+	}
+	if vgui.menu_item_check('no fault', !cur.active()) && cur.active() {
+		sim.inject(iface, node, r.name, sim.Fault{})
+	}
+	for k in r.fault_kinds() {
+		sig := if k == .out_of_range { r.offer.oor_signal } else { '' }
+		if vgui.menu_item_check(sim_fault_label(k, sig), cur.kind == k) && cur.kind != k {
+			sim.inject(iface, node, r.name, sim.Fault{
+				kind:   k
+				signal: sig
+			})
+		}
+	}
+	vgui.end_popup()
+}
+
+fn sim_fault_label(k sim.FaultKind, signal string) string {
+	return match k {
+		.none_ { 'no fault' }
+		.drop { 'drop' }
+		.bad_crc { 'bad crc' }
+		.freeze_ctr { 'freeze counter' }
+		.out_of_range { 'out of range (${signal})' }
+	}
 }

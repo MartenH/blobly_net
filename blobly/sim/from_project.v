@@ -185,8 +185,7 @@ pub fn unsent_note(ecu SimEcu) string {
 	mut by_signal := false
 	mut by_request := false
 	for m in ecu.messages {
-		if m.sends() || m.msg.nm || m.msg.tp.flow_only()
-			|| ecu.rules.any(it.resp_id == m.msg.id && it.resp_ext == m.msg.ext) {
+		if m.msg.nm || ecu.sent_unasked(m) {
 			continue
 		}
 		by_request = by_request || m.on_request()
