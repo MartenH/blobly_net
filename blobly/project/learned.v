@@ -223,7 +223,7 @@ fn learned_num(v f64) string {
 // to_yaml is the profile as its file holds it.
 pub fn (l Learned) to_yaml() string {
 	mut b := strings.new_builder(256)
-	b.writeln("# What a recording taught about this bus: a row's `learned:` (docs/rest_bus.md).")
+	b.writeln("# What a recording taught about this bus: a row's `learned:` (docs/rest_bus_details.md).")
 	b.writeln('# Per message of the row\'s databases, the cycle it came on and the value each signal held.')
 	if l.recording != '' || l.bus != '' {
 		b.writeln('source:')

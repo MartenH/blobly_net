@@ -3,8 +3,8 @@
     section of docs/scripting_python.md, so the reference cannot silently fall behind the code;
   - every Python block in the guide, in docs/agents.md, docs/vscode.md and python/README.md (the
     PyPI page) runs as written, from the repository root, and every YAML block there is a project
-    that loads (and, when every row is an in-process bus, starts); docs/rest_bus.md's Python
-    blocks run too (its YAML blocks are fragments of a row);
+    that loads (and, when every row is an in-process bus, starts); the Python blocks of
+    docs/rest_bus.md and docs/rest_bus_details.md run too (their YAML blocks are fragments);
   - every link in those pages and in python/examples/README.md reaches a file of the repository,
     and an anchor a heading of it.
 The public surface is what `blobly.__all__` exports: its functions, its classes, and each class's
@@ -29,7 +29,7 @@ GUIDE = os.path.join(REPO, "docs", "scripting_python.md")
 RUN = [GUIDE, os.path.join(REPO, "docs", "agents.md"), os.path.join(REPO, "docs", "vscode.md"),
        os.path.join(REPO, "python", "README.md")]
 # pages whose Python blocks run and links resolve, but whose YAML blocks are fragments of a row
-PY_ONLY = [os.path.join(REPO, "docs", "rest_bus.md")]
+PY_ONLY = [os.path.join(REPO, "docs", "rest_bus.md"), os.path.join(REPO, "docs", "rest_bus_details.md")]
 LINKED = RUN + PY_ONLY + [os.path.join(REPO, "python", "examples", "README.md")]
 GITHUB = "https://github.com/MartenH/blobly_net/"
 

@@ -140,13 +140,13 @@ buses:
 
 `project:` may also carry `under_test: [ECU, ...]`, the ECUs under test: every CAN bus with a
 database then simulates each other node its database gives a message to send, with no
-`simulate:` per bus ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)). A project with
+`simulate:` per bus ([rest_bus_details.md](rest_bus_details.md#or-name-the-ecu-under-test-once)). A project with
 it is written as v15; the key is edited in the File tab.
 
 A CAN row's `learned:` names a file beside the project holding what a recording taught about
 the bus — per message the cycle it came on and the value each signal held — which the row's
 simulated nodes and generators then send by
-([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)). A project with it is written as v16.
+([rest_bus_details.md](rest_bus_details.md#what-a-recording-taught-learned)). A project with it is written as v16.
 The Configuration panel shows the file; it is named in the File tab.
 
 A LIN bus is a row of `buses:` with `adapter: lin`: `name`, `address` (`inproc:<name>`,
@@ -427,7 +427,7 @@ Per bus (a tree row `CAN1   [virtual:CAN1]  ·  Powertrain` with its enable tick
 | listen_only | `checkbox` | CAN only |
 | j1939 | `checkbox` | CAN only — read this wire as SAE J1939 ([j1939.md](j1939.md)) |
 | **Import ARXML...** | one channel per CAN cluster of an AUTOSAR system description, mapped to an interface; the ECUs under test (an ExtractEditor `.e3proj` ticks its `EcuInstance`); rest-bus `simulate:` for the others (`cmd/blobly_net/arxml_import.v`, rows from `project.import_arxml`) | appends `buses` |
-| **New rest bus...** | a new project from databases and the ECU under test ([rest_bus.md](rest_bus.md#or-have-the-project-written)): a bus per database at the rate it states, each on an interface, `under_test:` naming the ECU (`cmd/blobly_net/restbus_new.v`, the project from `restbus.create`) | replaces the project, unsaved |
+| **New rest bus...** | a new project from databases and the ECU under test ([rest_bus_details.md](rest_bus_details.md#or-have-the-project-written)): a bus per database at the rate it states, each on an interface, `under_test:` naming the ECU (`cmd/blobly_net/restbus_new.v`, the project from `restbus.create`) | replaces the project, unsaved |
 | **DBCs** | list + Remove each + **＋ Add DBC** (browser, `*.dbc` / `*.arxml` / `*.arxmodel.toml` / `*.e3proj`; an ARXML with several CAN clusters asks which one, and an attached ARXML's **cluster...** changes it) | `bus.databases` |
 | manifest | `input_text` + **…** | telemetry CSV |
 | DoIP: tester/ecu addr, vin, eid | `input_text` | doip adapter only |

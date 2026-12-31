@@ -168,10 +168,16 @@ class TestSimDemo:
 
 
 @pytest.fixture
-def announcing():
-    """doip-announce-demo started for one test, so it hears an announcement sequence from its
-    beginning (Talker and AltPort announce 20 times, 200 ms apart)."""
-    net = blobly.Project(ANNOUNCE_DEMO).start()
+def announcing(tmp_path):
+    """doip-announce-demo started for one test, Talker and AltPort announcing every 200 ms for
+    20 s (100 is the most a row takes): the demo's own 4 s can be over before a
+    test on a stalled machine listens."""
+    with open(ANNOUNCE_DEMO, encoding="utf-8") as f:
+        text = f.read()
+    assert text.count("announce_count: 20 ") == 2
+    path = tmp_path / "announcing.blobnet"
+    path.write_text(text.replace("announce_count: 20 ", "announce_count: 100 "), encoding="utf-8")
+    net = blobly.Project(str(path)).start()
     yield net
     net.stop()
 
