@@ -137,7 +137,7 @@ with a `simulate:` list of its own keeps to that list. Where two rows read one w
 enabled row with a database carries them, and a wire that only listens (`listen_only`) or is
 replayed onto gets none. A bus that names an ECU under test all the same simulates it, which is
 said when the project is opened, and so is a listed name no database has a message for. A project with the key declares `version: 15`
-([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)).
+([rest_bus_details.md](rest_bus_details.md#or-name-the-ecu-under-test-once)).
 
 Each named node transmits every **cyclic** message the DBC says it sends, at the DBC's cycle
 time (`GenMsgCycleTime`, else the file's `BA_DEF_DEF_` for it), from its `GenMsgStartDelayTime`,
@@ -1278,7 +1278,7 @@ there the generators are the panel's.
 
 ## Replay — playing a recording onto a bus
 
-[rest_bus.md](rest_bus.md#from-a-recording-instead) says when a recording is the better rest bus
+[rest_bus_details.md](rest_bus_details.md#from-a-recording-instead) says when a recording is the better rest bus
 than the database, and when it is not.
 
 The project format accepts a replay channel:
@@ -1308,7 +1308,7 @@ channel; a multi-bus `.mf4` holds several and their names are the recording's, n
 project's), `exclude:` (nodes whose messages are withheld, resolved through the channel's
 databases by DBC sender) and `withhold:` (ids withheld whoever sends them, as ids and ranges —
 `[0x7DF, 0x7E0-0x7EF]` — for traffic the databases do not attribute, diagnostics as a rule;
-[rest_bus.md](rest_bus.md#diagnostics-in-a-recording)).
+[rest_bus_details.md](rest_bus_details.md#diagnostics-in-a-recording)).
 
 **Scan fills those keys from facts.** The Configure replay row's **Scan recording** button
 decodes the file off the UI thread and shows what is in it: every bus with its frame count
@@ -1363,7 +1363,7 @@ counter continuity will flag them once per lap. Simulated nodes stamp those fres
 and can answer (`responses:`). The two mix on one wire: a replay row's `nodes:` are simulated
 while it plays, answering with their `uds:` servers and `responses:` rules; the replay's report
 names a simulated node whose recorded frames it replays too, for `exclude:`
-([rest_bus.md](rest_bus.md#answering-requests-during-a-replay)). What replay buys instead is
+([rest_bus_details.md](rest_bus_details.md#answering-requests-during-a-replay)). What replay buys instead is
 traffic no generator reproduces: real signal values, real jitter, real event-driven messages,
 from the car itself.
 

@@ -7,7 +7,7 @@
 # protected window, which its sender never populated and which is therefore sent as recorded,
 # and DoorEvent, which came on no cycle and is sent when the recording sent it: its frames are
 # the track the file names (restbus-learned/cabin.log).
-# docs/rest_bus.md says what the file changes. It and the track are what `restbus --create`
+# docs/rest_bus_details.md says what the file changes. It and the track are what `restbus --create`
 # wrote from the recording beside them (restbus-learned/drive.log, four seconds of the bus),
 # which a run never opens.
 #
