@@ -377,7 +377,8 @@ Python suite, not the full unit suite. macOS is type-checked only.
 ## Docs
 
 **Using it**
-- [rest_bus.md](docs/rest_bus.md): rest-bus simulation, from the database or from a recording
+- [rest_bus.md](docs/rest_bus.md): rest-bus simulation by use case, with
+  [the details](docs/rest_bus_details.md)
 - [simulation.md](docs/simulation.md): simulated ECUs, generators, E2E, faults and replay in full
 - [scripting_python.md](docs/scripting_python.md): the engine from Python
 - [scripting.md](docs/scripting.md): Lua scripting and the headless runner

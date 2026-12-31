@@ -1,4 +1,4 @@
-# What a recording taught about this bus: a row's `learned:` (docs/rest_bus.md).
+# What a recording taught about this bus: a row's `learned:` (docs/rest_bus_details.md).
 # Per message of the row's databases, the cycle it came on and the value each signal held.
 source:
   recording: "drive.log"

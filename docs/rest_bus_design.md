@@ -106,7 +106,7 @@ not said, and neither is one that changes no reading of a tracked payload.
    per bus, which of the other nodes' messages the rest bus would send with the right timing, the
    wrong timing, or never, and which E2E declarations hold when the CRC is recomputed over the
    recorded frames. Every later phase is judged by this report moving.
-   *Built:* `restbus --coverage` ([rest_bus.md](rest_bus.md#how-much-of-the-rest-bus-the-databases-give)),
+   *Built:* `restbus --coverage` ([rest_bus_details.md](rest_bus_details.md#how-much-of-the-rest-bus-the-databases-give)),
    over `blobly/restbus`.
 1. **The database, read fully.** No recording needed.
    - E2E declared on the CRC signal (`E2EProfile`, `E2EDataId`, `E2EDataLength`, the file's
@@ -127,13 +127,13 @@ not said, and neither is one that changes no reading of a tracked payload.
      message to the cycle its sender announces on.
    - `under_test:`, and the dialog's first form: databases and the ECU in, a project out.
      *Built:* `under_test:`
-     ([rest_bus.md](rest_bus.md#or-name-the-ecu-under-test-once)): named once under `project:`,
+     ([rest_bus_details.md](rest_bus_details.md#or-name-the-ecu-under-test-once)): named once under `project:`,
      and every CAN bus with a database simulates each node its database gives a message to
      send but those, derived when the databases are loaded, so nothing is written per bus.
      A node is left out, not a message: one the ECU under test shares with another
      transmitter is still sent by that one, and said.
      *Built:* the function under the dialog's first form
-     ([rest_bus.md](rest_bus.md#or-have-the-project-written)): databases and the ECU in, a
+     ([rest_bus_details.md](rest_bus_details.md#or-have-the-project-written)): databases and the ECU in, a
      project out, each bus at the rates its database states (a DBC's `Baudrate`,
      `BaudrateCANFD` and `BusType`, an ARXML cluster's own). The Configuration panel's
      **New rest bus...**, `restbus --create` and Python's `blobly.restbus.create` all call it.
@@ -142,26 +142,26 @@ not said, and neither is one that changes no reading of a tracked payload.
    still, its CRC with it — is one its sender does not populate in this vehicle: the profile says
    so, and the window is sent as recorded, not stamped.
    *Built:* the `learned:` key and its file
-   ([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)): per message by name a cycle and
+   ([rest_bus_details.md](rest_bus_details.md#what-a-recording-taught-learned)): per message by name a cycle and
    the values its signals start from, put onto the database a bus builds its frames from, so the
    simulated nodes send by it.
-   *Built:* the extract ([rest_bus.md](rest_bus.md#written-from-a-recording)): creating a rest bus
+   *Built:* the extract ([rest_bus_details.md](rest_bus_details.md#written-from-a-recording)): creating a rest bus
    with a recording reads each bus from the recorded bus its databases define and writes its
    file — a cycle the database does not state or states otherwise, and each signal's usual value
    where that is not its start value. `restbus --create --source` and Python's
    `blobly.restbus.create(recording=)`, and the dialog's **Recording...**, whose **Create...**
    asks where the project goes, reads the recording off the GUI thread and opens what it wrote.
-   *Built:* the unpopulated window ([rest_bus.md](rest_bus.md#written-from-a-recording)): the
+   *Built:* the unpopulated window ([rest_bus_details.md](rest_bus_details.md#written-from-a-recording)): the
    coverage report counts apart a window whose counter and checksum never change, the checksum
    not the declared one; the extract names it in the file (`unpopulated:`) with the values its
    counter and checksum held; and a bus with the file sends the window as recorded: nothing
    stamps it.
 3. **The track.** Non-periodic messages through the engine. A J1939 transport session in the
    recording is rejoined and sent as its message, by the sender that exists.
-   *Built:* the engine's half ([rest_bus.md](rest_bus.md#a-track)): a learned file's `track:`
+   *Built:* the engine's half ([rest_bus_details.md](rest_bus_details.md#a-track)): a learned file's `track:`
    and a message's `track: true`, read with the project; the simulated node sends such a
    message at the track's occurrences, the span over again, each through its own send path.
-   And the extract's ([rest_bus.md](rest_bus.md#written-from-a-recording)): a rest bus created
+   And the extract's ([rest_bus_details.md](rest_bus_details.md#written-from-a-recording)): a rest bus created
    with a recording gets, per bus, the frames of the messages that came on no cycle as its
    track. And the transport session: a whole transfer of another node's message is an
    occurrence of the message, which learns its cycle and values from them like any other; one
@@ -170,7 +170,7 @@ not said, and neither is one that changes no reading of a tracked payload.
    connection, at its recorded length. A message the database gives no cycle stays the track's
    where its transfers are not what the database's message goes out as (another length,
    another address); with a cycle in the database it is sent as the database says, and said.
-   And the changed database ([rest_bus.md](rest_bus.md#what-a-recording-taught-learned)): the
+   And the changed database ([rest_bus_details.md](rest_bus_details.md#what-a-recording-taught-learned)): the
    file keeps each tracked message's layout, and Start names those the database reads otherwise.
 4. **Answers.** What the ECU under test sends and expects an answer to: pairs found in the
    recording (a message of another node that follows a change in one of ours at a steady delay, a
@@ -184,7 +184,7 @@ not said, and neither is one that changes no reading of a tracked payload.
    longer than a frame, which a classic bus carries by CAN TP. The simulated nodes sent none of
    theirs, and answered none of the ECU under test's, each of which ends at its First Frame
    with no Flow Control.
-   *Built:* that answer ([rest_bus.md](rest_bus.md#messages-longer-than-a-frame-can-tp)): a
+   *Built:* that answer ([rest_bus_details.md](rest_bus_details.md#messages-longer-than-a-frame-can-tp)): a
    DBC's `CanTpFcFrameId` is read, a simulated node sends such a message as a First Frame and
    the Consecutive Frames its receiver's Flow Control clears, and the node the database gives a
    Flow Control frame answers the First Frames of its message, the ECU under test's included.
@@ -193,10 +193,10 @@ not said, and neither is one that changes no reading of a tracked payload.
    Run against the recording again, the simulated nodes send their long messages at the
    recorded rate, and every First Frame of the ECU under test is answered.
    *Built:* the search for pairs, as a block of the coverage report
-   ([rest_bus.md](rest_bus.md#what-answers-the-ecu-under-test)). It proposes only: writing a
+   ([rest_bus_details.md](rest_bus_details.md#what-answers-the-ecu-under-test)). It proposes only: writing a
    confirmed pair as a rule is by hand.
    *Built:* the UDS requests the ECU under test sends
-   ([rest_bus.md](rest_bus.md#requests-the-ecu-under-test-sends)): creating a rest bus gives
+   ([rest_bus_details.md](rest_bus_details.md#requests-the-ecu-under-test-sends)): creating a rest bus gives
    each node it asks a server on the ids the DBC's `DiagRequest` / `DiagResponse` or the
    recording pair, with the identifiers, trouble codes and routines the recording shows, and
    says which recorded requests that server answers otherwise.
