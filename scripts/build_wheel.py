@@ -79,6 +79,8 @@ def stage_notices(dest, vbin):
         "v-stdlib-LICENSE.txt": os.path.join(vroot, "LICENSE"),
         "arxmodel-LICENSE.txt": os.path.join(ROOT, "arxmodel", "LICENSE"),
         "flatxml-LICENSE.txt": os.path.join(ROOT, "flatxml", "LICENSE"),
+        # the character tables flatxml generates from the Unicode Character Database
+        "unicode-LICENSE.txt": os.path.join(ROOT, "flatxml", "xsd", "UNICODE-LICENSE.txt"),
     }
     os.makedirs(dest, exist_ok=True)
     for name, src in sources.items():

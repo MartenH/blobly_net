@@ -311,7 +311,7 @@ const identity_text = '# arxmodel\'s built-in identity rules: how the elements o
 	'# order counts: a reorder is reported. The order of named elements does not count.\n'
 
 // flatxml/VENDORED
-const flatxml_vendored_text = 'flatxml 71d9aa3ddcafc8c1d2f0c6cf4cea34da29481c18\n' +
+const flatxml_vendored_text = 'flatxml a7a490ce1453c6b2dfd89f67f617b3b01719ee9b\n' +
 	'source https://github.com/MartenH/flatxml\n' +
 	'The library folder at that commit, without its tests. Do not edit; re-vendor.\n'
 
