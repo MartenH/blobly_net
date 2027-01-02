@@ -319,6 +319,12 @@ pub fn clipboard_set(s string) {
 	vgui_clipboard_set(s.str)
 }
 
+// begin_popup draws the menu open_popup(id) opened, while it is open: render menu_item()s
+// inside, then call end_popup(). Both are called under the same ids.
+pub fn begin_popup(id string) bool {
+	return vgui_begin_popup(id.str) == 1
+}
+
 // end_popup closes a begin_popup_context_item()/popup block.
 pub fn end_popup() {
 	vgui_end_popup()
@@ -351,6 +357,11 @@ pub fn text_colored(r u8, g u8, b u8, s string) {
 
 pub fn small_button(label string) bool {
 	return vgui_small_button(label.str) == 1
+}
+
+// line_button is a button no taller than a line of text, for a row of a list.
+pub fn line_button(label string) bool {
+	return vgui_line_button(label.str) == 1
 }
 
 pub fn spacing() {
@@ -495,8 +506,8 @@ pub fn tab_item_end() {
 	vgui_tab_item_end()
 }
 
-// open_popup asks for the modal `id` to open; begin_popup_modal(id) then draws it each frame
-// while it is open (pair a true return with end_popup), close_current_popup closes it from inside.
+// open_popup asks for the modal `id` to open (or the menu, begin_popup); begin_popup_modal(id)
+// then draws it each frame while it is open (pair a true return with end_popup), close_current_popup closes it from inside.
 pub fn open_popup(id string) {
 	vgui_open_popup(id.str)
 }

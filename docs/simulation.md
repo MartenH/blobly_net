@@ -48,6 +48,14 @@ ECUs begin transmitting, and the trace fills. The **Simulation** panel lists eac
 ECUs; the tick boxes switch nodes on and off *while it runs*, which is the quickest way to
 answer "what does the ECU under test do when this one goes quiet?".
 
+Expand an ECU for a row per message it sends. The tick beside a message stops that message alone,
+live as well. A message the simulation does not send on its own is grey, with the reason beside it:
+`never sent` (the database gives it no cycle and nothing else sends it), `only on change`
+(of a signal), `only on request` (a J1939 Request), or `diagnostic answer` (the node's diagnostic server
+sends it when a tester asks). The `fault...` button on a row opens the other
+[faults](#fault-injection) that take effect on that message. Neither ticks nor faults are written to
+the project file.
+
 ## The model: networks own the database
 
 A **channel** is a bus. It carries the DBC, the transport, and the ECUs simulated on it:
@@ -970,7 +978,9 @@ A rest-bus that only sends correct traffic answers one question: does the ECU wo
 everything else does. The one a bench actually has to answer is the opposite — does it *notice*
 when something is wrong, and does it do the right thing about it.
 
-Per message, from the Simulation panel or from a script:
+Per message, from the Simulation panel or from a script. In the panel `drop` is the message's tick
+(unticked is dropped) and the rest are behind its `fault...` button; a message has one fault at a
+time, so unticking it replaces another, and ticking it again sends it with none:
 
 | fault | what the receiver sees |
 |---|---|

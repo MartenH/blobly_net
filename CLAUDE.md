@@ -825,7 +825,11 @@ categorised list (V / GUI / environment / CI). Two that bite newcomers:
   the panel and scripts cannot disagree. A fault that cannot take effect is refused loudly, by
   ONE rule for both scripting languages (`sim.FaultTarget.arm`, `fault_arm.v`), and the panel
   offers only the kinds `sim.fault_offer` says take effect (drop alone on a frame a node announces
-  NM on, `sim.announced_frame`, the predicate `arm` refuses by).
+  NM on, `sim.announced_frame`, the predicate `arm` refuses by). In the panel a drop is the message's
+  tick (`draw_sim_messages`) and the rest its `fault...` menu, a row per `sim.message_rows`
+  (`sending.v`): what sends each message (`Sending`: on its own, on a change, on a Request, the
+  diagnostic server's, never), grey with the reason where the simulation does not send it on its
+  own; `unsent_note` counts by the same rule (`sent_unasked`).
 - **A signal held at a value** (`blobly/sim/setsignal.v`, #612): one signal of a simulated node's
   message kept at a physical value until changed or cleared — `sim.set` / `sim.clear` in Lua,
   `net.set_signal` / `clear_signal` in Python, `bb_sim_set` / `bb_sim_clear` in C. A second

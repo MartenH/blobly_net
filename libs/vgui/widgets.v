@@ -50,6 +50,10 @@ fn vgui_small_button(label &char) int {
 	return if C.igButton(label, C.ImVec2_c{ x: 0, y: 0 }) { 1 } else { 0 }
 }
 
+fn vgui_line_button(label &char) int {
+	return if C.igSmallButton(label) { 1 } else { 0 }
+}
+
 fn vgui_spacing() {
 	C.igSpacing()
 }
@@ -135,6 +139,10 @@ fn vgui_tab_item_end() {
 // when it returned 1, vgui_end_popup. Centred on the main viewport, sized to its content.
 fn vgui_open_popup(id &char) {
 	C.igOpenPopup_Str(id, unsafe { imgui.PopupFlags(0) })
+}
+
+fn vgui_begin_popup(id &char) int {
+	return if C.igBeginPopup(id, unsafe { imgui.WindowFlags(0) }) { 1 } else { 0 }
 }
 
 fn vgui_begin_popup_modal(title &char) int {

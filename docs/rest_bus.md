@@ -50,7 +50,7 @@ What goes out, with nothing more to configure:
 - network management, where the database states the cluster.
 
 What does not: a message the database gives no cycle. The Simulation panel says per node how many
-those are, and [case 4](#4-traffic-like-the-real-cars) is how to get them.
+those are and shows each in grey, and [case 4](#4-traffic-like-the-real-cars) is how to get them.
 
 **To be sure nothing answers.** **New rest bus...** sets up UDS answers for each node it sees the
 ECU under test ask ([case 2](#2-uds-answers)), and there is no switch for it: delete those nodes'
@@ -204,7 +204,8 @@ with blobly.Project("projects/restbus-db.blobnet") as net:
     can1.expect_signal("BrakeStatus", "BrakePedal", 80, 1000)
 ```
 
-Unticking a node in the Simulation panel silences all of it.
+In the Simulation panel, untick a message to drop it; the other faults are behind its `fault...`
+button. Unticking a node silences all of it.
 
 More: [fault injection](simulation.md#fault-injection) ·
 [signals that move](rest_bus_details.md#making-it-behave) ·
