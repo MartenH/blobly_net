@@ -522,6 +522,14 @@ pub fn create(plan Plan, dir string) !Created {
 			if nodes.len > 0 {
 				made << '${p.channels[i].name}: diagnostics left out: the requests the ECU under test sends ${nodes.map(it.name).join(', ')} get no answer'
 			}
+			// one the database does not mark as an answer is a message like any other to a run
+			for n in nodes {
+				u := n.uds or { continue }
+				m := db.messages[db.message_index(u32(u.tx), u.tx > 0x7FF) or { continue }]
+				if m.cyclic_period() > 0 {
+					made << '${p.channels[i].name}: ${n.name} sends ${m.name}, which it answers on, every ${m.cyclic_period()} ms: its database gives it that cycle and does not mark it as a diagnostic answer; untick it in the Simulation panel'
+				}
+			}
 			continue
 		}
 		p.channels[i].nodes << nodes
