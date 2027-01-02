@@ -369,13 +369,14 @@ jobs:
           lic="dist-ci/$top/licenses"
           cp thirdparty/lua/LICENSE          "$lic/lua-LICENSE.txt"
           cp libs/markdown/LICENSE           "$lic/vlang-markdown-LICENSE.txt"
+          cp flatxml/xsd/UNICODE-LICENSE.txt "$lic/unicode-LICENSE.txt"
           sh scripts/vimgui_licenses.sh "$lic"
           # V's standard library is MIT and compiled in, and its text is NOT in this repo — it
           # comes from the toolchain this job installed, which is the only place a build can
           # honestly get it (codex round 4).
           vroot="$(dirname "$(readlink -f "$(command -v v)")")"
           cp "$vroot/LICENSE" "$lic/v-stdlib-LICENSE.txt"
-          for f in lua vlang-markdown v-imgui dear-imgui cimgui implot cimplot v-stdlib; do
+          for f in lua vlang-markdown unicode v-imgui dear-imgui cimgui implot cimplot v-stdlib; do
             test -s "$lic/$f-LICENSE.txt" || { echo "licence text missing: $f"; exit 1; }
           done
           tar -C dist-ci -czf blobly_net-linux-x64.tar.gz "$top"

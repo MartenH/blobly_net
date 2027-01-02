@@ -33,6 +33,8 @@ cp thirdparty/lua/LICENSE                    "$dest/licenses/lua-LICENSE.txt"
 cp libs/markdown/LICENSE                     "$dest/licenses/vlang-markdown-LICENSE.txt"
 cp arxmodel/LICENSE                          "$dest/licenses/arxmodel-LICENSE.txt"
 cp flatxml/LICENSE                           "$dest/licenses/flatxml-LICENSE.txt"
+# the character tables flatxml generates from the Unicode Character Database
+cp flatxml/xsd/UNICODE-LICENSE.txt           "$dest/licenses/unicode-LICENSE.txt"
 # Two components keep their notice in a SOURCE HEADER rather than a LICENSE file, so it is
 # extracted: everything up to the first close-comment, with the comment marks stripped.
 header_notice() { awk '/^ \*\//{exit} {sub(/^\/\*/,""); sub(/^ \* ?/,""); print}' "$1" > "$2"; }
@@ -80,7 +82,7 @@ MINGW* | MSYS* | CYGWIN*)
   done
   ;;
 esac
-for f in lua vlang-markdown md4c boehm-gc v-imgui dear-imgui cimgui implot cimplot v-stdlib; do
+for f in lua vlang-markdown unicode md4c boehm-gc v-imgui dear-imgui cimgui implot cimplot v-stdlib; do
   [ -s "$dest/licenses/$f-LICENSE.txt" ] || { echo "licence text missing: $f" >&2; exit 1; }
 done
 # NON-EMPTY IS NOT THE SAME AS RIGHT. The V lookup above failed open once and produced a
