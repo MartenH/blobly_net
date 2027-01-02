@@ -65,6 +65,9 @@ pub mut:
 	// the folder beside the project the profiles go in; '' is `restbus` (create_file: the
 	// project file's name without its extension)
 	profiles_dir string
+	// whether each node the ECU under test sends diagnostic requests to gets the server that
+	// answers them (diag.v); false leaves every one out, and a note names them
+	diagnostics bool = true
 	// asked as the recording is read, and once more before a file is written, where given: true
 	// gives the create up (Stopped) with nothing written
 	stop fn () bool = unsafe { nil }
@@ -97,7 +100,8 @@ pub:
 // `name=<project name>`, `under_test=<ECU>` (repeatable), per bus
 // `bus=<name>|<interface>|<database>[|<database>...]`, name and interface each empty for its
 // default, and for a rest bus that learns from a recording `recording=<file>` and, where a
-// bus's recorded bus is to be named, `recorded=<bus name>|<recorded bus>` after that bus's line.
+// bus's recorded bus is to be named, `recorded=<bus name>|<recorded bus>` after that bus's line;
+// `diagnostics=no` leaves out the servers that answer the ECU under test (`yes`, the default).
 pub fn parse_plan(text string) !Plan {
 	mut plan := Plan{}
 	for raw in text.split_into_lines() {
@@ -127,6 +131,13 @@ pub fn parse_plan(text string) !Plan {
 			'recording' {
 				plan.recording = value.trim_space()
 			}
+			'diagnostics' {
+				plan.diagnostics = match value.trim_space() {
+					'yes' { true }
+					'no' { false }
+					else { return error('diagnostics=yes or diagnostics=no, got: ${value}') }
+				}
+			}
 			'recorded' {
 				bus, recorded := value.split_once('|') or {
 					return error('recorded=<bus name>|<recorded bus>, got: ${value}')
@@ -137,7 +148,7 @@ pub fn parse_plan(text string) !Plan {
 				plan.buses[i].recorded = recorded.trim_space()
 			}
 			else {
-				return error('unknown key `${key.trim_space()}` (name, under_test, bus, recording, recorded)')
+				return error('unknown key `${key.trim_space()}` (name, under_test, bus, recording, recorded, diagnostics)')
 			}
 		}
 	}
@@ -507,6 +518,12 @@ pub fn create(plan Plan, dir string) !Created {
 	// the nodes that answer the ECU under test's diagnostic requests, each with its server
 	for i, db in row_dbs {
 		nodes, said_of := diagnostics(db, under_test, p.channels[i], diag[i])
+		if !plan.diagnostics {
+			if nodes.len > 0 {
+				made << '${p.channels[i].name}: diagnostics left out: the requests the ECU under test sends ${nodes.map(it.name).join(', ')} get no answer'
+			}
+			continue
+		}
 		p.channels[i].nodes << nodes
 		made << said_of.map('${p.channels[i].name}: ${it}')
 	}

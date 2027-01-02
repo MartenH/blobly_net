@@ -70,7 +70,10 @@ fn draw_sim(mut app App) {
 			// ASCII only: fonts are loaded without expanded glyph ranges, and the fallback
 			// ProggyClean is ASCII-only, so a shield or an arrow renders as a missing-glyph box.
 			prot := if node.protect.len > 0 { '  [P${node.protect.len}]' } else { '' }
-			diag := if node.uds != none { '  [UDS]' } else { '' }
+			// a DoIP row's node is its diagnostics alone: the ECU's own tick switches them
+			has_uds := node.uds != none && sc.pch.kind() == .can
+			diag := if node.uds != none && !has_uds { '  [UDS]' } else { '' }
+			uds_on := app.uds_enabled[key] or { true }
 			// Protection is orthogonal to BEHAVIOUR, in the label exactly as in from_project: a
 			// protect-only node still transmits its DBC-derived frames, so calling it
 			// "0 sig / 0 resp" recreates the "this ECU sends nothing" reading the line above
@@ -80,7 +83,20 @@ fn draw_sim(mut app App) {
 			} else {
 				'${node.name}  (${node.signals.len} sig / ${node.responses.len} resp)${prot}${diag}###${key}'
 			}
-			if vgui.tree_node(hdr) {
+			expanded := vgui.tree_node(hdr)
+			if has_uds {
+				vgui.same_line()
+				vgui.begin_disabled(!nen)
+				nuds := vgui.checkbox('UDS##simuds_${key}', uds_on)
+				vgui.end_disabled()
+				vgui.set_item_tooltip('Answers diagnostic requests. Untick to leave them unanswered; its other messages go on.')
+				if nuds != uds_on {
+					app.mu.lock()
+					app.uds_enabled[key] = nuds
+					app.mu.unlock()
+				}
+			}
+			if expanded {
 				for g in node.signals {
 					vgui.text('    ${g.signal}: ${g.typ}')
 				}
@@ -102,7 +118,8 @@ fn draw_sim(mut app App) {
 				for w in sim.validate_cfg(sc.db, node) {
 					vgui.text_dim_wrapped('! ${w}')
 				}
-				draw_sim_messages(sc.iface, node.name, sim.message_rows(sc.db, node, anns))
+				draw_sim_messages(sc.iface, node.name, sim.message_rows(sc.db, node, anns),
+					uds_on)
 				for pr in node.protect {
 					mut what := []string{}
 					if pr.counter != '' {
@@ -130,14 +147,14 @@ fn draw_sim(mut app App) {
 // name, a menu of the faults that take effect on it and, where the simulation does not send it on
 // its own, the reason (its name is grey then); a fault that is on is named in the reason's place.
 // Unticked is the drop fault, so the panel and a script (sim.fault) move one state; a message has
-// one fault at a time.
-fn draw_sim_messages(iface string, node string, rows []sim.MessageRow) {
+// one fault at a time. `uds_on` is the node's UDS tick, which is what its diagnostic answer goes by.
+fn draw_sim_messages(iface string, node string, rows []sim.MessageRow, uds_on bool) {
 	for r in rows {
 		cur := sim.injected_fault(iface, node, r.name)
 		id := '${iface}_${node}_${r.name}'
 		// a message nothing sends has nothing to switch, unless a script has put a fault on it
 		fixed := r.sending.served || (r.sending.never() && !cur.active())
-		sent := cur.kind != .drop && !r.sending.never()
+		sent := cur.kind != .drop && !r.sending.never() && (uds_on || !r.sending.served)
 		vgui.begin_disabled(fixed)
 		nsent := vgui.checkbox('##simmsg_${id}', sent)
 		vgui.end_disabled()

@@ -226,6 +226,15 @@ fn test_a_created_project_holds_the_servers() {
 	assert made.project.channels[0].nodes.map(it.name) == ['Door', 'Seat']
 	assert made.notes.filter(it.contains('answers the diagnostic requests')).len == 2
 	learned := create(Plan{ ...plan, recording: os.join_path(dir, 'drive.log') }, dir)!
+	// left out: no node, with a recording or without, and the nodes that go unanswered said
+	for rec in ['', os.join_path(dir, 'drive.log')] {
+		quiet := create(Plan{ ...plan, diagnostics: false, recording: rec }, dir)!
+		assert quiet.project.channels[0].nodes == []
+		assert !quiet.project.channels[0].builtin_uds
+		assert quiet.notes.filter(it.contains('diagnos')) == [
+			'diag_demo: diagnostics left out: the requests the ECU under test sends Door, Seat get no answer',
+		]
+	}
 	back := project.parse(learned.project.to_yaml())!
 	assert back.notes == [] && back.under_test == ['Gateway']
 	u := back.channels[0].nodes[0].uds or { panic('no uds') }

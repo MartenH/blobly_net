@@ -117,3 +117,18 @@ fn test_a_twin_deleted_in_the_file_tab_leaves_the_other_its_default() {
 		'CAN1@vcan0', 'Y@v'))
 	assert edited[sim_key(0, 'CAN1', 'vcan0', 'ECU')] or { true } == false
 }
+
+fn test_a_server_answers_while_its_ecu_and_its_own_tick_are_on() {
+	k := sim_key(0, 'CAN1', 'vcan0', 'ECU')
+	on, off := {
+		k: true
+	}, {
+		k: false
+	}
+	assert answers(map[string]bool{}, map[string]bool{}, k) // never ticked: on
+	assert answers(on, on, k)
+	assert !answers(on, off, k)
+	assert !answers(off, on, k)
+	assert !answers(map[string]bool{}, off, k)
+	assert answers(off, off, sim_key(1, 'CAN1', 'vcan0', 'ECU')) // another row's ECU
+}

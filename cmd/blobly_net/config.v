@@ -637,6 +637,7 @@ fn (mut app App) remove_bus(i int) {
 	// and the rows behind it keep their own (rowrule.restack_sim) — keyed now against the rows
 	// after the deletion, so the rebuild's rekey_sim finds the same rows and keeps them all.
 	app.sim_enabled = rowrule.restack_sim(app.sim_enabled, i)
+	app.uds_enabled = rowrule.restack_sim(app.uds_enabled, i)
 	app.sim_rows = sim_rows_of(app.proj.channels)
 	// THE REMOVED ROW'S OWN GENERATORS GO WITH IT, and the indices behind it restack —
 	// `genhome.restack`, tested. Deleting a bus has always taken its generators (they simply

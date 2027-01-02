@@ -45,6 +45,13 @@ pub fn restack_sim(ticks map[string]bool, removed int) map[string]bool {
 	return out
 }
 
+// answers is whether the diagnostic server of the node `key` names (sim_key) is on: its own tick
+// and its ECU's, each on until unticked — an ECU switched off answers nothing, whatever its
+// server's tick says, and comes back with the server as it was left.
+pub fn answers(ecus map[string]bool, servers map[string]bool, key string) bool {
+	return (ecus[key] or { true }) && (servers[key] or { true })
+}
+
 // Rows is a set of project rows as the tick keys see them: each row's name and interface.
 pub struct Rows {
 pub:

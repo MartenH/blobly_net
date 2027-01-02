@@ -24,6 +24,7 @@ mut:
 	adapters []string
 	picked   string // why the last picked file added no bus; '' when it added one
 	rec      string // a recording the buses learn from; '' for none
+	no_diag  bool   // 'Include diagnostics' unticked: no node answers the ECU under test's requests
 	replace  bool   // with a recording: files that exist where Create writes are replaced
 	// the Create with a recording being read; nil for none. A job the dialog lets go of is
 	// nobody's: its result is dropped and nothing is written
@@ -157,9 +158,10 @@ fn (ui RestbusNewUi) plan() restbus.Plan {
 		}
 	}
 	return restbus.Plan{
-		name:       vgui.buf_str(ui.name_buf).trim_space()
-		under_test: ui.ecus().filter(ui.sut[it])
-		buses:      buses
+		name:        vgui.buf_str(ui.name_buf).trim_space()
+		under_test:  ui.ecus().filter(ui.sut[it])
+		buses:       buses
+		diagnostics: !ui.no_diag
 	}
 }
 
@@ -176,10 +178,9 @@ fn (ui RestbusNewUi) learning_plan() restbus.Plan {
 		}
 	}
 	return restbus.Plan{
-		name:       base.name
-		under_test: base.under_test
-		buses:      buses
-		recording:  ui.rec
+		...base
+		buses:     buses
+		recording: ui.rec
 	}
 }
 
@@ -212,7 +213,7 @@ fn (ui RestbusNewUi) created() !restbus.Created {
 // restbus_preview asks about the plan again when it changed since the last ask.
 fn (mut app App) restbus_preview() {
 	plan := app.restbus_new.plan()
-	sig := plan.name + '\n' + plan.under_test.join('\t') + '\n' +
+	sig := plan.name + '\n' + plan.under_test.join('\t') + '\n${plan.diagnostics}\n' +
 		plan.buses.map('${it.name}\t${it.iface}\t${it.databases[0]}').join('\n') + '\n' +
 		app.restbus_new.rows.map('${it.adapter}').join('\t')
 	if sig == app.restbus_new.seen {
@@ -499,6 +500,8 @@ fn draw_restbus_new(mut app App) {
 		}
 		vgui.table_end()
 	}
+	app.restbus_new.no_diag = !vgui.checkbox('Include diagnostics', !ui.no_diag)
+	vgui.set_item_tooltip('Each node the ECU under test sends UDS requests to answers them. Unticked: traffic only, no node gets a diagnostic server. Ticked, each can still be switched off in the Simulation panel, while running too.')
 	vgui.separator_text('What Create makes')
 	if ui.err != '' {
 		vgui.text_colored_wrapped(230, 110, 90, ui.err)

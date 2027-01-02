@@ -2036,6 +2036,9 @@ int bb_lin_close(int h);
  *   recorded=<bus name>|<recorded bus>              optional, after that bus's line: the recorded
  *                                                   bus it learns from; else the one whose ids its
  *                                                   databases define
+ *   diagnostics=<yes|no>                            optional: whether each node the ECU under test
+ *                                                   sends UDS requests to gets a server that
+ *                                                   answers them (yes, the default)
  * A database is a .dbc or an .arxml[#Cluster], as the caller reaches it; the file holds references
  * to them from its own directory. With a recording, what a bus learned is a file of its own in a
  * folder beside the project named after it (bench.blobnet: bench/<bus>.yaml), which the bus's

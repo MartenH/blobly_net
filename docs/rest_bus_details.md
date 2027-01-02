@@ -246,7 +246,9 @@ cabin: its databases state no baudrate; set to 500000
   bus): the ECU under test is real, and nothing should answer diagnostics beside it.
 - **The nodes the ECU under test asks answer it.** Where it sends diagnostic requests itself, as
   a gateway or a body computer does, each node it asks gets a diagnostic server of its own
-  ([below](#requests-the-ecu-under-test-sends)).
+  ([below](#requests-the-ecu-under-test-sends)). To leave those servers out, untick **Include
+  diagnostics** in the dialog, or give `diagnostics=False` (`--no-diagnostics`); a note names the
+  nodes that then do not answer.
 
 From a source checkout, the same from the command line
 ([source checkout only](building.md#command-line-tools-source-checkout-only)):

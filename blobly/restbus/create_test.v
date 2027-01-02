@@ -155,6 +155,11 @@ fn test_a_plan_is_read_a_line_at_a_time() {
 	assert plan.buses[0].name == 'cabin' && plan.buses[0].iface == 'can0'
 	assert plan.buses[0].databases == ['a.dbc', 'b.dbc']
 	assert plan.buses[1].name == '' && plan.buses[1].iface == '' && plan.buses[1].databases == ['c.dbc']
+	assert plan.diagnostics && parse_plan('diagnostics = yes')!.diagnostics
+	assert !parse_plan('diagnostics=no')!.diagnostics
+	if _ := parse_plan('diagnostics=maybe') {
+		assert false, 'neither yes nor no'
+	}
 	if _ := parse_plan('bus=cabin|can0') {
 		assert false, 'a bus with no database'
 	}

@@ -87,6 +87,7 @@ struct Opts {
 	name          string   // --name: the created project's name
 	force         bool     // --force: overwrite the file --create names
 	recorded      []string // --create: raw --recorded values, <bus>=<recorded bus>
+	no_diag       bool     // --create --no-diagnostics: no node answers the ECU under test's requests
 }
 
 fn main() {
@@ -98,7 +99,7 @@ fn main() {
 		eprintln('usage: restbus --source <file.mf4|.log> --bus <name|iface> --dbc <file.dbc> --exclude <NODE> [--withhold <id|lo-hi>,...] --iface <iface>')
 		eprintln('       restbus --source <file.mf4|.log> --list')
 		eprintln('       restbus --coverage --source <file.mf4> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--detail]')
-		eprintln('       restbus --create <out.blobnet> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--map <name>,<iface>,<dbc>] [--name <project>] [--force]')
+		eprintln('       restbus --create <out.blobnet> --exclude <NODE> --dbc <file.dbc> [--dbc ...] [--map <name>,<iface>,<dbc>] [--name <project>] [--no-diagnostics] [--force]')
 		exit(2)
 	}
 	if o.create != '' {
@@ -663,10 +664,11 @@ fn run_create(o Opts) {
 		buses[at].recorded = bus.trim_space()
 	}
 	plan := restbus.Plan{
-		name:       o.name
-		under_test: o.exclude
-		buses:      buses
-		recording:  o.source
+		name:        o.name
+		under_test:  o.exclude
+		buses:       buses
+		recording:   o.source
+		diagnostics: !o.no_diag
 	}
 	c := restbus.create_file(o.create, plan, o.force) or {
 		eprintln('restbus: ${err}')
@@ -699,6 +701,7 @@ fn parse_args() !Opts {
 	mut name := ''
 	mut force := false
 	mut recorded := []string{}
+	mut no_diag := false
 	mut i := 1
 	for i < os.args.len {
 		a := os.args[i]
@@ -723,6 +726,9 @@ fn parse_args() !Opts {
 			}
 			'--force' {
 				force = true
+			}
+			'--no-diagnostics' {
+				no_diag = true
 			}
 			else {
 				if i + 1 >= os.args.len {
@@ -778,7 +784,7 @@ fn parse_args() !Opts {
 		}
 		if list || dry || loop || !replay_unattr || bus != '' || iface != '' || speed != 1.0
 			|| coverage || detail || withhold.len > 0 {
-			return error('--create takes --exclude, --dbc, --map, --name, --force, --source and --recorded only')
+			return error('--create takes --exclude, --dbc, --map, --name, --force, --source, --recorded and --no-diagnostics only')
 		}
 		return Opts{
 			create:   create
@@ -788,13 +794,14 @@ fn parse_args() !Opts {
 			buses:    buses
 			source:   source
 			recorded: recorded
+			no_diag:  no_diag
 		}
 	}
 	if withhold.len > 0 && (coverage || list) {
 		return error('--withhold goes with a replay (--bus or --map, or --dry-run)')
 	}
-	if name != '' || force || recorded.len > 0 {
-		return error('--name, --force and --recorded go with --create')
+	if name != '' || force || recorded.len > 0 || no_diag {
+		return error('--name, --force, --recorded and --no-diagnostics go with --create')
 	}
 	if source == '' {
 		return error('--source is required')

@@ -42,7 +42,7 @@ def create(path: _Path, under_test: str | Iterable[str],
            buses: Mapping[str, _Path | Iterable[_Path]] | Iterable[_Path] | _Path, *,
            interfaces: Mapping[str, str] | None = None, name: str | None = None,
            recording: _Path | None = None, recorded: Mapping[str, str] | None = None,
-           overwrite: bool = False) -> list[str]:
+           diagnostics: bool = True, overwrite: bool = False) -> list[str]:
     """Writes the project of a rest bus to `path` and returns what there is to say about it, one
     line each (what each bus simulates, a rate no database states).
 
@@ -61,6 +61,9 @@ def create(path: _Path, under_test: str | Iterable[str],
     value where that is not its start value. A message that came on no cycle is sent when the
     recording sent it: its frames are the bus's track, a candump log beside that file
     (bench/cabin.log). The returned lines say what each bus learned.
+
+    Each node the ECU under test sends UDS requests to gets a diagnostic server that answers
+    them; `diagnostics=False` leaves those servers out, for a rest bus that is traffic alone.
 
     Reading a recording takes as long as the recording is large; Ctrl-C ends it, with nothing
     written (a recording read into memory whole, a candump log or a small MF4, once it is read;
@@ -93,6 +96,8 @@ def create(path: _Path, under_test: str | Iterable[str],
         lines.append("recording=" + _field("recording", os.fspath(recording)))
     for n, bus in (recorded or {}).items():
         lines.append(f"recorded={_field('bus', n)}|{_field('recorded bus', bus)}")
+    if not diagnostics:
+        lines.append("diagnostics=no")
     out = os.fspath(path)
     if "\0" in out:  # a C string would end there and name another file
         raise ValueError(f"a path has no NUL: {out!r}")
