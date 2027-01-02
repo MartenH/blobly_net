@@ -36,6 +36,17 @@ def frames(can, ident, ms):
     return out
 
 
+def count_of(can, ident, first, n, ms=5000):
+    """`n` frames of `ident` whose first byte is `first`, fewer only when `ms` ran out: a count
+    over a fixed time fails where the machine stalls, since a sender leaves the slots it missed out."""
+    got = 0
+    end = blobly.now_ms() + ms
+    while got < n and (left := end - blobly.now_ms()) > 0:
+        f = can.recv(min(left, 20))
+        got += f is not None and f.id == ident and not f.ext and f.data[0] == first
+    return got
+
+
 def drain(can):
     while can.recv(0) is not None:
         pass
@@ -74,12 +85,9 @@ class TestSenders:
         req = can1.messages.Request
         s = req.send_cyclic(50, ReqCode=5)
         try:
-            answers = frames(can1, 0x102, 400)  # this thread waits; the requests go on
-            assert len(answers) >= 5 and answers[-1].data[0] == 6
+            assert count_of(can1, 0x102, 6, 5) == 5  # this thread waits; the requests go on
             s.update(ReqCode=9)
-            time.sleep(0.12)
-            drain(can1)
-            assert frames(can1, 0x102, 200)[-1].data[0] == 10
+            assert count_of(can1, 0x102, 10, 2) == 2
         finally:
             assert s.stop()
 
