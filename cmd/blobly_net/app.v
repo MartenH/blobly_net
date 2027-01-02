@@ -681,7 +681,8 @@ mut:
 	// sites in panel_config.v (open_browser, browser_confirm, the title, match_ext)
 	sims        []SimCfg        // per-channel in-process simulation workloads
 	sim_enabled map[string]bool // sim_key(channel, node) -> enabled (Simulation panel)
-	sim_rows    rowrule.Rows    // the rows sim_enabled is keyed against (rowrule.rekey_sim)
+	uds_enabled map[string]bool // sim_key(channel, node) -> its diagnostic server answers (rowrule.answers)
+	sim_rows    rowrule.Rows    // the rows both are keyed against (rowrule.rekey_sim)
 	sim_gen     u64             // bumped when sim_enabled changes -> sim_loop rebuilds
 	// worker-thread outputs (guarded by mu)
 	// The Diagnostics panel's response table: one entry per request, and the connection events
@@ -1521,6 +1522,7 @@ fn (mut app App) rebuild_from_proj() {
 	// one row has its name and interface (rowrule.rekey_sim)
 	now_rows := sim_rows_of(proj.channels)
 	app.sim_enabled = rowrule.rekey_sim(app.sim_enabled, app.sim_rows, now_rows)
+	app.uds_enabled = rowrule.rekey_sim(app.uds_enabled, app.sim_rows, now_rows)
 	app.sim_rows = now_rows
 	app.mu.unlock()
 	row_names := proj.channels.map(it.name)

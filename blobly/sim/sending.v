@@ -12,6 +12,7 @@ pub:
 	served     bool // its diagnostic server sends it, when a tester asks (served_message)
 	on_its_own bool // the simulation sends it unasked, or as the answer a rule or CAN TP gives
 	on_change  bool // a changed value of a signal of it sends it (candb.Message.on_change)
+	answer     bool // the database marks it a diagnostic answer (DiagResponse)
 	on_request bool // a J1939 Request for its group does (SimMessage.on_request)
 }
 
@@ -51,7 +52,11 @@ pub fn (s Sending) why() string {
 	if !s.waits() {
 		return ''
 	}
-	mut out := 'The database gives it no cycle to send it on.'
+	mut out := if s.answer {
+		'The database marks it as a diagnostic answer, and the node has no diagnostic server to send it.'
+	} else {
+		'The database gives it no cycle to send it on.'
+	}
 	if s.on_change {
 		out += ' It is sent when a generator or a value set by a script changes one of its signals.'
 	}
@@ -89,6 +94,7 @@ pub fn message_rows(db candb.Database, node project.NodeCfg, anns []nm.Announce)
 			if sm.msg.id == m.id && sm.msg.ext == m.ext {
 				s = Sending{
 					on_its_own: ecu.sent_unasked(sm) || announced_frame(anns, node.name, m)
+					answer:     m.diag.kind == .response
 					on_change:  sm.msg.on_change()
 					on_request: sm.on_request()
 				}

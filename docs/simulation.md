@@ -654,6 +654,11 @@ closed, so it neither answers a multi-frame request's flow control nor queues re
 answer late when it comes back. A test that simulates an ECU going offline finds nothing at its
 address, which is the point.
 
+**To silence the diagnostics alone**, untick **UDS** on the ECU's line in the Simulation panel
+(shown for a node with a `uds:` block on a CAN row). Its channel is closed the same way and its
+frames go on. It works while running, and ticking the ECU off and on again leaves it as it was. A
+DoIP node is nothing but its diagnostics, so there the ECU's own tick is the switch.
+
 The **Diagnostics panel** picks which target to address when more than one is configured. It
 holds one connection to that target across presses: the strip at its top says whether it is
 held, the session the last 0x10 answer established with its P2/P2*, and how many tester-presents

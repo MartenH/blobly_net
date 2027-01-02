@@ -53,8 +53,8 @@ What does not: a message the database gives no cycle. The Simulation panel says 
 those are and shows each in grey, and [case 4](#4-traffic-like-the-real-cars) is how to get them.
 
 **To be sure nothing answers.** **New rest bus...** sets up UDS answers for each node it sees the
-ECU under test ask ([case 2](#2-uds-answers)), and there is no switch for it: delete those nodes'
-`uds:` blocks in **Configuration ▸ File**. Two replies always remain, because a bus that carries
+ECU under test ask ([case 2](#2-uds-answers)). Untick **Include diagnostics** there to leave them
+all out, or untick a node's **UDS** in the Simulation panel later. Two replies always remain, because a bus that carries
 such messages does not work without them: Flow Control for a message
 [longer than a frame](rest_bus_details.md#messages-longer-than-a-frame-can-tp), and the answer to a
 [J1939 Request](j1939.md#a-request-for-a-parameter-group).
@@ -91,6 +91,10 @@ never the content. Type it in, on the bus:
 
 Anything not listed is refused, as a real ECU refuses it. An ECU under test that unlocks its
 neighbours with a security key of its own is refused too.
+
+**To switch one off**, untick **UDS** on the node's line in the Simulation panel. Its requests then
+go unanswered, its other messages go on, and it works while running. Like the other ticks there it
+is not saved with the project.
 
 The other direction needs no simulation: to read the ECU under test yourself, use the
 **Diagnostics** panel or a script.

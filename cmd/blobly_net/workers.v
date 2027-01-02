@@ -2,6 +2,7 @@ module main
 
 import os
 import time
+import rowrule
 import blobly.project
 import blobly.candb
 import blobly.transport
@@ -379,7 +380,7 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 	for a.running {
 		s.idle() // S3 runs while the node is switched off or its bus will not open, too
 		a.mu.lock()
-		on := a.sim_enabled[key] or { true }
+		on := rowrule.answers(a.sim_enabled, a.uds_enabled, key) // the ECU's tick and its UDS tick
 		a.mu.unlock()
 		if !on {
 			if !reported {

@@ -212,3 +212,19 @@ def test_the_nodes_answer_the_diagnostic_requests_of_the_ecu_under_test(tmp_path
             with pytest.raises(blobly.NegativeResponse) as refused:
                 seat.read_did(0x0999)
             assert refused.value.nrc == 0x31
+
+
+def test_diagnostics_are_left_out_when_asked(tmp_path):
+    db = tmp_path / "cabin.dbc"
+    shutil.copy(os.path.join(REPO, "dbc", "diag_demo.dbc"), db)
+    path = tmp_path / "bench.blobnet"
+    notes = blobly.restbus.create(path, "Gateway", {"cabin": db}, diagnostics=False)
+    assert [n for n in notes if "diagnos" in n] == [
+        "cabin: diagnostics left out: the requests the ECU under test sends Door, Seat get no answer"]
+    assert " uds:" not in path.read_text()
+    with blobly.Project(path) as net:
+        net.wait_ready(5000)
+        cabin = net.channels.cabin
+        cabin.expect(cabin.messages.Door_State, 1000)
+        with cabin.uds(0x730, 0x738, timeout_ms=200) as door, pytest.raises(blobly.Timeout):
+            door.read_did(0xF190)

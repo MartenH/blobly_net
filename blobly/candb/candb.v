@@ -204,9 +204,11 @@ pub fn (m Message) initial(switch_raw ?u64) []u8 {
 }
 
 // cyclic_period is the period a node sends the message on: its cycle (GenMsgCycleTime), unless
-// its send type says it is not sent cyclically (event-only, or not sent at all); 0 for none.
+// its send type says it is not sent cyclically (event-only, or not sent at all) or the database
+// marks it a diagnostic answer (DiagResponse), which goes out when asked for and takes its cycle
+// from the file's default; 0 for none.
 pub fn (m Message) cyclic_period() int {
-	if m.cycle_ms <= 0 || m.send_type in [.event, .not_sent] {
+	if m.cycle_ms <= 0 || m.send_type in [.event, .not_sent] || m.diag.kind == .response {
 		return 0
 	}
 	return m.cycle_ms

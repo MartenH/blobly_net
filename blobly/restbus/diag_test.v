@@ -226,10 +226,52 @@ fn test_a_created_project_holds_the_servers() {
 	assert made.project.channels[0].nodes.map(it.name) == ['Door', 'Seat']
 	assert made.notes.filter(it.contains('answers the diagnostic requests')).len == 2
 	learned := create(Plan{ ...plan, recording: os.join_path(dir, 'drive.log') }, dir)!
+	// left out: no node, with a recording or without, and the nodes that go unanswered said
+	for rec in ['', os.join_path(dir, 'drive.log')] {
+		quiet := create(Plan{ ...plan, diagnostics: false, recording: rec }, dir)!
+		assert quiet.project.channels[0].nodes == []
+		assert !quiet.project.channels[0].builtin_uds
+		assert quiet.notes.filter(it.contains('diagnos')) == [
+			'diag_demo: diagnostics left out: the requests the ECU under test sends Door, Seat get no answer',
+		]
+	}
 	back := project.parse(learned.project.to_yaml())!
 	assert back.notes == [] && back.under_test == ['Gateway']
 	u := back.channels[0].nodes[0].uds or { panic('no uds') }
 	assert u.rx == 0x730 && u.tx == 0x738 && u.dids.map(it.text) == [vin]
+}
+
+// A file-wide cycle reaches the answers too. One the database marks as an answer is not sent on
+// it; one it does not mark is, and that is said.
+fn test_an_answer_with_no_server_is_not_sent_on_the_default_cycle() {
+	dir := os.join_path(os.vtmp_dir(), 'restbus_cyc_${os.getpid()}')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	cycle := '\nBA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;\nBA_DEF_DEF_ "GenMsgCycleTime" 100;\n'
+	db_file := os.join_path(dir, 'cabin.dbc')
+	os.write_file(db_file, os.read_file(os.join_path(@VMODROOT, 'dbc', 'diag_demo.dbc'))! + cycle)!
+	mut plan := Plan{
+		under_test:  ['Gateway']
+		diagnostics: false
+		buses:       [BusPlan{
+			databases: [db_file]
+		}]
+	}
+	made := create(plan, dir)!
+	assert !made.notes.any(it.contains('which it answers on')), '${made.notes}'
+	mut door := sim.from_project(candb.load_dbc_file(db_file)!, project.NodeCfg{ name: 'Door' })
+	assert door.messages.filter(it.sends()).map(it.msg.name) == ['Door_State']
+	// nothing marked: found in the recording alone
+	os.write_file(db_file, four + cycle)!
+	mut b := Bench{}
+	b.asks(0x730, 0x738, [u8(0x22), 0xF1, 0x90], vin_answer())
+	plan.recording = os.join_path(dir, 'drive.log')
+	os.write_file(plan.recording, b.es.map(canlog.format_line(it)).join('\n') + '\n')!
+	said := create(plan, dir)!.notes.filter(it.contains('which it answers on'))
+	assert said.len == 1 && said[0].starts_with('cabin: Door sends R, which it answers on, every 100 ms'), '${said}'
 }
 
 fn uds_of(nodes []project.NodeCfg, name string) project.UdsCfg {
