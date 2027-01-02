@@ -77,6 +77,9 @@ pub:
 	// the row's wire's NM configuration (nm.configure, the Network Management panel's rule, which
 	// only the host can ask: the system model and every row on the wire); none where it has none
 	nm ?nm.Config
+	// what the project switches off of the row's simulation (`switched_off:`), so a fault on it is
+	// refused; empty from the GUI, whose ticks move under a running script
+	off project.SwitchedOff
 }
 
 // Carrier is the transport UDS rides on this channel (udsconn.Carrier). Derived from the project
@@ -603,6 +606,7 @@ fn (c ChanInfo) fault_target() sim.FaultTarget {
 		db:       c.db
 		nodes:    c.nodes
 		nm:       c.nm
+		off:      c.off
 		row:      c.row
 	}
 }

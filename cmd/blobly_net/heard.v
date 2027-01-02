@@ -141,7 +141,7 @@ fn (app &App) simulated_nodes() map[string]bool {
 			continue
 		}
 		for n in sc.nodes {
-			if app.sim_enabled[sim_key(sc.proj_idx, sc.pch, n.name)] or { true } {
+			if !app.proj.channels[sc.proj_idx].switched_off.node(n.name) {
 				out[n.name] = true
 			}
 		}

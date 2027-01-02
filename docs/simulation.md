@@ -53,8 +53,29 @@ live as well. A message the simulation does not send on its own is grey, with th
 `never sent` (the database gives it no cycle and nothing else sends it), `only on change`
 (of a signal), `only on request` (a J1939 Request), or `diagnostic answer` (the node's diagnostic server
 sends it when a tester asks). The `fault...` button on a row opens the other
-[faults](#fault-injection) that take effect on that message. Neither ticks nor faults are written to
-the project file.
+[faults](#fault-injection) that take effect on that message.
+
+**The ticks are part of the project.** Save writes what is unticked, and the project opens again as
+you left it:
+
+```yaml
+    switched_off:
+      nodes:                 # whole ECUs
+        - ChassisECU
+      uds:                   # the diagnostics of an ECU, its other messages going on
+        - Gateway
+      messages:
+        - node: SUT
+          names:
+            - EngineData
+```
+
+Everything not named there is on, a node you add later included. A run without the GUI
+(`cmd/script`, Python, the C ABI) leaves out the same things and says so as it starts; there a
+fault or a signal value on something switched off is refused, since it could never reach the wire.
+A name the row no longer has is said when the project is loaded in the GUI and at a headless start.
+A project with something switched off declares `version: 21`. Faults are not saved: they are for the
+run you are in.
 
 ## The model: networks own the database
 
@@ -652,7 +673,8 @@ and status `265` as `9`.
 **Unticking an ECU silences its diagnostics too**, not just its frames: its ISO-TP channel is
 closed, so it neither answers a multi-frame request's flow control nor queues requests to
 answer late when it comes back. A test that simulates an ECU going offline finds nothing at its
-address, which is the point.
+address, which is the point. Saved that way, it is off in a headless run too: a DoIP row's entity is
+then not hosted, and the built-in server does not answer in place of a CAN node's.
 
 **To silence the diagnostics alone**, untick **UDS** on the ECU's line in the Simulation panel
 (shown for a node with a `uds:` block on a CAN row). Its channel is closed the same way and its
@@ -983,9 +1005,10 @@ A rest-bus that only sends correct traffic answers one question: does the ECU wo
 everything else does. The one a bench actually has to answer is the opposite — does it *notice*
 when something is wrong, and does it do the right thing about it.
 
-Per message, from the Simulation panel or from a script. In the panel `drop` is the message's tick
-(unticked is dropped) and the rest are behind its `fault...` button; a message has one fault at a
-time, so unticking it replaces another, and ticking it again sends it with none:
+Per message, from the Simulation panel or from a script. In the panel a message's tick
+sends it or not (and is saved with the project, unlike a fault), and the faults other than `drop` are
+behind its `fault...` button; a message has one fault at a time, unticking it clears that fault, and
+ticking it again sends it with none, a script's `drop` included:
 
 | fault | what the receiver sees |
 |---|---|

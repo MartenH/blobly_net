@@ -66,7 +66,7 @@ pub:
 
 // Channel is one enabled row of the project with its databases loaded — what a script OPENS with
 // is `cfg.iface_with_bitrate()`, what faults are KEYED on `cfg.iface`, the nodes a fault may
-// name `cfg.all_nodes()`: answered by the row, not copied beside it.
+// name `cfg.live_nodes()`: answered by the row, not copied beside it.
 pub struct Channel {
 pub:
 	cfg project.Channel
@@ -89,7 +89,8 @@ pub fn (c Channel) fault_target() sim.FaultTarget {
 		not_can: udsconn.carrier_of(c.cfg).not_can() or { '' }
 		iface:    c.cfg.iface
 		db:       c.db
-		nodes:    c.cfg.all_nodes()
+		nodes:    c.cfg.live_nodes()
+		off:      c.cfg.switched_off
 		nm:       c.nm
 		row:      c.row
 	}
@@ -266,6 +267,7 @@ pub fn start(loaded project.Project, proj_path string, o Options) !&Run {
 	headless_owner = gen
 	headless_mu.unlock()
 	mut proj := loaded
+	proj.channels = entities_off(proj.channels, o)
 	// What the previous run published and what a script armed against it: a fault keyed by
 	// interface, node and message would apply to a new project reusing the names, and a
 	// described node moved between wires would read as two sources (the GUI clears both at a
@@ -314,6 +316,24 @@ pub fn start(loaded project.Project, proj_path string, o Options) !&Run {
 		return err
 	}
 	return r
+}
+
+// entities_off is the rows as this run brings them up: a DoIP row whose simulated ECU the project
+// switches off (`switched_off:`) hosts no entity and is a tester's row, so what answers there is
+// whatever is on its endpoint.
+fn entities_off(rows []project.Channel, o Options) []project.Channel {
+	mut out := rows.clone()
+	for i, ch in rows {
+		served := if ch.kind() == .doip { sim.doip_served(ch.all_nodes()) } else { '' }
+		if served != '' && !ch.switched_off.answers(served) {
+			out[i].nodes = []
+			out[i].simulate = []
+			if ch.enabled {
+				o.out('channel ${ch.name}: ${served} is switched off in the project (switched_off:), so its entity is not hosted')
+			}
+		}
+	}
+	return out
 }
 
 // active_note is start's refusal while a run holds the process — a constant, so a caller that
@@ -470,9 +490,16 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			continue
 		}
 		db := row_db(mut row_dbs, proj.channels, ci, os.dir(proj_path), mut db_files)
-		nodes := ch.all_nodes()
+		all_nodes := ch.all_nodes()
+		nodes := ch.live_nodes()
 		for w in project.frame_format_warnings(ch, [db]) {
 			o.err('warning: ${w}')
+		}
+		if ch.kind() == .can && !ch.switched_off.is_empty() {
+			for w in ch.switched_off_notes(db) {
+				o.err('warning: ${w}')
+			}
+			o.out('channel ${ch.name}: switched off in the project: ${ch.switched_off.summary()}')
 		}
 		// DoIP is a different carrier, not a CAN bus: no frames, no ISO-TP, and the entity is
 		// reached by logical address over TCP. Nothing outside blobly/doip ever started one,
@@ -557,7 +584,8 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				continue
 			}
 		}
-		if nodes.len > 0 {
+		// a row with every node switched off is still one that simulates: what is not there is said
+		if all_nodes.len > 0 {
 			// the nodes that announce on the wire's NM cluster (nm.announcements), said once here
 			anns, nm_notes := nm.announcements(r.nm_config(ch), nodes)
 			for n in nm_notes {
@@ -573,7 +601,7 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 			r.counted()
 			track, _ := ch.track.rejoined(db) // a transfer in it as its message
 			spawn r.sim_loop(ch.iface_with_bitrate(), ch.iface, ci, ch.name, db, nodes, anns,
-				track, r.opening('${ch.name}: simulated nodes'))
+				track, ch.switched_off, r.opening('${ch.name}: simulated nodes'))
 			// Diagnostics are per BUS and decided ONCE. Skipping outright after the first
 			// entry on an interface — rather than emptying the server list — is the difference
 			// that matters: the emptied list fell through to the default branch and spawned a
@@ -592,10 +620,15 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				mut peers := []project.NodeCfg{}
 				mut owners := []string{} // each peer's channel, by position
 				mut owner_rows := []int{} // and the row itself
+				mut silent := false // a server of the wire is switched off, with its ECU or by itself
 				for oi, other in proj.channels {
 					if other.enabled
 						&& transport.destination_key_for(other.adapter, other.iface) == ch_dest {
 						for n in other.all_nodes() {
+							if n.uds != none && !other.switched_off.answers(n.name) {
+								silent = true
+								continue
+							}
 							peers << n
 							owners << other.name
 							owner_rows << oi
@@ -609,6 +642,11 @@ fn (mut r Run) bring_up(o Options, mut probes testports.Holder) ! {
 				for n in sim.describe_uds_nodes(&desc_sys, mut servers, peers, owners, ch.iface,
 					can_rows) {
 					o.err('${ch.name}: ${n}')
+				}
+				// nor does the built-in server answer where the wire's own are switched off
+				if silent && !peers.any(it.uds != none) {
+					o.out('channel ${ch.name} (${ch.iface}): simulating ${nodes.len} node(s), UDS switched off')
+					continue
 				}
 				// Same hazard as the DoIP branch: falling back to the built-in server when
 				// every CONFIGURED one was rejected makes a broken project look like a working
@@ -817,7 +855,7 @@ fn (mut r Run) done() {
 
 // sim_loop runs the channel's simulated ECUs on a dedicated bus handle, sending as the row's own
 // emitter (transport.row_framed), their tracked messages at the occurrences `track` holds.
-fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_name string, db candb.Database, nodes []project.NodeCfg, anns []nm.Announce, track project.Track, ready int) {
+fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_name string, db candb.Database, nodes []project.NodeCfg, anns []nm.Announce, track project.Track, off project.SwitchedOff, ready int) {
 	defer {
 		r.done()
 	}
@@ -833,6 +871,7 @@ fn (mut r Run) sim_loop(open_iface string, fault_iface string, row int, chan_nam
 	}
 	engine.attach_announcements(anns)
 	engine.attach_track(track)
+	engine.switch_off(off)
 	send, mut held := sim.sends_on(mut bus)
 	t0 := time.sys_mono_now()
 	for r.ctl.running {

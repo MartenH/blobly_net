@@ -96,6 +96,7 @@ pub mut:
 	signals   []SimSignal
 	e2e       []E2e // alive counter + checksum per window, stamped after the generators (see e2e.v)
 	fault     Fault // deliberate misbehaviour (see fault.v)
+	off       bool  // switched off in the project: never sent, whatever fault is armed (switch_off)
 	set       []SetValue // signals a script holds at a value, over the generators (see setsignal.v)
 	send_n    int   // times sent so far (drives signal generators)
 	// The E2E alive counter's own index, separate from send_n. freeze_counter must stall the

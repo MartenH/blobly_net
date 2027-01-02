@@ -584,7 +584,7 @@ What to know:
 
 A rest bus that only sends correct traffic answers one question: does the ECU work when everything
 else does. The bench question is the opposite: does it notice when something is wrong. Break one
-message of one simulated node, from the Simulation panel (untick the message to drop it; the others
+message of one simulated node, from the Simulation panel (untick the message to stop it; the others
 are behind its `fault...` button) or a script:
 
 | fault | what the ECU under test sees |
@@ -1068,7 +1068,8 @@ create are what say how much a recording added.
 
 **In the GUI.** Open the project and press **▶ Start**. The **Simulation** panel lists each bus
 with its simulated nodes; untick one while it runs to see what the ECU under test does when that
-node goes quiet. The trace's `origin` column tells the parties apart: `TX-S` is the rest bus
+node goes quiet. Save keeps what is unticked ([`switched_off:`](simulation.md#try-it-in-one-minute)),
+and a headless run leaves it out too. The trace's `origin` column tells the parties apart: `TX-S` is the rest bus
 (simulated nodes and a replayed recording), `TX` is you as tester, and `RX` is everything Blobly
 Net did not send: the ECU under test, plus any other real node on the bus. Type `rx` in the trace
 filter to see only frames that were not ours

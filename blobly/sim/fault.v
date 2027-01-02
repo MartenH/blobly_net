@@ -16,6 +16,7 @@
 module sim
 
 import blobly.candb
+import blobly.project
 import sync
 import time
 
@@ -233,6 +234,19 @@ pub fn apply_injected(iface string, mut e Engine) {
 	e.stamped_ecus = e.ecus.len
 }
 
+// switch_off has the engine's nodes leave out the messages `off` names (the project's
+// `switched_off:`), as a drop fault does, from the next pass on. Not a fault in the table: one is
+// a script's to clear, and keyed by interface, where this is the row's own. Nodes added later are
+// not covered; a node switched off is left out of the engine by who builds it.
+pub fn (mut e Engine) switch_off(off project.SwitchedOff) {
+	for i := 0; i < e.ecus.len; i++ {
+		for j := 0; j < e.ecus[i].messages.len; j++ {
+			e.ecus[i].messages[j].off = off.message(e.ecus[i].name, e.ecus[i].messages[j].msg.name)
+		}
+	}
+	e.stamped_ecus = -1
+}
+
 // FaultTable is a fault set shared between whoever injects faults and the loop that applies
 // them. Held behind a mutex because a script writes it from one thread while the simulation
 // reads it from another, and a fault arriving mid-frame must not tear.
@@ -337,7 +351,13 @@ pub fn (mut t FaultTable) apply_to(iface string, mut e Engine, fresh bool) {
 	for i := 0; i < e.ecus.len; i++ {
 		for j := 0; j < e.ecus[i].messages.len; j++ {
 			k := '${iface}:${e.ecus[i].name}:${e.ecus[i].messages[j].msg.name}'
-			e.ecus[i].messages[j].fault = t.faults[k] or { Fault{} }
+			e.ecus[i].messages[j].fault = if e.ecus[i].messages[j].off {
+				Fault{
+					kind: .drop
+				}
+			} else {
+				t.faults[k] or { Fault{} }
+			}
 		}
 	}
 	t.mu.unlock()

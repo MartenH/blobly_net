@@ -574,3 +574,40 @@ fn test_a_table_is_stamped_only_when_it_changed() {
 	v.apply_to('inproc:B', mut e, false)
 	assert e.ecus[0].messages[0].set.len == 0
 }
+
+// A message switched off in the project is not sent whatever a script arms or clears, and is sent
+// again once it is switched on, with the fault armed meanwhile.
+fn test_a_switched_off_message_is_not_a_fault_to_clear() {
+	iface := 'inproc:SWOFF'
+	mut e := protected_engine(Fault{})
+	e.ecus[0].name = 'ECU'
+	name := e.ecus[0].messages[0].msg.name
+	apply_injected(iface, mut e)
+	assert !e.ecus[0].messages[0].fault.active()
+	e.switch_off(project.SwitchedOff{}.with_message('ECU', name, true))
+	clear_faults()
+	inject(iface, 'ECU', name, Fault{
+		kind: .bad_crc
+	})
+	apply_injected(iface, mut e)
+	assert e.ecus[0].messages[0].fault.kind == .drop
+	e.switch_off(project.SwitchedOff{})
+	apply_injected(iface, mut e)
+	assert e.ecus[0].messages[0].fault.kind == .bad_crc
+	clear_faults()
+}
+
+fn test_nothing_is_armed_on_a_switched_off_message() {
+	t := FaultTarget{
+		...arm_target()
+		off: project.SwitchedOff{}.with_message('ECU', 'Protected', true)
+	}
+	assert refusal(t, 'ECU', 'Protected', 'bad_crc', '').contains('switched off in the project')
+	t.set_signal('ECU', 'Protected', 'Speed', 1) or {
+		assert err.msg().contains('switched off in the project')
+		t.arm('ECU', 'Plain', 'drop', 0, '')!
+		clear_faults()
+		return
+	}
+	assert false
+}

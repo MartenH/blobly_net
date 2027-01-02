@@ -28,7 +28,7 @@ import strconv
 // Save does NOT write this constant: it writes version_for(p), the version that PARTICULAR
 // project needs. A project using no v3 feature still says v2 and stays openable by older builds
 // with no note, and only one that would actually lose something is labelled v3.
-pub const schema_version = 20
+pub const schema_version = 21
 
 // version_for is the version a PARTICULAR project must declare — the HIGHEST of the features it
 // uses. A generator `bus:` holding a channel NAME is v4 (#97); generator value sources (v3) are
@@ -42,6 +42,11 @@ pub const schema_version = 20
 // cannot be helped retroactively by anything written in the file — the label is for the ones that
 // look, which from here on is all of them.
 pub fn version_for(p Project) int {
+	// v21 — what of a row's simulation is switched off (`switched_off:`), which an older build drops
+	// on its next structured save, and all of it is simulated again
+	if p.channels.any(it.kind() != .lin && !it.switched_off.is_empty()) {
+		return 21
+	}
 	// v20 — a simulated ECU's routines (a node's `uds:` `routines:`, #638), which an older build
 	// drops on its next structured save, and 0x31 goes unanswered
 	for c in p.channels {
@@ -676,6 +681,9 @@ pub mut:
 	// the nodes the project's `under_test:` has this row simulate, set once the row's databases
 	// are loaded (derive_rest, undertest.v); not in the file
 	rest []string
+	// `switched_off:` — the simulated nodes, diagnostic servers and messages switched off
+	// (switched_off.v)
+	switched_off SwitchedOff
 	// builtin_uds false: no built-in 0x7E0/0x7E8 diagnostic server on this row's wire when no
 	// node of it has a `uds:` block (`builtin_uds: false`, v13; builtin_uds_off is the rule)
 	builtin_uds bool = true
@@ -1272,6 +1280,9 @@ fn parse_channel(c yaml.Any) !Channel {
 		ch.fill = parse_fill(fv, 'bus ${ch.name}')!
 	}
 	ch.learned = c.value('learned').default_to('').string()
+	if v := c.value_opt('switched_off') {
+		ch.switched_off = parse_switched_off(v, 'bus ${ch.name}')!
+	}
 	if v := c.value_opt('color') {
 		ch.color = parse_color(v, 'bus ${ch.name}')!
 	}

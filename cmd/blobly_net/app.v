@@ -680,10 +680,10 @@ mut:
 	// 'system' | 'flash' | 'recording' | 'script' — keep this list in step with the four dispatch
 	// sites in panel_config.v (open_browser, browser_confirm, the title, match_ext)
 	sims        []SimCfg        // per-channel in-process simulation workloads
-	sim_enabled map[string]bool // sim_key(channel, node) -> enabled (Simulation panel)
-	uds_enabled map[string]bool // sim_key(channel, node) -> its diagnostic server answers (rowrule.answers)
-	sim_rows    rowrule.Rows    // the rows both are keyed against (rowrule.rekey_sim)
-	sim_gen     u64             // bumped when sim_enabled changes -> sim_loop rebuilds
+	// the Simulation panel's ticks are the project's own (project.Channel.switched_off); these move
+	// with them: sim_gen when a node is switched, and sim_loop rebuilds, sim_msg_gen for a message
+	sim_gen     u64
+	sim_msg_gen u64
 	// worker-thread outputs (guarded by mu)
 	// The Diagnostics panel's response table: one entry per request, and the connection events
 	// and lines beside them (uds.ExchangeLog, diag_log.v). Bounded.
@@ -1518,12 +1518,6 @@ fn (mut app App) rebuild_from_proj() {
 	app.row_mans = []
 	app.sel_id = -1
 	app.sel_db = -1
-	// the Simulation ticks are keyed by row index: each follows its row into the new set where
-	// one row has its name and interface (rowrule.rekey_sim)
-	now_rows := sim_rows_of(proj.channels)
-	app.sim_enabled = rowrule.rekey_sim(app.sim_enabled, app.sim_rows, now_rows)
-	app.uds_enabled = rowrule.rekey_sim(app.uds_enabled, app.sim_rows, now_rows)
-	app.sim_rows = now_rows
 	app.mu.unlock()
 	row_names := proj.channels.map(it.name)
 	mut said_missing := map[string]bool{}
@@ -1719,6 +1713,13 @@ fn (mut app App) rebuild_from_proj() {
 			}
 		}
 	}
+	for sc in app.sims {
+		if sc.pch.enabled && sc.pch.kind() == .can {
+			for w in app.proj.channels[sc.proj_idx].switched_off_notes(sc.db) {
+				app.elog('project: ${w}')
+			}
+		}
+	}
 	for di, db in app.dbs {
 		if db.messages.len > 0 {
 			app.sel_id = int(db.messages[0].id)
@@ -1885,14 +1886,6 @@ fn (mut app App) resolve_one_sender_locked(i int, rows []project.Channel) {
 	app.senders[i].rows = project.sender_target_rows(r, app.senders[i].chan_idx, rows).filter(it >= 0
 		&& it < rows.len)
 	app.senders[i].bus_note = if r.kind == .ambiguous { r.note } else { '' }
-}
-
-// sim_rows_of is a project's rows as the Simulation ticks are keyed against them.
-fn sim_rows_of(chs []project.Channel) rowrule.Rows {
-	return rowrule.Rows{
-		names:  chs.map(it.name)
-		ifaces: chs.map(it.iface)
-	}
 }
 
 // sender_row is the project row a resolved `bus:` names, or -1 where it names none. `.own` is the

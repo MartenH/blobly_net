@@ -17,6 +17,7 @@ pub:
 	db       candb.Database
 	nodes    []project.NodeCfg // the simulated nodes on it
 	nm       ?nm.Config        // its wire's NM cluster, which says who announces (nm_request)
+	off      project.SwitchedOff // what the run never sends of them, which nothing armed on reaches the wire
 	row      int               // the project row's index, which NM requests are keyed on with iface
 }
 
@@ -36,7 +37,8 @@ pub fn fault_kind_of(kind string) !FaultKind {
 // cleared), forcing `signal` out of range for out_of_range (one chosen when empty, as the
 // Simulation panel offers one); for bad_crc and freeze_counter `signal` names the E2E window it
 // acts on (its group, E2e.label; empty for every window). A kind of clear lifts it. Refused: an
-// Ethernet row, an unknown kind, a node not simulated here, a message `node` does not send, a
+// Ethernet row, an unknown kind, a node not simulated here, a message `node` does not send
+// or the project switches off, a
 // window it does not stamp, and a kind that would change no bit on the wire.
 pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal string) ! {
 	if t.not_can != '' {
@@ -55,6 +57,7 @@ pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal 
 	if m.len == 0 {
 		return error('"${node}" does not send "${msg}" on ${t.channel}')
 	}
+	t.off_refusal(node, msg)!
 	t.served_refusal(node, m)!
 	t.announced_refusal(node, m[0], k)!
 	if k != .drop && m[0].tp.flow_only() {
@@ -124,6 +127,13 @@ pub fn (t FaultTarget) arm(node string, msg string, kind string, ms int, signal 
 		signal:       sg
 		remaining_ms: ms
 	})
+}
+
+// off_refusal refuses a message the project switches off for the whole run.
+fn (t FaultTarget) off_refusal(node string, msg string) ! {
+	if t.off.message(node, msg) {
+		return error('"${msg}" of "${node}" is switched off in the project (switched_off:), so it is never sent on ${t.channel}')
+	}
 }
 
 // served_refusal refuses a message `node`'s diagnostic server sends (served_message): the

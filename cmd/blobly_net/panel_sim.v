@@ -20,6 +20,12 @@ fn draw_sim(mut app App) {
 		return
 	}
 	vgui.text_dim_wrapped('tick an ECU, or a message of it, to send it; untick to stop it. Works while running.')
+	// one line either way, so the first tick does not move the rows under the pointer
+	if app.dirty {
+		vgui.text_colored(230, 170, 70, '● modified — Ctrl+S saves the ticks with the project')
+	} else {
+		vgui.text_dim('the ticks are saved with the project')
+	}
 	// stopped, who announces NM is read as the next Start will: a node's announcement is a message
 	// it sends, though the database gives it no cycle
 	app.nm_follow(false)
@@ -45,19 +51,21 @@ fn draw_sim(mut app App) {
 		app.mu.unlock()
 		anns, _ := nm.announcements(wire_nm, sc.nodes)
 		for node in sc.nodes {
-			// sim_key, not '<iface>:<node>': the panel writes what the CAN loop and the DoIP
-			// supervisor read, so all three move together or a tick lands on a key nobody
-			// consults. Channel identity is in the key because two channels can share an
+			// the widgets' ids: sim_key, not '<iface>:<node>', because two channels can share an
 			// interface string and a node name — and the row INDEX, because two rows may share
-			// both (#575).
+			// both (#575). The ticks are the project row's own (App.switch_off).
 			key := sim_key(sc.proj_idx, sc.pch, node.name)
-			en := app.sim_enabled[key] or { true }
+			off := app.proj.channels[sc.proj_idx].switched_off
+			// a DoIP row's node is its diagnostics alone: the ECU's own tick switches them
+			doip_node := sc.pch.kind() == .doip
+			en := if doip_node { off.answers(node.name) } else { !off.node(node.name) }
 			nen := vgui.checkbox('##simen_${key}', en)
 			if nen != en {
-				app.mu.lock()
-				app.sim_enabled[key] = nen
-				app.sim_gen++
-				app.mu.unlock()
+				mut now := off.with_node(node.name, !nen)
+				if doip_node && nen {
+					now = now.with_uds(node.name, false)
+				}
+				app.switch_off(sc.proj_idx, now)
 			}
 			vgui.same_line()
 			// A shorthand node (project `simulate:`, e.g. from "Simulate the rest") carries NO
@@ -70,10 +78,9 @@ fn draw_sim(mut app App) {
 			// ASCII only: fonts are loaded without expanded glyph ranges, and the fallback
 			// ProggyClean is ASCII-only, so a shield or an arrow renders as a missing-glyph box.
 			prot := if node.protect.len > 0 { '  [P${node.protect.len}]' } else { '' }
-			// a DoIP row's node is its diagnostics alone: the ECU's own tick switches them
 			has_uds := node.uds != none && sc.pch.kind() == .can
 			diag := if node.uds != none && !has_uds { '  [UDS]' } else { '' }
-			uds_on := app.uds_enabled[key] or { true }
+			uds_on := !off.server(node.name)
 			// Protection is orthogonal to BEHAVIOUR, in the label exactly as in from_project: a
 			// protect-only node still transmits its DBC-derived frames, so calling it
 			// "0 sig / 0 resp" recreates the "this ECU sends nothing" reading the line above
@@ -91,9 +98,7 @@ fn draw_sim(mut app App) {
 				vgui.end_disabled()
 				vgui.set_item_tooltip('Answers diagnostic requests. Untick to leave them unanswered; its other messages go on.')
 				if nuds != uds_on {
-					app.mu.lock()
-					app.uds_enabled[key] = nuds
-					app.mu.unlock()
+					app.switch_off(sc.proj_idx, off.with_uds(node.name, !nuds))
 				}
 			}
 			if expanded {
@@ -118,8 +123,8 @@ fn draw_sim(mut app App) {
 				for w in sim.validate_cfg(sc.db, node) {
 					vgui.text_dim_wrapped('! ${w}')
 				}
-				draw_sim_messages(sc.iface, node.name, sim.message_rows(sc.db, node, anns),
-					uds_on)
+				draw_sim_messages(mut app, sc.proj_idx, sc.iface, node.name, sim.message_rows(sc.db,
+					node, anns), uds_on)
 				for pr in node.protect {
 					mut what := []string{}
 					if pr.counter != '' {
@@ -146,22 +151,30 @@ fn draw_sim(mut app App) {
 // draw_sim_messages is a row per message of a simulated node: a tick that sends it or not, its
 // name, a menu of the faults that take effect on it and, where the simulation does not send it on
 // its own, the reason (its name is grey then); a fault that is on is named in the reason's place.
-// Unticked is the drop fault, so the panel and a script (sim.fault) move one state; a message has
-// one fault at a time. `uds_on` is the node's UDS tick, which is what its diagnostic answer goes by.
-fn draw_sim_messages(iface string, node string, rows []sim.MessageRow, uds_on bool) {
+// A tick is the project's (`switched_off:`), and a fault the run's: a message a script drops
+// (sim.fault) shows unticked too, and ticking it lifts that; a message has one fault at a time, and
+// its tick clears it. `uds_on` is the node's UDS tick, which is what its diagnostic answer goes by.
+fn draw_sim_messages(mut app App, pi int, iface string, node string, rows []sim.MessageRow, uds_on bool) {
 	for r in rows {
 		cur := sim.injected_fault(iface, node, r.name)
+		// asked per message: a tick above this one in the same frame has moved it
+		off := app.proj.channels[pi].switched_off.message(node, r.name)
 		id := '${iface}_${node}_${r.name}'
-		// a message nothing sends has nothing to switch, unless a script has put a fault on it
-		fixed := r.sending.served || (r.sending.never() && !cur.active())
-		sent := cur.kind != .drop && !r.sending.never() && (uds_on || !r.sending.served)
+		// a message nothing sends has nothing to switch, unless it is switched off already or a
+		// script has put a fault on it
+		fixed := r.sending.served || (r.sending.never() && !cur.active() && !off)
+		sent := !off && cur.kind != .drop && !r.sending.never() && (uds_on || !r.sending.served)
 		vgui.begin_disabled(fixed)
 		nsent := vgui.checkbox('##simmsg_${id}', sent)
 		vgui.end_disabled()
 		if nsent != sent {
-			sim.inject(iface, node, r.name, sim.Fault{
-				kind: if nsent { sim.FaultKind.none_ } else { sim.FaultKind.drop }
-			})
+			if cur.active() {
+				sim.inject(iface, node, r.name, sim.Fault{})
+			}
+			if off == nsent {
+				app.switch_off(pi, app.proj.channels[pi].switched_off.with_message(node, r.name,
+					!nsent))
+			}
 		}
 		note := r.sending.note()
 		vgui.same_line()
@@ -172,7 +185,7 @@ fn draw_sim_messages(iface string, node string, rows []sim.MessageRow, uds_on bo
 		}
 		if !r.sending.never() && r.fault_kinds().len > 0 {
 			vgui.same_line()
-			draw_sim_faults(iface, node, r, cur, id)
+			draw_sim_faults(iface, node, r, cur, id, sent)
 		}
 		if cur.active() && cur.kind != .drop {
 			vgui.same_line()
@@ -185,10 +198,10 @@ fn draw_sim_messages(iface string, node string, rows []sim.MessageRow, uds_on bo
 	}
 }
 
-// draw_sim_faults is a message's fault menu behind its button. Closed to a dropped
-// message, of which no other fault would reach the wire.
-fn draw_sim_faults(iface string, node string, r sim.MessageRow, cur sim.Fault, id string) {
-	vgui.begin_disabled(cur.kind == .drop)
+// draw_sim_faults is a message's fault menu behind its button. Closed to a
+// message not sent, of which no other fault would reach the wire.
+fn draw_sim_faults(iface string, node string, r sim.MessageRow, cur sim.Fault, id string, sent bool) {
+	vgui.begin_disabled(!sent)
 	if vgui.line_button('fault...##simfault_${id}') {
 		vgui.open_popup('simfaults_${id}')
 	}

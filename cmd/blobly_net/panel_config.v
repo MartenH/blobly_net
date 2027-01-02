@@ -1502,7 +1502,7 @@ fn (mut app App) draw_config_text() {
 		// The two tabs edit different things — app.proj versus the file on disk — and either
 		// action below overwrites one side, so say which is at risk before offering it.
 		vgui.text_colored(230, 170, 70,
-			'● unsaved edits in the model (buses/generators) are not in this text')
+			'● unsaved edits in the model (buses, generators, simulation ticks) are not in this text')
 		if app.cfg_file.dirty {
 			// Both sides modified: writing the model would overwrite the typing, so that
 			// action is withheld rather than offered and silently destructive.
@@ -1521,7 +1521,7 @@ fn (mut app App) draw_config_text() {
 			// "bus edits" was too narrow: app.dirty is also set by the Generators panel, and
 			// revert re-reads the whole project, so a generator edit went with it under a label
 			// that did not mention it.
-			if vgui.small_button('Discard ALL unsaved edits (buses + generators)') {
+			if vgui.small_button('Discard ALL unsaved edits (buses, generators, simulation ticks)') {
 				app.revert_proj_from_disk()
 			}
 		}

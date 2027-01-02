@@ -1397,8 +1397,8 @@ fn (mut app App) start_doip_hosts(desc_sys sysview.System) {
 		// Which node's tick in the Simulation panel switches this entity on and off. The
 		// shorthand `simulate: [SUT]` configures no `uds:` block, so doip_entity() serves the
 		// built-in server and returns an empty node name — keying enablement on that alone
-		// meant unticking SUT in the shipped demos did nothing at all.
-		key := if ent.node != '' { ent.node } else { nodes[0].name }
+		// meant unticking SUT in the shipped demos did nothing at all (sim.doip_served).
+		key := sim.doip_served(nodes)
 		app.reserve_run_worker() // released by the watcher's own defer
 		spawn doip_watch(app, pi, who, c, ent, key, app.run_gen)
 	}
@@ -1505,7 +1505,7 @@ fn (mut app App) doip_publish_if_current(pi int, pch project.Channel, ent sim.Do
 	if !app.running || app.run_gen != gen {
 		return false
 	}
-	if !app.doip_should_host_locked(pi, pch, key) {
+	if !app.doip_should_host_locked(pi, key) {
 		return false
 	}
 	app.doip_hosts[hostrule.host_key(pi)] = srv
@@ -1636,24 +1636,51 @@ fn (app &App) host_rows_locked() []hostrule.Row {
 
 // doip_should_host reports whether project row `pi`'s entity should be listening right now: its
 // row ticked in Buses AND its ECU ticked in Simulation.
-fn (app &App) doip_should_host(pi int, pch project.Channel, key string) bool {
+fn (app &App) doip_should_host(pi int, key string) bool {
 	a := unsafe { app }
 	a.mu.lock()
 	defer {
 		a.mu.unlock()
 	}
-	return a.doip_should_host_locked(pi, pch, key)
+	return a.doip_should_host_locked(pi, key)
 }
 
 // doip_should_host_locked is doip_should_host for a caller holding app.mu.
-fn (app &App) doip_should_host_locked(pi int, pch project.Channel, key string) bool {
-	node_on := if key != '' { app.sim_enabled[sim_key(pi, pch, key)] or { true } } else { true }
+fn (app &App) doip_should_host_locked(pi int, key string) bool {
+	node_on := app.switched_off_locked(pi).answers(key)
 	return hostrule.should_host(app.host_rows_locked(), pi, node_on)
 }
 
-// sim_key names one simulated ECU: the node on project row `pi` (rowrule.sim_key). Neither the
-// interface nor the row's name and interface are an identity — two rows may share both, and a
-// shared entry made unticking a node on one switch it off on the other (#575).
+// switched_off_locked is what project row `pi` switches off of its simulation, as the Simulation
+// panel's ticks stand. By row: its name and interface are not an identity (#575). Caller holds app.mu.
+fn (app &App) switched_off_locked(pi int) project.SwitchedOff {
+	if pi < 0 || pi >= app.proj.channels.len {
+		return project.SwitchedOff{}
+	}
+	return app.proj.channels[pi].switched_off
+}
+
+// switch_off is a tick of the Simulation panel: row `pi`'s `switched_off:` becomes `off`, which the
+// run follows at once and the next Save writes. GUI thread.
+fn (mut app App) switch_off(pi int, off project.SwitchedOff) {
+	if pi < 0 || pi >= app.proj.channels.len {
+		return
+	}
+	app.mu.lock()
+	was := app.proj.channels[pi].switched_off
+	app.proj.channels[pi].switched_off = off
+	if was.nodes != off.nodes {
+		app.sim_gen++
+	}
+	if was.messages != off.messages {
+		app.sim_msg_gen++
+	}
+	app.mu.unlock()
+	app.dirty = true
+}
+
+// sim_key names one simulated ECU for the panel's widgets: the node on project row `pi`
+// (rowrule.sim_key), since two rows may share a name and an interface (#575).
 fn sim_key(pi int, pch project.Channel, node string) string {
 	return rowrule.sim_key(pi, pch.name, pch.iface, node)
 }

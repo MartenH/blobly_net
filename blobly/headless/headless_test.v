@@ -7,6 +7,7 @@ import time
 import blobly.project
 import blobly.transport
 import blobly.isotp
+import blobly.sim
 import blobly.uds
 
 // Lines is what a run said, kept for the assertions. HEAP, and locked: the sinks are called from
@@ -603,4 +604,127 @@ fn test_a_strict_load_refuses_what_this_build_does_not_read() {
 		}
 		assert err.msg().contains('a strict load refuses what this build does not read')
 	}
+}
+
+fn answers_rdbi(iface string, tx u32, rx u32) bool {
+	mut ch := isotp.open_software(iface, tx, rx, false) or { return false }
+	defer {
+		ch.close()
+	}
+	ch.send([u8(0x22), 0xF1, 0x90]) or { return false }
+	r := ch.recv(300) or { return false }
+	return r.len > 0
+}
+
+// What the project switches off is off in a run without the GUI too: the ECU, the message and the
+// diagnostic server it names, and nothing else; no clearing of a script's faults brings one back.
+fn test_a_run_leaves_out_what_the_project_switches_off() {
+	dir := os.join_path(os.temp_dir(), 'blobly_headless_off_${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	os.write_file(os.join_path(dir, 'body.dbc'), 'BU_: Sut Body Door Roof
+BO_ 256 Event: 2 Body
+ SG_ Kind : 0|8@1+ (1,0) [0|255] "" Sut
+BO_ 257 Tick: 1 Body
+ SG_ T : 0|8@1+ (1,0) [0|255] "" Sut
+BO_ 258 DoorState: 1 Door
+ SG_ D : 0|8@1+ (1,0) [0|255] "" Sut
+BO_ 259 RoofState: 1 Roof
+ SG_ R : 0|8@1+ (1,0) [0|255] "" Sut
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 60000;
+BA_DEF_DEF_ "GenMsgCycleTime" 20;
+')!
+	path := os.join_path(dir, 'off.blobnet')
+	os.write_file(path, 'project:
+  name: off
+  version: 21
+buses:
+  - name: body
+    adapter: virtual
+    address: OFF_HL
+    databases: [body.dbc]
+    nodes:
+      - name: Body
+        uds: { rx: "0x701", tx: "0x709", dids: [{ id: "0xF190", text: BODY }] }
+      - name: Door
+        uds: { rx: "0x702", tx: "0x70A", dids: [{ id: "0xF190", text: DOOR }] }
+      - name: Roof
+        uds: { rx: "0x703", tx: "0x70B", dids: [{ id: "0xF190", text: ROOF }] }
+    switched_off:
+      nodes: [Door]
+      uds: [Roof]
+      messages: [{ node: Body, names: [Tick, Gone] }]
+  - name: eth
+    type: doip
+    interface: doip:127.0.0.1:13400
+    nodes:
+      - name: Entity
+        uds: { dids: [{ id: "0xF190", text: ENTITY }] }
+    switched_off:
+      nodes: [Entity]
+')!
+	mut lines := &Lines{}
+	o := lines.options()
+	proj := load(path, o)!
+	mut bus := transport.open('inproc:OFF_HL')!
+	mut r := start(proj, path, o)!
+	defer {
+		r.stop()
+		bus.close()
+	}
+	r.wait_ready(5000)
+	assert lines.said('body: switched off in the project: ECU Door; diagnostics of Roof; message Gone, Tick of Body')
+	assert lines.said('body: switched_off: names Gone of Body, which Body does not send')
+	assert lines.said('eth: Entity is switched off in the project')
+	assert r.entities.len == 0
+	assert proj.channels[1].nodes.len == 1, 'the loaded project keeps its node'
+
+	// a script's clear lifts its own faults alone
+	target := r.chans[0].fault_target()
+	sim.clear_faults()
+	for refused in ['Tick', 'DoorState'] {
+		node := if refused == 'Tick' { 'Body' } else { 'Door' }
+		if _ := target.arm(node, refused, 'drop', 0, '') {
+			assert false, 'armed on ${refused}'
+		}
+	}
+	mut seen := map[u32]int{}
+	deadline := time.ticks() + 500
+	for time.ticks() < deadline {
+		f := bus.recv(10) or { continue }
+		seen[f.id]++
+	}
+	assert seen[0x100] > 0 && seen[0x103] > 0, seen.str()
+	assert seen[0x101] == 0 && seen[0x102] == 0, seen.str()
+
+	assert answers_rdbi('inproc:OFF_HL', 0x701, 0x709)
+	assert !answers_rdbi('inproc:OFF_HL', 0x702, 0x70A)
+	assert !answers_rdbi('inproc:OFF_HL', 0x703, 0x70B)
+}
+
+// The built-in server does not step in where the wire's own are switched off.
+fn test_no_built_in_server_answers_for_a_switched_off_one() {
+	path := os.join_path(os.temp_dir(), 'off_uds_${os.getpid()}.blobnet')
+	text := 'buses:
+  - name: A
+    interface: inproc:OFF_UDS
+    nodes:
+      - name: Body
+        uds: { rx: "0x701", tx: "0x709" }
+'
+	defer {
+		os.rm(path) or {}
+	}
+	os.write_file(path, text)!
+	mut lines := &Lines{}
+	o := lines.options()
+	mut proj := load(path, o)!
+	proj.channels[0].switched_off = project.SwitchedOff{}.with_uds('Body', true)
+	mut r := start(proj, path, o)!
+	r.wait_ready(5000)
+	assert !answers_rdbi('inproc:OFF_UDS', 0x7E0, 0x7E8)
+	assert lines.said('UDS switched off')
+	r.stop()
 }
