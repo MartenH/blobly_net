@@ -316,6 +316,7 @@ fn phys_of(sig candb.Signal, raw f64) f64 {
 // the signal cannot carry.
 pub fn (t FaultTarget) set_signal(node string, msg string, signal string, value f64) ! {
 	t.takes(node, msg, signal, value)!
+	t.off_refusal(node, msg)!
 	set_value(t.iface, node, msg, signal, value)
 }
 

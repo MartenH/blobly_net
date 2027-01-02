@@ -48,7 +48,8 @@ fn (p Project) wire_rows(i int) []int {
 	return out
 }
 
-// live_on_wire is the nodes the enabled CAN rows of row `i`'s wire simulate, each once: a replay
+// live_on_wire is the nodes the enabled CAN rows of row `i`'s wire simulate, each once (one
+// switched off is not): a replay
 // onto that wire says where it replays their recorded frames too.
 pub fn (p Project) live_on_wire(i int) []string {
 	if i < 0 || i >= p.channels.len {
@@ -56,7 +57,7 @@ pub fn (p Project) live_on_wire(i int) []string {
 	}
 	mut out := []string{}
 	for j in p.wire_rows(i) {
-		for n in p.channels[j].all_nodes() {
+		for n in p.channels[j].live_nodes() {
 			if n.name !in out {
 				out << n.name
 			}

@@ -45,7 +45,7 @@ fn build_key_table() map[string]KeySection {
 				'j1939', 'builtin_uds', 'enabled', 'announce_count', 'announce_interval_ms',
 				'announce_to', 'group', 'group_iface', 'tester_address', 'ecu_address', 'vin', 'eid', 'databases',
 				'manifest', 'simulate', 'verify', 'simulation', 'nodes', 'senders', 'diagnostics',
-				'nm', 'timing', 'replay', 'fill', 'learned', 'color']
+				'nm', 'timing', 'replay', 'fill', 'learned', 'color', 'switched_off']
 			lists: {
 				'verify':      'protect'
 				'simulation':  'node'
@@ -57,12 +57,22 @@ fn build_key_table() map[string]KeySection {
 				'nm':     'nm'
 				'timing': 'timing'
 				'replay': 'replay'
+				'switched_off': 'switched_off'
 			}
 			words: {
 				'mode':     ['normal', 'replay', 'monitor', 'off']
 				'protocol': ['can', 'canfd', 'doip', 'someip']
 				'type':     ['can', 'canfd', 'doip', 'someip']
 			}
+		}
+		'switched_off': KeySection{
+			keys:  ['nodes', 'uds', 'messages']
+			lists: {
+				'messages': 'off_messages'
+			}
+		}
+		'off_messages': KeySection{
+			keys: ['node', 'names']
 		}
 		'lin_row':     KeySection{
 			keys: ['name', 'network', 'adapter', 'type', 'protocol', 'address', 'interface', 'bitrate',

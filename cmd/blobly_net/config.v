@@ -631,14 +631,8 @@ fn (mut app App) remove_bus(i int) {
 	// The rows as they stand BEFORE the deletion: what an override means is a question about the
 	// whole set, so it cannot be asked once the set has changed.
 	rows_before := app.proj.channels.clone()
-	app.proj.channels.delete(i)
 	app.mu.lock()
-	// The Simulation panel's node ticks are keyed by row index too: the deleted row's go with it
-	// and the rows behind it keep their own (rowrule.restack_sim) — keyed now against the rows
-	// after the deletion, so the rebuild's rekey_sim finds the same rows and keeps them all.
-	app.sim_enabled = rowrule.restack_sim(app.sim_enabled, i)
-	app.uds_enabled = rowrule.restack_sim(app.uds_enabled, i)
-	app.sim_rows = sim_rows_of(app.proj.channels)
+	app.proj.channels.delete(i) // locked: a worker on its way out may be reading its row's ticks
 	// THE REMOVED ROW'S OWN GENERATORS GO WITH IT, and the indices behind it restack —
 	// `genhome.restack`, tested. Deleting a bus has always taken its generators (they simply
 	// matched no channel on the next Save); doing it explicitly is what lets genhome.homes treat
@@ -1466,7 +1460,7 @@ fn (mut app App) revert_proj_from_disk() {
 	app.reserialize_confirm = '' // revert replaced the model; drop any pending confirmation (codex #268)
 	app.cfg_invalidate()
 	app.load_cfg_text()
-	app.notify('unsaved model edits discarded (buses + generators)')
+	app.notify('unsaved model edits discarded (buses, generators, simulation ticks)')
 }
 
 // project_changed_externally is the ONE external-change guard for a model Save: the file is not

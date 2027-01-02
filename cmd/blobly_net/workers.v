@@ -52,7 +52,7 @@ fn doip_watch(app &App, pi int, who string, pch project.Channel, ent sim.DoipEnt
 	// This RUN only. Checked with running, so a supervisor that slept through a Stop/Start pair
 	// exits instead of acting on a run that is not its own.
 	for a.running && a.run_gen == gen {
-		want := a.doip_should_host(pi, pch, key)
+		want := a.doip_should_host(pi, key)
 		if bound && !want {
 			srv.close() // interrupts an in-progress session, not just the accept
 			bound = false
@@ -204,6 +204,7 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 	// burst and delay boundary are carried too, so toggling one ECU does not cut another's.
 	mut carry := sim.Carry{}
 	mut local_gen := u64(0) // rebuild when a.sim_gen changes (ECU enable/disable)
+	mut local_msg_gen := u64(0) // and the messages switched off when a.sim_msg_gen does
 	mut built := false
 	send, mut held := sim.sends_on(mut bus)
 	t0 := time.sys_mono_now()
@@ -243,17 +244,15 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 			built = true
 			local_gen = a.sim_gen
 			a.mu.lock()
-			mut enabled := map[string]bool{}
-			for k, v in a.sim_enabled {
-				enabled[k] = v
-			}
+			off := a.switched_off_locked(sc.proj_idx)
+			local_msg_gen = a.sim_msg_gen
 			a.mu.unlock()
 			engine.save_state(mut carry) // fold the outgoing engine's state in first
 			// a transfer in progress goes on (a BAM, a connection sent or answered), so a rebuild
 			// does not cut it short on the wire
 			engine = engine.carried()
 			for n in sc.nodes {
-				if enabled[sim_key(sc.proj_idx, sc.pch, n.name)] or { true } {
+				if !off.node(n.name) {
 					engine.ecus << build_node(sc.db, n)
 				}
 			}
@@ -262,6 +261,13 @@ fn sim_loop(app &App, sc SimCfg, gen u64, anns []nm.Announce) {
 			track, _ := sc.pch.track.rejoined(sc.db) // a transfer in it as its message
 			engine.attach_track(track)
 			engine.restore_state(carry)
+			engine.switch_off(off)
+		} else if a.sim_msg_gen != local_msg_gen {
+			a.mu.lock()
+			off := a.switched_off_locked(sc.proj_idx)
+			local_msg_gen = a.sim_msg_gen
+			a.mu.unlock()
+			engine.switch_off(off)
 		}
 		// serve_pass applies ONE fault source, the module's table — Lua's sim.fault() writes it too.
 		// The panel used to write a map on App that only the panel read, so a script launched
@@ -355,7 +361,6 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 	}
 	a := unsafe { app }
 	mut s := srv
-	key := sim_key(pi, pch, name)
 	mut ch := &isotp.SoftChannel(unsafe { nil })
 	// the node's physical channel and, when it answers one, its functional listener: opened,
 	// closed and answered TOGETHER, so a node switched off answers neither
@@ -380,7 +385,7 @@ fn uds_node_loop(app &App, pi int, pch project.Channel, iface string, name strin
 	for a.running {
 		s.idle() // S3 runs while the node is switched off or its bus will not open, too
 		a.mu.lock()
-		on := rowrule.answers(a.sim_enabled, a.uds_enabled, key) // the ECU's tick and its UDS tick
+		on := a.switched_off_locked(pi).answers(name) // the ECU's tick and its UDS tick
 		a.mu.unlock()
 		if !on {
 			if !reported {

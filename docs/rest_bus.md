@@ -94,7 +94,7 @@ neighbours with a security key of its own is refused too.
 
 **To switch one off**, untick **UDS** on the node's line in the Simulation panel. Its requests then
 go unanswered, its other messages go on, and it works while running. Like the other ticks there it
-is not saved with the project.
+is [saved with the project](simulation.md#try-it-in-one-minute).
 
 The other direction needs no simulation: to read the ECU under test yourself, use the
 **Diagnostics** panel or a script.
@@ -208,7 +208,7 @@ with blobly.Project("projects/restbus-db.blobnet") as net:
     can1.expect_signal("BrakeStatus", "BrakePedal", 80, 1000)
 ```
 
-In the Simulation panel, untick a message to drop it; the other faults are behind its `fault...`
+In the Simulation panel, untick a message to stop it (Save keeps that with the project); the other faults are behind its `fault...`
 button. Unticking a node silences all of it.
 
 More: [fault injection](simulation.md#fault-injection) ·

@@ -37,6 +37,16 @@ pub fn (e DoipEntity) node_label() string {
 	return if e.described != '' { '${e.described} (described)' } else { 'default entity' }
 }
 
+// doip_served is the node of a DoIP row's `nodes` whose tick switches its entity: the one whose
+// `uds:` block is served, else the first, a `simulate: [SUT]` row's having no block; '' for none.
+pub fn doip_served(nodes []project.NodeCfg) string {
+	built := uds_nodes_doip(nodes)
+	if built.len > 0 {
+		return built[0].name
+	}
+	return if nodes.len > 0 { nodes[0].name } else { '' }
+}
+
 // doip_entity decides what `ch` should host, or refuses.
 //
 // It refuses rather than improvises in three cases, all of which would otherwise produce an

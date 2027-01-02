@@ -158,6 +158,7 @@ pub fn (p Project) to_yaml() string {
 				b.writeln('      - ${yaml_scalar(s)}')
 			}
 		}
+		write_switched_off(mut b, ch.switched_off)
 		if ch.nodes.len > 0 {
 			b.writeln('    simulation:')
 			for node in ch.nodes {
